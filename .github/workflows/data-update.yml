@@ -284,7 +284,7 @@ jobs:
       - name: Render vignettes (explicit re-render after data update)
         run: |
           # All vignettes rendered explicitly (vignette targets excluded from tar_make)
-          for qmd in dashboard_static wave_analysis telemetry api-usage; do
+          for qmd in dashboard_static wave_analysis telemetry api-usage problem_quiz; do
             echo "::group::Rendering ${qmd}"
             nix-shell default.nix -A shell --run "
               cd vignettes && quarto render ${qmd}.qmd
@@ -297,7 +297,7 @@ jobs:
           # Quarto outputs to docs/vignettes/ (project _quarto.yml: output-dir: docs)
           # pkgdown serves articles from docs/articles/ — copy there
           mkdir -p docs/articles
-          for name in wave_analysis telemetry dashboard_static api-usage; do
+          for name in wave_analysis telemetry dashboard_static api-usage problem_quiz; do
             if [ -f "docs/vignettes/${name}.html" ]; then
               cp "docs/vignettes/${name}.html" "docs/articles/"
               echo "Copied ${name}.html to docs/articles/"
@@ -361,6 +361,10 @@ jobs:
           add_link "wave_analysis.html" "articles/wave_analysis.html" \
             "Irish Buoys Analysis" \
             "Exploratory wave and meteorological analysis across the buoy network."
+
+          add_link "problem_quiz.html" "articles/problem_quiz.html" \
+            "Problem-Audit Quiz" \
+            "Twelve questions on what the analysis shows, then eight on how it is described; each answer is computed from the latest data."
 
           add_link "telemetry.html" "articles/telemetry.html" \
             "Telemetry" \

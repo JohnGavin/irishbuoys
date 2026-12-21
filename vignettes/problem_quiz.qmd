@@ -1,0 +1,64 @@
+---
+title: "Do you know your project? A problem-audit quiz"
+format:
+  html:
+    toc: false
+    theme: cosmo
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+#| include: false
+
+# MANDATORY: no computation here. The questions, their answers, the quoted
+# statements and the page script are built by targets (R/tar_plans/plan_quiz.R).
+library(targets)
+
+store_path <- if (dir.exists("_targets")) "_targets" else "../_targets"
+targets::tar_config_set(store = store_path)
+
+safe_tar_read <- function(name) {
+  tryCatch(
+    targets::tar_read_raw(name),
+    error = function(e) {
+      htmltools::div(
+        class = "alert alert-warning",
+        htmltools::h4("Data Not Available"),
+        htmltools::p(
+          "The ", htmltools::code(name), " target has not been built."
+        ),
+        htmltools::p("Run ", htmltools::code("targets::tar_make()"), " to generate.")
+      )
+    }
+  )
+}
+
+# Declare the dependency so tarchetypes re-renders this page when it changes.
+tryCatch(
+  tar_load(quiz_page_html),
+  error = function(e) message("quiz_page_html is not built: ", conditionMessage(e))
+)
+```
+
+This page is a pilot. It tests whether a short interview about a project's
+question, its wording, its inputs and its evidence finds problems that an
+ordinary requirements check does not.
+
+**Part A** has twelve questions about what this project's own outputs say. The
+answers are computed from the pipeline each time the site is built, so they
+change with the data. **Part B** has eight screens that ask whether the project
+is asking the right question. It offers statements taken from the project's own
+files, with the file and line, for you to pick, edit or replace.
+
+The page holds questions only. Your answers stay in your browser until you
+press *Download results*, which saves one file on your own computer.
+
+```{r quiz}
+#| results: asis
+html <- safe_tar_read("quiz_page_html")
+# Raw HTML block, so Pandoc passes the script and styles through unchanged.
+cat("```{=html}\n", as.character(html), "\n```\n", sep = "")
+```

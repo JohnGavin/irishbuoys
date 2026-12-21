@@ -56,6 +56,7 @@ list(
   plan_dashboard,
   plan_dashboard_vignette,  # Pre-computed display data for dashboard_static.qmd
   plan_wave_vignette,  # Pre-computed display data for wave_analysis.qmd
+  plan_quiz,  # Problem-audit quiz page: questions computed from wave_vignette_* targets
   plan_api,  # Static JSON API at docs/api/v1/ (issue #32)
   plan_doc_examples,
   plan_dashboard_captions,

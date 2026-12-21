@@ -52,6 +52,14 @@ plan_vignettes <- list(
     vignette_spatial_extremes,
     path = "inst/articles/spatial_extremes.qmd",
     quiet = FALSE
+  ),
+
+  # Problem-audit quiz - questions and answers computed from existing targets
+  # Dependencies: quiz_page_html (see plan_quiz.R)
+  tarchetypes::tar_quarto(
+    vignette_problem_quiz,
+    path = "vignettes/problem_quiz.qmd",
+    quiet = FALSE
   )
 
   # NOTE: dashboard_shinylive.qmd is NOT included as a target because:
