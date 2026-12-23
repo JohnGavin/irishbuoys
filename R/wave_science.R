@@ -13,8 +13,11 @@ NULL
 #'
 #' @description
 #' Returns a data frame of acronyms and definitions used in wave measurement.
+#' This is the one home for definitions: the problem-audit quiz page builds
+#' its pop-ups from it.
 #'
-#' @return Data frame with columns: acronym, term, definition, unit
+#' @return Data frame with columns: acronym, term, definition, unit, link
+#'   (a public page that explains the term in more depth)
 #'
 #' @export
 #' @examples
@@ -25,7 +28,8 @@ wave_glossary <- function() {
     acronym = c(
       "Hs", "H_1/3", "RMS", "Hmax", "Tp", "Tz", "m0",
       "GEV", "GPD", "EVA", "STL", "QC",
-      "ERDDAP", "WMO", "IMO"
+      "ERDDAP", "WMO", "IMO",
+      "RL", "Rogue", "Brier"
     ),
     term = c(
       "Significant Wave Height", "Mean of Highest Third",
@@ -36,7 +40,8 @@ wave_glossary <- function() {
       "Quality Control",
       "Environmental Research Division Data Access Program",
       "World Meteorological Organization",
-      "International Maritime Organization"
+      "International Maritime Organization",
+      "Return Level", "Rogue Wave", "Brier Score"
     ),
     definition = c(
       "Average height of the highest one-third of waves; equals 4 times the standard deviation of surface elevation",
@@ -53,13 +58,37 @@ wave_glossary <- function() {
       "Quality control flags indicating data validity",
       "Server protocol for accessing scientific datasets",
       "United Nations agency for weather, climate, and water",
-      "United Nations agency for shipping safety"
+      "United Nations agency for shipping safety",
+      "Value that is expected to be exceeded once in a given return period (for example once in 10 years)",
+      "Wave whose maximum height is unusually large relative to Hs: the ratio Hmax / Hs is above the pipeline's rogue threshold",
+      "Mean squared difference between a probability forecast and what happened (1 or 0); lower is better, 0 is perfect"
     ),
     unit = c(
       "meters (m)", "meters (m)", "meters (m)", "meters (m)",
       "seconds (s)", "seconds (s)", "m^2",
       "-", "-", "-", "-", "-",
-      "-", "-", "-"
+      "-", "-", "-",
+      "same as the variable", "-", "-"
+    ),
+    link = c(
+      "https://en.wikipedia.org/wiki/Significant_wave_height",
+      "https://en.wikipedia.org/wiki/Significant_wave_height",
+      "https://en.wikipedia.org/wiki/Root_mean_square",
+      "https://en.wikipedia.org/wiki/Rogue_wave",
+      "https://en.wikipedia.org/wiki/Wave_period",
+      "https://en.wikipedia.org/wiki/Wave_period",
+      "https://en.wikipedia.org/wiki/Wave_spectrum",
+      "https://en.wikipedia.org/wiki/Generalized_extreme_value_distribution",
+      "https://en.wikipedia.org/wiki/Generalized_Pareto_distribution",
+      "https://en.wikipedia.org/wiki/Extreme_value_theory",
+      "https://otexts.com/fpp3/stl.html",
+      "https://en.wikipedia.org/wiki/Quality_control",
+      "https://erddap.marine.ie/erddap/information.html",
+      "https://wmo.int/",
+      "https://www.imo.org/",
+      "https://en.wikipedia.org/wiki/Return_period",
+      "https://en.wikipedia.org/wiki/Rogue_wave",
+      "https://en.wikipedia.org/wiki/Brier_score"
     ),
     stringsAsFactors = FALSE
   )

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-21
+
+### Completed
+- Problem-audit quiz page (`vignettes/problem_quiz.qmd`, version 0.3.0): Part A has 12 scored questions whose answers are computed from existing targets by small reducing targets (`R/quiz.R`, `R/tar_plans/plan_quiz.R`), with confidence 50-100% and a Brier score (squared gap between confidence and outcome) per question and per tag. Difficulty tiers (4 easy, 4 medium, 4 hard) come from the gap between the right answer and the nearest distractor; a test fails if a tier is empty.
+- Part B has 8 unscored screens. Candidate statements are extracted from project files with file:line (`R/quiz_part_b.R`); the build fails if a quoted line no longer exists.
+- Glossary pop-ups (hover, focus, click to pin) from `wave_glossary()`, which gained a `link` column and rows for return level, rogue wave and Brier score.
+- End screen lists candidate issues with tick boxes; "Download results" saves JSON that records the answer shown, the data end date, confidence, tags, difficulty and time. Answers stay in the reader's browser.
+- Wired into `plan_vignettes.R`, `data-update.yml` (render, copy, landing page) and `_pkgdown.yml`.
+
+### Known Limitations
+- Real answers can only be proven by the CI build (no local targets store); tests run on fixtures and a fixture pipeline.
+- If a question cannot be built from the data (for example a tie for first place), it is skipped and the page says it is degraded; the daily update is not blocked.
+- The return-level question uses the 10-year level (the target holds 1, 5 and 10 years).
+- Question links go to the page-level anchors of `wave_analysis.html` (`#overview`, `#rogue-waves`, `#hourly-max`); whether the Quarto dashboard honours them is not verified.
+- `R/rogue_waves.R:8` says "Hmax > 2.2 * Hs" while the code uses 2.0; surfaced by the Part B extraction, not changed here.
+- The V8 package is not declared in DESCRIPTION; the JavaScript unit tests skip without it.
+
 ## 2026-11-21
 
 ### Completed

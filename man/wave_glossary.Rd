@@ -7,10 +7,13 @@
 wave_glossary()
 }
 \value{
-Data frame with columns: acronym, term, definition, unit
+Data frame with columns: acronym, term, definition, unit, link
+(a public page that explains the term in more depth)
 }
 \description{
 Returns a data frame of acronyms and definitions used in wave measurement.
+This is the one home for definitions: the problem-audit quiz page builds
+its pop-ups from it.
 }
 \examples{
 glossary <- wave_glossary()

@@ -5,7 +5,12 @@ test_that("wave_glossary returns valid data frame", {
   g <- wave_glossary()
   expect_s3_class(g, "data.frame")
   expect_true(nrow(g) > 0)
-  expect_named(g, c("acronym", "term", "definition", "unit"))
+  expect_named(g, c("acronym", "term", "definition", "unit", "link"))
+  # Every row has a public link that opens in a new window from a pop-up
+  expect_false(any(is.na(g$link)))
+  expect_true(all(grepl("^https://", g$link)))
+  # Acronyms are keys for the quiz pop-ups, so they must be unique
+  expect_false(anyDuplicated(g$acronym) > 0)
   # Check key acronyms are present
 
   expect_true("Hs" %in% g$acronym)
