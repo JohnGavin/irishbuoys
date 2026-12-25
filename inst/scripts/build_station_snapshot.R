@@ -14,6 +14,10 @@
 #     offset between the two positions and the depth status are derived when
 #     the snapshot is read.
 #
+#   * station_paths.csv: for every pair of stations, EMODnet elevations sampled
+#     along the great-circle line, and whether any sample is land (so swell has
+#     no direct path). Source URL and fetch date on every row.
+#
 # Nothing is typed by hand: coordinates and depths are written by this script,
 # with the fetch date and source URLs on every row.
 #

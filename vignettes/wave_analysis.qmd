@@ -890,7 +890,9 @@ targets::tar_load(c(
   copula_summary,
   station_depth_note,
   m6_expected_lag_table,
-  m6_expected_lag_note
+  m6_expected_lag_summary,
+  m6_expected_lag_note,
+  pair_expected_lag_note
 ), store = "../_targets")
 
 has_joint_data <- !is.null(joint_analysis_results)
@@ -960,20 +962,21 @@ if (has_joint_data && !is.null(pair_correlations_wave)) {
   ccf_df <- pair_correlations_wave |>
     mutate(
       `Station Pair` = paste(station1, "→", station2),
-      `Distance (km)` = round(distance_km, 0),
+      `Straight-line distance (km)` = round(distance_km, 0),
       `Optimal Lag (h)` = optimal_lag,
       `Max Correlation` = round(max_correlation, 3),
-      `Expected Lag (h)` = expected_lag,
+      `Expected Lag (h)` = expected_lag_text,
       `Observations` = format(n_obs, big.mark = ",")
     ) |>
-    select(`Station Pair`, `Distance (km)`, `Optimal Lag (h)`, `Max Correlation`,
+    select(`Station Pair`, `Straight-line distance (km)`, `Optimal Lag (h)`, `Max Correlation`,
            `Expected Lag (h)`, `Observations`) |>
     arrange(desc(`Max Correlation`))
 
   create_dt(ccf_df, paste0(
     "Cross-correlations between station pairs. ",
     "Optimal Lag = hours at maximum correlation. ",
-    "Expected Lag assumes ~30 km/h wave propagation (typical swell speed). ",
+    "Expected Lag is the straight-line distance divided by the group velocity of swell at the reference period; a pair with land between has no direct path. ",
+    pair_expected_lag_note, " ",
     "High correlations between stations that are close together suggest shared storm exposure."
   ))
 }
@@ -983,7 +986,7 @@ if (has_joint_data && !is.null(pair_correlations_wave)) {
 
 **Can M6 (offshore) predict wave heights at coastal stations?**
 
-M6 is the westernmost station, in deep Atlantic water. Waves reaching M6 will propagate toward coastal stations over several hours.
+M6 is the westernmost station, in deep Atlantic water. `r m6_expected_lag_summary`
 
 ```{r joint-m6-pred}
 #| echo: false
@@ -991,13 +994,13 @@ if (has_joint_data && !is.null(m6_prediction_summary)) {
   pred_df <- m6_prediction_summary |>
     mutate(
       `Target Station` = target_station,
-      `Distance from M6 (km)` = round(distance_km, 0),
+      `Straight-line distance from M6 (km)` = round(distance_km, 0),
       `Optimal Lag (hours)` = lag_hours,
       `R²` = round(r_squared, 3),
       `RMSE (m)` = round(rmse, 2),
       `Observations` = format(n_obs, big.mark = ",")
     ) |>
-    select(`Target Station`, `Distance from M6 (km)`, `Optimal Lag (hours)`,
+    select(`Target Station`, `Straight-line distance from M6 (km)`, `Optimal Lag (hours)`,
            `R²`, `RMSE (m)`, `Observations`) |>
     arrange(desc(`R²`))
 
@@ -1131,8 +1134,9 @@ $$v_g = \frac{gT}{4\pi} \approx 0.78T \text{ m/s}$$
 #| echo: false
 if (has_joint_data) {
   create_dt(m6_expected_lag_table, paste0(
-    "Expected travel time of swell from M6 to each other station: the distances of the ",
-    "Station Distances tab divided by the group velocity above, nearest station first."
+    "Expected travel time of swell from M6 to each other station: the straight-line distances of the ",
+    "Station Distances tab divided by the group velocity above, nearest station first. ",
+    "No lag is given for a line that crosses land."
   ))
 }
 ```

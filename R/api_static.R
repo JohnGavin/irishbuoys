@@ -645,7 +645,10 @@ generate_api_methods <- function() {
           "used to identify wave propagation patterns."
         ),
         max_lag = 48,
-        expected_propagation_speed = "~30 km/h (swell)",
+        expected_propagation_speed = sprintf(
+          "%.1f km/h (deep-water group velocity at T = %g s)",
+          swell_group_velocity(swell_reference_period_s) * 3.6, swell_reference_period_s
+        ),
         references = c(
           "Hasselmann, K. et al. (1973). Measurements of wind-wave growth and swell decay during JONSWAP. Dt. Hydrogr. Z., A8(12), 1-95."
         )

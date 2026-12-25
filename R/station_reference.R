@@ -422,7 +422,9 @@ build_station_snapshot <- function(positions, ndbc, emodnet_depth_m, fetched = S
 #' @description
 #' Fetches M2-M6 positions from ERDDAP, the EMODnet depth at each position, and
 #' each station's depth, position and place name from its NDBC station page,
-#' then writes `inst/extdata/station_snapshot.csv`. Used by
+#' then writes `inst/extdata/station_snapshot.csv`, and beside it
+#' `station_paths.csv`: for every station pair, whether EMODnet elevations sampled
+#' along the straight line show land between them. Used by
 #' `inst/scripts/build_station_snapshot.R`; run it from a source checkout.
 #'
 #' @param path Output CSV path.
@@ -447,6 +449,7 @@ write_station_snapshot <- function(path = file.path("inst", "extdata", "station_
   snap <- build_station_snapshot(positions, ndbc, emodnet, fetched = Sys.Date())
   utils::write.csv(snap, path, row.names = FALSE, na = "")
   cli::cli_alert_success("Wrote {nrow(snap)} stations to {.file {path}}")
+  write_station_paths(snap, file.path(dirname(path), "station_paths.csv"))
   invisible(snap)
 }
 

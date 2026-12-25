@@ -17,7 +17,9 @@ The snapshot data frame, invisibly.
 \description{
 Fetches M2-M6 positions from ERDDAP, the EMODnet depth at each position, and
 each station's depth, position and place name from its NDBC station page,
-then writes \code{inst/extdata/station_snapshot.csv}. Used by
+then writes \code{inst/extdata/station_snapshot.csv}, and beside it
+\code{station_paths.csv}: for every station pair, whether EMODnet elevations sampled
+along the straight line show land between them. Used by
 \code{inst/scripts/build_station_snapshot.R}; run it from a source checkout.
 }
 \examples{

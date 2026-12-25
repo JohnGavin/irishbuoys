@@ -1,5 +1,5 @@
 ---
-title: "Storm Éowyn — October 27-28, 2020"
+title: "October 2020 storm — October 26-29, 2020"
 format:
   closeread-html:
     code-fold: true
@@ -20,44 +20,62 @@ storm <- readRDS(storm_path)
 pkgload::load_all("../", quiet = TRUE)
 stations <- get_station_info()
 
-# Peak stats per station
-peaks <- storm |>
-  filter(!is.na(hmax)) |>
-  group_by(station_id) |>
-  summarise(
-    peak_hmax = round(max(hmax, na.rm = TRUE), 1),
-    peak_time = time[which.max(hmax)],
-    peak_gust = round(max(gust, na.rm = TRUE), 1),
-    mean_wave = round(mean(wave_height, na.rm = TRUE), 1),
-    n_obs = n(),
-    .groups = "drop"
-  ) |>
-  arrange(desc(peak_hmax))
+# Peak stats per station, from readings in which Hmax and Hs agree
+peaks <- storm_peak_summary(storm)
+story <- storm_story(storm, "M6")
+min_share_pct <- round(100 * storm_min_valid_share)
+max_ratio <- storm_max_hmax_hs_ratio
+n_stations <- length(unique(storm$station_id))
 
-# Hours from M6's peak to each other station's peak (negative: before M6)
-peak_lag_h <- with(peaks, stats::setNames(
+peaks_ok <- peaks[peaks$peak_status == "ok", ]
+top <- peaks_ok[1, ]                      # largest valid peak in the record
+top_hours <- as.integer(round(as.numeric(difftime(top$peak_time, min(storm$time), units = "hours"))))
+fmt_time <- function(t) format(t, "%B %d at %H:%M UTC", tz = "UTC")
+too_few <- peaks$station_id[peaks$peak_status != "ok"]
+
+# Valid readings per station, e.g. "M2 33 of 96"
+valid_text <- paste0(
+  peaks$station_id[order(peaks$station_id)], " ",
+  peaks$n_valid[order(peaks$station_id)], " of ",
+  peaks$n_readings[order(peaks$station_id)],
+  collapse = ", "
+)
+
+# Hours from M6's peak to each other station's peak (negative: before M6),
+# for stations that have a peak
+m6_ok <- "M6" %in% peaks_ok$station_id
+peak_lag_h <- with(peaks_ok, stats::setNames(
   as.numeric(difftime(peak_time, peak_time[station_id == "M6"], units = "hours")),
   station_id
 ))
 peak_lag_h <- peak_lag_h[order(names(peak_lag_h))]
 peak_lag_h <- peak_lag_h[names(peak_lag_h) != "M6"]
-peak_lag_text <- paste0(
-  names(peak_lag_h), " ", abs(round(peak_lag_h)), " hours ",
-  ifelse(peak_lag_h >= 0, "after", "before"),
-  collapse = ", "
-)
+peak_lag_text <- if (!m6_ok) {
+  "M6 has too few valid readings for a peak, so no lag is given"
+} else {
+  paste0(
+    paste0(
+      names(peak_lag_h), " ", abs(round(peak_lag_h)), " hours ",
+      ifelse(peak_lag_h >= 0, "after", "before"),
+      collapse = ", "
+    ),
+    if (length(too_few) > 0) paste0("; ", paste(too_few, collapse = " and "),
+                                    ": too few readings for a peak") else ""
+  )
+}
 ```
 
 :::{.cr-section}
 
-## The Calm Before {focus-on="cr-map"}
+## Before the Peak {focus-on="cr-map"}
 
-On October 26, 2020, five weather buoys stood watch off Ireland's
-coasts. Wave heights were modest — 2-3 metres at the offshore stations M6 and
-M4, barely a metre near the coast.
+On `r story$first_day`, 2020, `r n_stations` weather buoys stood watch off
+Ireland's coasts. The significant wave height (Hs, the mean height of the
+highest third of the waves) ranged on that day: `r story$all_hs_first_day`.
 
-Within 48 hours, the network would record the highest wave in its
-history.
+`r top_hours` hours after the start of this record, the network would record
+a maximum individual wave height (Hmax) of `r top$peak_hmax` metres at
+`r top$station_id`.
 
 @cr-map
 
@@ -88,12 +106,15 @@ plot_ly() |>
 
 ## The Storm Builds {focus-on="cr-wave-plot"}
 
-By October 27, an Atlantic low-pressure system was driving swells across
-the network. M6, the westernmost buoy, was the first to
-feel it. Wave heights climbed through 5, then 8, then 12 metres.
+A low-pressure system crossed the network. At M6, the westernmost buoy, the
+significant wave height ranged over `r story$hs_first_day` on `r story$first_day`
+and reached a maximum of `r round(story$hs_max, 1)` m on `r story$hs_max_time`.
 
-The pressure at M6 dropped from 1010 to 975 hPa in 18 hours — a rapid
-deepening characteristic of a "weather bomb."
+The pressure at M6 fell from `r story$pressure_text` in
+`r round(story$pressure_hours)` hours, an average of
+`r round(story$pressure_rate, 2)` hPa per hour.
+
+Only readings in which Hmax and Hs agree are drawn (see the next section).
 
 @cr-wave-plot
 
@@ -102,7 +123,7 @@ deepening characteristic of a "weather bomb."
 :::{#cr-wave-plot}
 ```{r wave-timeseries}
 p <- storm |>
-  filter(!is.na(hmax)) |>
+  filter(storm_valid_reading(hmax, wave_height)) |>
   plot_ly(
     x = ~time, y = ~hmax,
     color = ~station_id,
@@ -129,13 +150,19 @@ p
 
 :::{.cr-section}
 
-## Peak: 29.9 Metres {focus-on="cr-peak-table"}
+## The Highest Wave {focus-on="cr-peak-table"}
 
-On October 28 at approximately 06:00 UTC, station M6 recorded a maximum
-individual wave height of `r peaks$peak_hmax[peaks$station_id == "M6"]` metres —
-the highest in the network's history.
+On `r fmt_time(top$peak_time)`, station `r top$station_id` recorded a maximum
+individual wave height of `r top$peak_hmax` metres, the largest valid reading
+at any station in this record.
 
-The wave was roughly the height of a 10-storey building.
+At about 3 metres a storey, that is roughly the height of a
+`r round(top$peak_hmax / 3)`-storey building.
+
+Peaks use only readings in which Hmax and Hs agree: both above 0, and Hmax
+between 1 and `r max_ratio` times Hs. Valid readings per station:
+`r valid_text`. A station with fewer than `r min_share_pct`% valid readings is
+shown as "too few readings" and gets no peak.
 
 Measured from M6's peak, the other stations peaked at these times:
 `r peak_lag_text`.
@@ -148,15 +175,19 @@ Measured from M6's peak, the other stations peaked at these times:
 ```{r peak-table}
 peaks |>
   mutate(
-    peak_time = format(peak_time, "%b %d %H:%M UTC")
+    peak_hmax = ifelse(peak_status == "ok", sprintf("%.1f", peak_hmax), "too few readings"),
+    peak_time = ifelse(peak_status == "ok", format(peak_time, "%b %d %H:%M UTC"), "too few readings"),
+    valid_readings = paste0(n_valid, " of ", n_readings)
   ) |>
+  select(station_id, peak_hmax, peak_time, peak_gust, mean_wave, valid_readings) |>
   DT::datatable(
     colnames = c("Station", "Peak Hmax (m)", "Peak Time", "Peak Gust (kn)",
-                 "Mean Wave (m)", "Observations"),
+                 "Mean Hs (m)", "Valid readings"),
     options = list(dom = "t", pageLength = 10),
     caption = htmltools::tags$caption(
       style = "caption-side: top; text-align: left; color: white;",
-      "Peak conditions per station during Oct 26-29, 2020 storm."
+      paste0("Peak conditions per station during Oct 26-29, 2020 storm. Peaks use only readings in which Hmax and Hs agree; ",
+             "a station with fewer than ", min_share_pct, "% valid readings has no peak.")
     ),
     rownames = FALSE
   )
@@ -167,9 +198,8 @@ peaks |>
 
 ## The Aftermath {focus-on="cr-pressure"}
 
-By October 29, the system had passed. Wave heights returned to 3-4 metres,
-pressure climbed back above 1000 hPa. The storm had affected all reporting
-stations across `r length(unique(storm$station_id))` buoys over
+At M6 the record ends with `r story$last_reading`. It
+covers `r n_stations` buoys over
 `r as.integer(difftime(max(storm$time), min(storm$time), units = "hours"))` hours.
 
 The event shows why a network of buoys matters: the peak reached each

@@ -33,15 +33,45 @@ plan_joint_analysis <- list(
     station_distance_matrix(station_info)
   ),
 
-  # Expected swell travel time from M6, computed from the distances above
+  # Which station pairs have open water between them: EMODnet elevations
+  # sampled along each straight line, committed with source and fetch date
+  # (written by inst/scripts/build_station_snapshot.R). A pair whose line
+  # crosses land has no expected lag.
+  targets::tar_target(
+    station_paths_file,
+    "inst/extdata/station_paths.csv",
+    format = "file"
+  ),
+
+  targets::tar_target(
+    station_paths,
+    {
+      station_snapshot_file
+      station_paths_file
+      read_station_paths()
+    }
+  ),
+
+  # Expected swell travel time from M6, computed from the distances and paths above
   targets::tar_target(
     m6_expected_lag_table,
-    expected_lag_table(station_distances, from = "M6", periods_s = c(10, 15))
+    expected_lag_table(station_distances, from = "M6", paths = station_paths)
+  ),
+
+  targets::tar_target(
+    m6_expected_lag_summary,
+    expected_lag_summary(station_distances, from = "M6", paths = station_paths)
   ),
 
   targets::tar_target(
     m6_expected_lag_note,
-    expected_lag_note(c(10, 15))
+    expected_lag_note(paths = station_paths)
+  ),
+
+  # The sentence under the pair-correlation table: the reference period and its speed
+  targets::tar_target(
+    pair_expected_lag_note,
+    expected_lag_note(swell_reference_period_s, paths = station_paths)
   ),
 
   # Caveat shown beside every displayed depth (what the depth is, and where
@@ -72,6 +102,7 @@ plan_joint_analysis <- list(
     {
       # Use analysis_data from plan_wave_analysis
       station_snapshot_file  # distances come from the snapshot
+      station_paths_file     # and the land check from the paths file
       analyze_station_pairs(analysis_data, variable = "wave_height", max_lag = 48)
     }
   ),
@@ -81,6 +112,7 @@ plan_joint_analysis <- list(
     pair_correlations_wind,
     {
       station_snapshot_file
+      station_paths_file
       analyze_station_pairs(analysis_data, variable = "wind_speed", max_lag = 48)
     }
   ),
@@ -90,6 +122,7 @@ plan_joint_analysis <- list(
     pair_correlations_hmax,
     {
       station_snapshot_file
+      station_paths_file
       analyze_station_pairs(analysis_data, variable = "hmax", max_lag = 48)
     }
   ),

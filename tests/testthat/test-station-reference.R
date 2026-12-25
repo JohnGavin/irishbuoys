@@ -660,25 +660,258 @@ test_that("no station distance or lag is typed in a document", {
   expect_equal(find_literals(files, typed_distance_patterns), character())
 })
 
+# A paths table for tests: M6-M2 and M6-M5 cross land, M6-M3 is clear, M6-M4 is unknown
+fake_paths <- function() {
+  pr <- station_pairs()
+  pr$status <- "clear"
+  pr$status[pr$from == "M6" | pr$to == "M6"] <- "clear"
+  pr$status[(pr$from == "M2" & pr$to == "M6") | (pr$from == "M5" & pr$to == "M6")] <- "land"
+  pr$status[pr$from == "M4" & pr$to == "M6"] <- "unknown"
+  pr$fetched <- "2026-12-25"
+  pr
+}
+
+test_that("station pairs are listed once each, in station order", {
+  pr <- station_pairs()
+  expect_equal(nrow(pr), 10L)
+  expect_equal(pr$from[1], "M2")
+  expect_equal(pr$to[1], "M3")
+  expect_false(any(pr$from == pr$to))
+})
+
 test_that("the expected-lag table is computed from the station distances", {
   d <- station_distance_matrix()
-  tab <- expected_lag_table(d, from = "M6", periods_s = c(10, 15))
+  paths <- data.frame(from = c("M2", "M3", "M4", "M5"), to = "M6",
+                      status = "clear", stringsAsFactors = FALSE)
+  tab <- expected_lag_table(d, from = "M6", periods_s = c(10, 15), paths = paths)
   # order follows the distances, nearest first
   expect_equal(tab$Target, names(sort(d["M6", c("M2", "M3", "M4", "M5")])))
-  expect_equal(tab$`Distance (km)`, round(unname(sort(d["M6", c("M2", "M3", "M4", "M5")])), 0))
+  expect_equal(tab$`Straight-line distance (km)`,
+               round(unname(sort(d["M6", c("M2", "M3", "M4", "M5")])), 0))
   # lag = distance / (deep-water group velocity g*T/(4*pi), converted to km/h)
   vg_kmh <- function(T) 9.80665 * T / (4 * pi) * 3.6
   dist <- unname(sort(d["M6", c("M2", "M3", "M4", "M5")]))
-  expect_equal(tab$`Lag (T=10 s, h)`, round(dist / vg_kmh(10), 1))
-  expect_equal(tab$`Lag (T=15 s, h)`, round(dist / vg_kmh(15), 1))
+  expect_equal(tab$`Lag (T=10 s, h)`, sprintf("%.1f", dist / vg_kmh(10)))
+  expect_equal(tab$`Lag (T=15 s, h)`, sprintf("%.1f", dist / vg_kmh(15)))
   # independent spot check, by hand: T = 10 s gives v_g = 7.80 m/s = 28.1 km/h,
-  # so M3 (418.4 km from M6) is 418.4 / 28.1 = 14.9 h away; T = 15 s gives 42.1 km/h, 9.9 h
-  expect_equal(tab$`Lag (T=10 s, h)`[tab$Target == "M3"], 14.9, tolerance = 0.01)
-  expect_equal(tab$`Lag (T=15 s, h)`[tab$Target == "M3"], 9.9, tolerance = 0.01)
+  # so a station 421.2 km away is 421.2 / 28.1 = 15.0 h away; T = 15 s gives 42.1 km/h, 10.0 h
+  expect_equal(unname(expected_lag_values(421.2, "clear", c(10, 15))[1, ]),
+               c(15.0, 10.0), tolerance = 0.01)
   # the sentence beside the table states the same speeds, from the same function
   note <- expected_lag_note(c(10, 15))
   expect_match(note, "T = 10 s: 7.8 m/s (28.1 km/h)", fixed = TRUE)
   expect_match(note, "T = 15 s: 11.7 m/s (42.1 km/h)", fixed = TRUE)
+})
+
+test_that("a pair whose line crosses land gets no lag; an unchecked pair gets none either", {
+  d <- station_distance_matrix()
+  tab <- expected_lag_table(d, from = "M6", periods_s = c(10, 15), paths = fake_paths())
+  lag10 <- stats::setNames(tab$`Lag (T=10 s, h)`, tab$Target)
+  expect_equal(lag10[["M2"]], "no direct path (land between)")
+  expect_equal(lag10[["M5"]], "no direct path (land between)")
+  expect_equal(lag10[["M4"]], "unknown (path not checked)")
+  expect_match(lag10[["M3"]], "^[0-9]+\\.[0-9]$")
+  # the same rule for both periods
+  lag15 <- stats::setNames(tab$`Lag (T=15 s, h)`, tab$Target)
+  expect_equal(lag15[["M2"]], lag10[["M2"]])
+  # a lag is never given for a doubtful line: no status at all is "unknown", not "clear"
+  none <- expected_lag_table(d, from = "M6", paths = fake_paths()[0, ])
+  expect_true(all(unlist(none[, -(1:2)]) == "unknown (path not checked)"))
+})
+
+test_that("the expected-lag summary is derived from the table's data", {
+  d <- station_distance_matrix()
+  txt <- expected_lag_summary(d, "M6", c(10, 15), paths = fake_paths())
+  vg_kmh <- function(T) 9.80665 * T / (4 * pi) * 3.6
+  m3 <- d["M6", "M3"]
+  expect_match(txt, "stays over water (M3)", fixed = TRUE)
+  expect_match(txt, sprintf("between %.1f and %.1f hours", m3 / vg_kmh(15), m3 / vg_kmh(10)),
+               fixed = TRUE)
+  expect_match(txt, "For M5, M2 the line crosses land", fixed = TRUE)   # nearest first
+  expect_match(txt, "For M4 the line could not be checked", fixed = TRUE)
+  none <- expected_lag_summary(d, "M6", c(10, 15), paths = fake_paths()[0, ])
+  expect_match(none, "No straight line from M6 stays over water", fixed = TRUE)
+})
+
+test_that("the group-velocity note has no markdown-active asterisks and names the land check", {
+  note <- expected_lag_note(c(10, 15), paths = fake_paths())
+  expect_false(grepl("*", note, fixed = TRUE))
+  expect_match(note, "straight lines", fixed = TRUE)
+  expect_match(note, "EMODnet", fixed = TRUE)
+  expect_match(note, "2026-12-25", fixed = TRUE)
+})
+
+test_that("one speed is used for a lag: no typed km/h speed in code or documents", {
+  root <- testthat::test_path("..", "..")
+  skip_if_not(dir.exists(file.path(root, "vignettes")), "source tree not available")
+  files <- c(
+    list.files(file.path(root, "R"), pattern = "\\.R$", full.names = TRUE, recursive = TRUE),
+    list.files(file.path(root, "vignettes"), pattern = "\\.qmd$", full.names = TRUE),
+    file.path(root, "README.qmd")
+  )
+  # data_dictionary.R states a unit conversion (1 knot = 1.852 km/h), not a swell
+  # speed. rogue_waves.R has its own propagation default of 30 km/h, a separate
+  # model (rogue-wave propagation) that is not changed here.
+  files <- files[!basename(files) %in% c("data_dictionary.R", "rogue_waves.R")]
+  pat <- "(?<![0-9.])[0-9]+(\\.[0-9]+)? ?km/h"
+  expect_equal(find_literals(files, pat), character())
+  tmp <- withr::local_tempfile(fileext = ".R")
+  writeLines("lag <- dist / 30  # assumes 30 km/h", tmp)
+  expect_length(find_literals(tmp, pat), 1L)   # positive control
+})
+
+test_that("analyze_station_pairs uses the group velocity and gives no lag over land", {
+  times <- seq(as.POSIXct("2024-01-01", tz = "UTC"), by = "hour", length.out = 200)
+  set.seed(1)
+  dat <- do.call(rbind, lapply(station_ids, function(s) {
+    data.frame(time = times, station_id = s, wave_height = rnorm(200, 3, 1))
+  }))
+  res <- analyze_station_pairs(dat, max_lag = 5)
+  paths <- read_station_paths()
+  expect_true(all(c("sea_path", "expected_lag_text") %in% names(res)))
+  clear <- res[res$sea_path == "clear", ]
+  not_clear <- res[res$sea_path != "clear", ]
+  expect_true(all(is.na(not_clear$expected_lag)))
+  expect_equal(clear$expected_lag,
+               round(clear$distance_km / (swell_group_velocity(swell_reference_period_s) * 3.6), 1))
+  expect_equal(res$sea_path, station_path_status(paths, res$station1, res$station2))
+  expect_true(all(res$expected_lag_text[res$sea_path == "land"] == "no direct path (land between)"))
+})
+
+# ---- station paths: land between stations, from EMODnet elevations -------------
+
+test_that("great-circle waypoints run from one position to the other, close together", {
+  w <- great_circle_waypoints(53.07482, -15.88135, 53.4836, -5.4302)
+  expect_equal(c(w$lat[1], w$lon[1]), c(53.07482, -15.88135), tolerance = 1e-8)
+  expect_equal(c(w$lat[nrow(w)], w$lon[nrow(w)]), c(53.4836, -5.4302), tolerance = 1e-8)
+  gap <- haversine_distance(w$lat[-nrow(w)], w$lon[-nrow(w)], w$lat[-1], w$lon[-1])
+  expect_true(all(gap <= station_path_waypoint_km + 0.5))
+  expect_equal(sum(gap), haversine_distance(53.07482, -15.88135, 53.4836, -5.4302), tolerance = 1e-6)
+  # two identical positions: a single segment of zero length, no error
+  same <- great_circle_waypoints(53, -9, 53, -9)
+  expect_equal(nrow(same), 2L)
+})
+
+test_that("the profile URL lists every waypoint, longitude first", {
+  w <- data.frame(lat = c(53.1, 53.2), lon = c(-15.9, -15.8))
+  url <- emodnet_profile_url(w)
+  expect_equal(
+    url,
+    "https://rest.emodnet-bathymetry.eu/depth_profile?geom=LINESTRING(-15.90000%2053.10000,-15.80000%2053.20000)"
+  )
+})
+
+test_that("a profile is parsed to elevations, null becoming NA, and bad answers are refused", {
+  expect_equal(parse_emodnet_profile("[-10.5,-3,null,4.2]"), c(-10.5, -3, NA, 4.2))
+  expect_error(parse_emodnet_profile('{"message":"Expect geom of type Point"}'), "not a list")
+  expect_error(parse_emodnet_profile("<html>no</html>"), "not valid JSON")
+})
+
+test_that("a line is clear only when every sample is below the datum and there are enough", {
+  expect_equal(classify_path_elevations(rep(-50, 100), 300)$status, "clear")
+  land <- classify_path_elevations(c(rep(-50, 50), 12, rep(-50, 49)), 300)
+  expect_equal(land$status, "land")
+  expect_equal(land$n_land, 1L)
+  expect_equal(land$max_elevation_m, 12)
+  expect_equal(classify_path_elevations(c(-50, 0, -50), 10)$status, "land")      # 0 m is not water
+  expect_equal(classify_path_elevations(c(-50, NA, -50, rep(-50, 97)), 300)$status, "unknown")
+  expect_equal(classify_path_elevations(c(-5, NA, 8), 300)$status, "land")       # land is certain
+  expect_equal(classify_path_elevations(numeric(), 300)$status, "unknown")
+  expect_equal(classify_path_elevations(NULL, 300)$status, "unknown")
+  expect_equal(classify_path_elevations(rep(-50, 3), 300)$status, "unknown")     # too few samples
+  expect_equal(classify_path_elevations(rep(NA_real_, 100), 300)$status, "unknown")
+})
+
+positions_fixture <- function() {
+  data.frame(
+    station_id = c("M2", "M3", "M4", "M5", "M6"),
+    lat = c(53.4836, 51.215956, 54.999967, 51.690425, 53.07482),
+    lon = c(-5.4302, -10.548261, -9.999136, -6.704336, -15.88135)
+  )
+}
+
+test_that("build_station_paths classifies each pair and fails to unknown, never to clear", {
+  pos <- positions_fixture()
+  calls <- character()
+  fetch <- function(url) {
+    calls <<- c(calls, url)
+    if (grepl("-15.88135", url, fixed = TRUE) && grepl("-5.43020", url, fixed = TRUE)) {
+      return(c(rep(-100, 150), 20, rep(-100, 150)))      # M2-M6 crosses land
+    }
+    if (grepl("-9.99914", url, fixed = TRUE) && grepl("-6.70434", url, fixed = TRUE)) {
+      stop("service unavailable")                         # M4-M5 cannot be fetched
+    }
+    rep(-100, 400)
+  }
+  res <- build_station_paths(pos, fetch = fetch, fetched = as.Date("2026-12-25"))
+  expect_equal(nrow(res), 10L)
+  expect_length(calls, 10L)
+  st <- stats::setNames(res$status, paste(res$from, res$to, sep = "-"))
+  expect_equal(st[["M2-M6"]], "land")
+  expect_equal(st[["M4-M5"]], "unknown")
+  expect_equal(st[["M2-M3"]], "clear")
+  expect_equal(unique(res$fetched), "2026-12-25")
+  expect_true(all(grepl("^https://rest\\.emodnet-bathymetry\\.eu/depth_profile\\?geom=LINESTRING\\(", res$source)))
+})
+
+test_that("fetch_emodnet_profile reads the profile through the HTTP layer", {
+  seen <- NULL
+  httr2::local_mocked_responses(function(req) {
+    seen <<- req$url
+    httr2::response(status_code = 200,
+                    headers = list(`Content-Type` = "application/json"),
+                    body = charToRaw("[-5,-6,-7]"))
+  })
+  expect_equal(fetch_emodnet_profile("https://rest.emodnet-bathymetry.eu/depth_profile?geom=LINESTRING(0%200,1%201)"),
+               c(-5, -6, -7))
+  expect_match(seen, "depth_profile", fixed = TRUE)
+})
+
+test_that("the committed station paths cover every pair, with source and date", {
+  raw <- utils::read.csv(testthat::test_path("..", "..", "inst", "extdata", "station_paths.csv"),
+                         stringsAsFactors = FALSE)
+  expect_equal(nrow(raw), 10L)
+  expect_true(all(raw$status %in% c("clear", "land", "unknown")))
+  expect_true(all(grepl("^https://rest\\.emodnet-bathymetry\\.eu/depth_profile", raw$source)))
+  expect_true(all(grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", raw$fetched)))
+})
+
+test_that("committed verdicts match independent facts: Ireland lies between M6 and M2, M5", {
+  paths <- read_station_paths()
+  st <- function(a, b) station_path_status(paths, a, b)
+  # Independent of the profile service: M6 is west of Ireland and M2 and M5 are on
+  # its east and south-east coasts, so a straight line from M6 must cross land
+  # (EMODnet point samples above sea level at 53.5 N 8.0 W and 52.2 N 9.0 W,
+  # fetched 2026-12-25). M6 to M3 (south-west) and to M4 (north-west) stays at sea.
+  expect_equal(st("M6", "M2"), "land")
+  expect_equal(st("M6", "M5"), "land")
+  expect_equal(st("M6", "M3"), "clear")
+  expect_equal(st("M6", "M4"), "clear")
+  # M2 (Irish Sea) to M3 (south-west) and M4 (north-west) to M5 (south-east) cross Ireland
+  expect_equal(st("M2", "M3"), "land")
+  expect_equal(st("M4", "M5"), "land")
+})
+
+test_that("stale or missing path data is unknown, never clear (positive controls)", {
+  snap <- read_station_snapshot()
+  paths <- read_station_paths()
+  expect_true(all(paths$status %in% c("clear", "land")))   # the committed file is fresh
+  # a station moved since the file was built: the stored source no longer matches
+  moved <- snap
+  moved$lat[moved$station_id == "M6"] <- moved$lat[moved$station_id == "M6"] + 0.5
+  stale <- read_station_paths(snapshot = moved)
+  expect_true(all(stale$status[stale$from == "M6" | stale$to == "M6"] == "unknown"))
+  expect_true(all(stale$status[stale$from != "M6" & stale$to != "M6"] %in% c("clear", "land")))
+  # a missing file: every pair is unknown, with a warning
+  expect_warning(none <- read_station_paths(path = file.path(tempdir(), "no_such.csv")), "missing")
+  expect_true(all(none$status == "unknown"))
+  # a hand-edited verdict that cannot be tied to its source is not trusted
+  bad <- withr::local_tempfile(fileext = ".csv")
+  raw <- utils::read.csv(station_paths_path(), stringsAsFactors = FALSE)
+  raw$source[1] <- "https://example.org/other"
+  utils::write.csv(raw, bad, row.names = FALSE)
+  edited <- read_station_paths(path = bad)
+  expect_equal(edited$status[1], "unknown")
 })
 
 test_that("the wave_analysis expected-lag section is generated, not typed", {
@@ -687,6 +920,7 @@ test_that("the wave_analysis expected-lag section is generated, not typed", {
   txt <- paste(readLines(file.path(root, "vignettes", "wave_analysis.qmd"), warn = FALSE),
                collapse = "\n")
   expect_match(txt, "m6_expected_lag_table", fixed = TRUE)
+  expect_match(txt, "m6_expected_lag_summary", fixed = TRUE)
 })
 
 # ---- station targets depend on the snapshot file ----------------------------
@@ -718,7 +952,7 @@ station_functions <- c(
   "get_station_info", "get_station_reference", "station_display_table",
   "station_distance_matrix", "analyze_station_pairs", "test_rogue_propagation",
   "compute_extremal_dependence", "fit_spatial_maxstable", "station_depth_caveat",
-  "generate_weekly_summary", "compute_data_coverage"
+  "generate_weekly_summary", "compute_data_coverage", "read_station_paths"
 )
 
 stations_without_snapshot_dep <- function(deps, goal = "station_snapshot_file") {

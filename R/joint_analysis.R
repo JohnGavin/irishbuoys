@@ -125,53 +125,139 @@ swell_group_velocity <- function(period_s) {
   9.80665 * period_s / (4 * pi)
 }
 
+#' Expected Swell Lags From Distances and Path Status
+#'
+#' @param dist Straight-line distances (km).
+#' @param status Path status of each (`"clear"`, `"land"`, `"unknown"`).
+#' @param periods_s Swell periods in seconds.
+#' @return Numeric matrix, one row per distance and one column per period, in
+#'   hours; `NA` unless the status is `"clear"`.
+#' @noRd
+expected_lag_values <- function(dist, status, periods_s = swell_periods_s) {
+  out <- vapply(periods_s, function(period) {
+    lag <- dist / (swell_group_velocity(period) * 3.6)
+    ifelse(status == "clear", lag, NA_real_)
+  }, numeric(length(dist)))
+  matrix(out, nrow = length(dist), ncol = length(periods_s))
+}
+
+#' Text for One Expected Lag
+#' @param lag Lag in hours (`NA` when none can be given).
+#' @param status Path status.
+#' @return Character vector: the lag to one decimal, or why there is none.
+#' @noRd
+format_expected_lag <- function(lag, status) {
+  ifelse(
+    status == "clear" & !is.na(lag), sprintf("%.1f", lag),
+    ifelse(status == "land", lag_text_land, lag_text_unknown)
+  )
+}
+
 #' Expected Travel Time of Swell From One Station to the Others
 #'
 #' @description
-#' For each other station, the distance from `from` (taken from the distance
-#' matrix) and the time swell of each period takes to cover it at its deep-water
-#' group velocity (`swell_group_velocity()`). Rows run from the nearest station to
-#' the farthest, so the order and the lags both follow from the distances; nothing
-#' in a document needs typing.
+#' For each other station, the straight-line distance from `from` (taken from the
+#' distance matrix) and the time swell of each period takes to cover it at its
+#' deep-water group velocity (`swell_group_velocity()`). A pair whose line crosses
+#' land gets no lag ("no direct path (land between)"), and a pair whose line could
+#' not be checked gets none either; see `read_station_paths()`. Rows run from the
+#' nearest station to the farthest, so the order and the lags both follow from
+#' the data; nothing in a document needs typing.
 #'
 #' @param dist_matrix Matrix from [station_distance_matrix()].
 #' @param from Station the swell starts at (default `"M6"`).
 #' @param periods_s Swell periods in seconds.
-#' @return Data frame with `Target`, `Distance (km)` and one `Lag (T=<period> s, h)`
-#'   column per period.
+#' @param paths Data frame from `read_station_paths()`.
+#' @return Data frame with `Target`, `Straight-line distance (km)` and one
+#'   `Lag (T=<period> s, h)` column per period (character: hours, or the reason
+#'   there is none).
 #' @noRd
-expected_lag_table <- function(dist_matrix, from = "M6", periods_s = c(10, 15)) {
+expected_lag_table <- function(dist_matrix, from = "M6", periods_s = swell_periods_s,
+                               paths = read_station_paths()) {
   if (!from %in% rownames(dist_matrix)) {
     cli::cli_abort(c("x" = "Station {.val {from}} is not in the distance matrix."))
   }
   dist <- dist_matrix[from, setdiff(colnames(dist_matrix), from)]
   dist <- sort(dist)
+  status <- station_path_status(paths, rep(from, length(dist)), names(dist))
+  lags <- expected_lag_values(unname(dist), status, periods_s)
   out <- data.frame(
     Target = names(dist),
-    `Distance (km)` = round(unname(dist), 0),
+    `Straight-line distance (km)` = round(unname(dist), 0),
     check.names = FALSE,
     stringsAsFactors = FALSE
   )
-  for (period in periods_s) {
-    out[[sprintf("Lag (T=%g s, h)", period)]] <-
-      round(unname(dist) / (swell_group_velocity(period) * 3.6), 1)
+  for (k in seq_along(periods_s)) {
+    out[[sprintf("Lag (T=%g s, h)", periods_s[k])]] <- format_expected_lag(lags[, k], status)
   }
   out
 }
 
-#' Sentence Stating the Group Velocities Used in the Expected-Lag Table
+#' Sentence Summarising the Expected Lags From One Station
+#'
+#' @description
+#' The range of the lags in `expected_lag_table()`, and which stations have none,
+#' derived from the same data.
+#'
+#' @inheritParams expected_lag_table
+#' @return Character string.
+#' @noRd
+expected_lag_summary <- function(dist_matrix, from = "M6", periods_s = swell_periods_s,
+                                 paths = read_station_paths()) {
+  dist <- sort(dist_matrix[from, setdiff(colnames(dist_matrix), from)])
+  status <- station_path_status(paths, rep(from, length(dist)), names(dist))
+  lags <- expected_lag_values(unname(dist), status, periods_s)
+  parts <- character()
+  if (any(status == "clear")) {
+    parts <- c(parts, sprintf(
+      "Where the straight line from %s to a station stays over water (%s), swell of the periods above needs between %.1f and %.1f hours to cover it.",
+      from, paste(names(dist)[status == "clear"], collapse = ", "),
+      min(lags, na.rm = TRUE), max(lags, na.rm = TRUE)
+    ))
+  } else {
+    parts <- c(parts, sprintf("No straight line from %s stays over water, so no travel time is given.", from))
+  }
+  if (any(status == "land")) {
+    parts <- c(parts, sprintf(
+      "For %s the line crosses land, so there is no direct path and no travel time is given.",
+      paste(names(dist)[status == "land"], collapse = ", ")
+    ))
+  }
+  if (any(status == "unknown")) {
+    parts <- c(parts, sprintf(
+      "For %s the line could not be checked, so no travel time is given.",
+      paste(names(dist)[status == "unknown"], collapse = ", ")
+    ))
+  }
+  paste(parts, collapse = " ")
+}
+
+#' Sentence Stating the Group Velocities Used for Expected Lags
 #'
 #' @param periods_s Swell periods in seconds.
-#' @return Character string, built from `swell_group_velocity()`.
+#' @param paths Data frame from `read_station_paths()`, or `NULL` to leave out the
+#'   sentence about the land check.
+#' @return Character string, built from `swell_group_velocity()` (and, with
+#'   `paths`, the source and fetch date of the land check).
 #' @noRd
-expected_lag_note <- function(periods_s = c(10, 15)) {
+expected_lag_note <- function(periods_s = swell_periods_s, paths = NULL) {
   v <- swell_group_velocity(periods_s)
-  paste0(
-    "Deep-water group velocity g*T/(4*pi): ",
+  note <- paste0(
+    "Deep-water group velocity g \u00d7 T / (4\u03c0): ",
     paste0("T = ", periods_s, " s: ", sprintf("%.1f", v), " m/s (",
            sprintf("%.1f", v * 3.6), " km/h)", collapse = "; "),
-    "."
+    ". Distances are straight lines."
   )
+  if (!is.null(paths)) {
+    fetched <- sort(unique(stats::na.omit(paths$fetched)))
+    note <- paste0(
+      note, " Whether a line crosses land is read from EMODnet Bathymetry elevations ",
+      "sampled along it",
+      if (length(fetched) > 0) paste0(" (fetched ", paste(fetched, collapse = ", "), ")") else "",
+      "; a pair whose line crosses land has no direct path, so no lag is given."
+    )
+  }
+  note
 }
 
 #' Calculate Cross-Correlation Between Two Stations
@@ -278,7 +364,12 @@ cross_correlation_stations <- function(
 #'   - distance_km: distance between stations
 #'   - optimal_lag: lag with max correlation
 #'   - max_correlation: correlation at optimal lag
-#'   - expected_lag: expected lag based on wave propagation (~30 km/h)
+#'   - expected_lag: expected travel time (hours) of swell over the straight-line
+#'     distance at the deep-water group velocity for a period of 10 s; `NA` when
+#'     the line crosses land or could not be checked
+#'   - n_obs: overlapping observations
+#'   - sea_path: `"clear"`, `"land"` or `"unknown"` (see `read_station_paths()`)
+#'   - expected_lag_text: `expected_lag`, or why there is none
 #'
 #' @examples
 #' \dontrun{
@@ -298,6 +389,7 @@ analyze_station_pairs <- function(
   stations <- sort(unique(data$station_id))
   station_info <- get_station_info()
   dist_matrix <- station_distance_matrix(station_info)
+  paths <- read_station_paths()
 
   # Generate all unique pairs
   pairs <- utils::combn(stations, 2, simplify = FALSE)
@@ -309,9 +401,10 @@ analyze_station_pairs <- function(
 
     dist_km <- dist_matrix[pair[1], pair[2]]
 
-    # Expected lag assuming wave propagation speed of ~30 km/h (swell)
-    # This is approximate - actual speed varies with wave period
-    expected_lag_hours <- dist_km / 30
+    # Expected lag: straight-line distance at the group velocity of the
+    # reference swell period; none where the line crosses land
+    sea_path <- station_path_status(paths, pair[1], pair[2])
+    expected_lag_hours <- expected_lag_values(dist_km, sea_path, swell_reference_period_s)[1, 1]
 
     data.frame(
       station1 = pair[1],
@@ -321,6 +414,8 @@ analyze_station_pairs <- function(
       max_correlation = ccf_result$max_correlation,
       expected_lag = round(expected_lag_hours, 1),
       n_obs = ccf_result$n_obs,
+      sea_path = sea_path,
+      expected_lag_text = format_expected_lag(expected_lag_hours, sea_path),
       stringsAsFactors = FALSE
     )
   })
