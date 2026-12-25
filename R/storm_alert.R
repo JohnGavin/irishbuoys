@@ -2,7 +2,8 @@
 #'
 #' @description
 #' Functions for fetching wind forecasts from Open-Meteo, detecting storm events,
-#' and sending email alerts when strong gale winds (Beaufort 9+, >= 41 knots) are forecast.
+#' and sending email alerts when storm-force sustained wind (Beaufort 10 or more,
+#' 48 knots or more by default) is forecast. Gusts never trigger the alert.
 #'
 #' @name storm_alert
 #' @keywords internal
@@ -22,6 +23,39 @@ NULL
   "Near Gale", "Gale", "Strong Gale", "Storm",
   "Violent Storm", "Hurricane Force"
 )
+
+# The one home of the storm-alert threshold, in knots of sustained wind
+# (Beaufort 10, "Storm", is 48 kn and above). Change this one number to change
+# the alert: the email wording, the heading and the Hours column are derived
+# from it, and the workflow carries no copy of it.
+.storm_alert_default_threshold_kn <- 48
+
+#' Storm-Alert Threshold in Knots
+#'
+#' Resolved in order: `threshold_knots`, the `STORM_ALERT_THRESHOLD_KNOTS`
+#' environment variable, then the package default
+#' (`.storm_alert_default_threshold_kn`).
+#'
+#' @param threshold_knots Numeric threshold in knots, or `NULL`.
+#' @return A single number (knots).
+#' @noRd
+storm_alert_threshold <- function(threshold_knots = NULL) {
+  if (!is.null(threshold_knots)) {
+    return(threshold_knots)
+  }
+  default <- .storm_alert_default_threshold_kn
+  env_val <- Sys.getenv("STORM_ALERT_THRESHOLD_KNOTS", unset = "")
+  if (!nzchar(env_val)) {
+    return(default)
+  }
+  if (!grepl("^[0-9]+([.][0-9]+)?$", trimws(env_val))) {
+    cli::cli_warn(
+      "Invalid STORM_ALERT_THRESHOLD_KNOTS={.val {env_val}}, using default {default} knots"
+    )
+    return(default)
+  }
+  as.numeric(trimws(env_val))
+}
 
 #' Convert Wind Speed in Knots to Beaufort Scale
 #'
@@ -534,14 +568,17 @@ summarise_forecast_rogue_risk <- function(marine_forecasts,
 #' Detect Storm Events from Forecast Data
 #'
 #' @description
-#' Filters forecast data for wind speeds at or above the storm threshold.
-#' Threshold is resolved in order: `threshold_knots` parameter, then
-#' `STORM_ALERT_THRESHOLD_KNOTS` env var, then default of 41 knots (Beaufort 9).
+#' Filters forecast data for sustained wind speeds at or above the storm
+#' threshold. Threshold is resolved in order: `threshold_knots` parameter, then
+#' `STORM_ALERT_THRESHOLD_KNOTS` env var, then the package default of 48 knots
+#' (Beaufort 10, Storm).
 #'
 #' @param forecasts Tibble from [fetch_all_forecasts()] or [fetch_open_meteo_forecast()].
-#' @param threshold_knots Numeric threshold in knots (default NULL, uses env var or 41).
-#' @param use_gusts Logical; if TRUE, also flag rows where gusts exceed threshold.
-#'   Default FALSE — only sustained wind speed triggers alerts.
+#' @param threshold_knots Numeric threshold in knots (default NULL, uses the env
+#'   var or the package default, 48).
+#' @param use_gusts Logical; if TRUE, also flag rows where gusts reach the
+#'   threshold. Default FALSE: only sustained wind speed triggers alerts, and
+#'   the alert email says so.
 #'
 #' @return Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn,
 #'   beaufort, description, is_gust_driven. Empty tibble if no storms detected.
@@ -569,22 +606,7 @@ detect_storm_events <- function(forecasts, threshold_knots = NULL,
 
   if (nrow(forecasts) == 0) return(empty_result)
 
-  # Resolve threshold: param > env var > default 41 (Beaufort 9, Strong Gale)
-
-  if (is.null(threshold_knots)) {
-    env_val <- Sys.getenv("STORM_ALERT_THRESHOLD_KNOTS", unset = "")
-    if (nzchar(env_val)) {
-      threshold_knots <- suppressWarnings(as.numeric(env_val))
-      if (is.na(threshold_knots)) {
-        cli::cli_warn(
-          "Invalid STORM_ALERT_THRESHOLD_KNOTS={.val {env_val}}, using default 41 knots"
-        )
-        threshold_knots <- 41
-      }
-    } else {
-      threshold_knots <- 41
-    }
-  }
+  threshold_knots <- storm_alert_threshold(threshold_knots)
 
   # Filter for storm conditions
   storms <- forecasts |>
@@ -654,7 +676,8 @@ fetch_met_eireann_warnings <- function(timeout = 10) {
 #' @param station_info Data frame from [get_station_info()] (default).
 #' @param all_forecasts Full forecast tibble from [fetch_all_forecasts()] for all
 #'   stations (used to show context for calm stations). If NULL, only storm stations shown.
-#' @param threshold_knots Numeric threshold used for triggering (default 41).
+#' @param threshold_knots Numeric threshold used for triggering (default NULL:
+#'   the same resolution as [detect_storm_events()]).
 #' @param met_warnings Character vector from [fetch_met_eireann_warnings()], or NULL.
 #'
 #' @return A blastula email object.
@@ -672,11 +695,12 @@ fetch_met_eireann_warnings <- function(timeout = 10) {
 create_storm_alert_email <- function(storm_events,
                                      station_info = get_station_info(),
                                      all_forecasts = NULL,
-                                     threshold_knots = 41,
+                                     threshold_knots = NULL,
                                      met_warnings = NULL,
                                      forecast_rogue_summary = NULL) {
   rlang::check_installed("blastula", reason = "to compose storm alert emails")
 
+  threshold_knots <- storm_alert_threshold(threshold_knots)
   threshold_beaufort <- knots_to_beaufort(threshold_knots)
   threshold_desc <- beaufort_to_description(threshold_beaufort)
 
@@ -724,9 +748,9 @@ create_storm_alert_email <- function(storm_events,
     is_storm <- isTRUE(r$exceeds_threshold)
     row_bg <- if (is_storm) "background:#fff3cd;" else ""
     name_style <- if (is_storm) "font-weight:bold;color:#d32f2f;" else ""
-    bf_color <- if (r$max_beaufort >= 10) {
+    bf_color <- if (r$max_beaufort >= threshold_beaufort) {
       "color:darkred;font-weight:bold;"
-    } else if (r$max_beaufort >= threshold_beaufort) {
+    } else if (r$max_beaufort >= threshold_beaufort - 1L) {
       "color:darkorange;font-weight:bold;"
     } else {
       "color:#666;"
@@ -865,7 +889,7 @@ create_storm_alert_email <- function(storm_events,
   email_body <- paste0(
     "<div style='font-family:Arial,sans-serif;max-width:780px;margin:auto;font-size:18px;line-height:1.5;'>",
     "<div style='background:#d32f2f;color:white;padding:16px;text-align:center;'>",
-    "<h1 style='margin:0;'>Storm Alert: Strong Gale Force Winds Forecast</h1>",
+    "<h1 style='margin:0;'>Storm Alert: ", threshold_desc, " Force Winds Forecast</h1>",
     "<p style='margin:4px 0 0;font-size:1.2em;'>",
     "<a href='https://johngavin.github.io/irishbuoys/articles/dashboard_static.html' style='color:#ffcdd2;font-weight:bold;'>Dashboard</a>",
     " | <a href='https://johngavin.github.io/irishbuoys/articles/wave_analysis.html#rogue-waves' style='color:#ffcdd2;font-weight:bold;'>Rogue Waves</a>",
@@ -889,10 +913,11 @@ create_storm_alert_email <- function(storm_events,
     "<a href='https://en.wikipedia.org/wiki/Knot_(unit)'>knots</a> (1 kn = 0.514 m/s); ",
     "<a href='https://en.wikipedia.org/wiki/Beaufort_scale'>Beaufort</a> ",
     "classifies sea state (8 = Gale, 10 = Storm, 12 = Hurricane Force).<br>\n",
-    "This alert triggers when sustained wind or gusts reach ",
+    "This alert triggers when sustained wind (the hourly mean wind speed) reaches ",
     "<strong>Beaufort ", threshold_beaufort, " (", threshold_knots, " knots)</strong> or above. ",
+    "Gusts are shown for information and do not trigger it. ",
     "Stations exceeding the threshold are highlighted.<br>\n",
-    "Hours = forecast hours exceeding the threshold in the next 7 days.<br>\n",
+    "Hours = forecast hours at or above ", threshold_knots, " kn of sustained wind in the next 7 days.<br>\n",
     "Source: <a href='https://open-meteo.com/'>Open-Meteo</a> hourly forecasts.<br>\n",
     "Storm alerts run daily at 08:00 UTC; ",
     "buoy observation data updates every 6 hours.",
@@ -903,9 +928,9 @@ create_storm_alert_email <- function(storm_events,
     "<th style='padding:8px;border:1px solid #ddd;'>Area (seen from Ireland)</th>",
     "<th style='padding:8px;border:1px solid #ddd;'>First Storm</th>",
     "<th style='padding:8px;border:1px solid #ddd;'>Max Wind (kn)</th>",
-    "<th style='padding:8px;border:1px solid #ddd;'>Max Gust (kn)</th>",
+    "<th style='padding:8px;border:1px solid #ddd;'>Max Gust (kn, information only)</th>",
     "<th style='padding:8px;border:1px solid #ddd;'>Max Beaufort</th>",
-    "<th style='padding:8px;border:1px solid #ddd;'>Hours</th>",
+    "<th style='padding:8px;border:1px solid #ddd;'>Hours at or above ", threshold_knots, " kn</th>",
     "</tr>",
     table_rows,
     "</table>",
@@ -922,7 +947,7 @@ create_storm_alert_email <- function(storm_events,
     "(<a href='https://github.com/JohnGavin/irishbuoys'>source on GitHub</a>).<br>",
     "Forecast data: <a href='https://open-meteo.com/'>Open-Meteo</a> | ",
     "Buoy observations: <a href='https://erddap.marine.ie/'>Marine Institute ERDDAP</a><br>",
-    "Schedule: storm alerts daily at 08:00 UTC (Beaufort 9+ threshold) | buoy data updates every 6 hours",
+    "Schedule: storm alerts daily at 08:00 UTC (Beaufort ", threshold_beaufort, "+ threshold) | buoy data updates every 6 hours",
     "</p>",
     "<p style='color:#999;font-size:0.8em;font-style:italic;'>",
     "Disclaimer: irishbuoys is an independent open-source project. ",
@@ -965,10 +990,13 @@ create_storm_alert_email <- function(storm_events,
 #'
 #' @description
 #' Main orchestrator: fetches forecasts, detects storms, and sends an email alert
-#' if strong gale winds (Beaufort 9+) are forecast. If no storms are detected, no email is sent.
+#' if the sustained wind forecast reaches the storm threshold (Beaufort 10, 48
+#' knots, by default; gusts do not count). If no storms are detected, no email
+#' is sent.
 #' Uses the same Gmail SMTP pattern as the weekly email report.
 #'
-#' @param threshold_knots Numeric threshold in knots (default NULL, uses env var or 41).
+#' @param threshold_knots Numeric threshold in knots (default NULL, uses the env
+#'   var or the package default, 48).
 #' @param recipient Email recipient (default from `GMAIL_USERNAME` env var).
 #' @param sender Email sender (default from `GMAIL_USERNAME` env var).
 #' @param dry_run Logical; if TRUE, saves HTML preview to tempdir instead of sending.
@@ -991,16 +1019,8 @@ send_storm_alert <- function(threshold_knots = NULL,
                              dry_run = FALSE) {
   cli::cli_h1("Storm Alert Check")
 
-  # Resolve threshold once: param > env var > default 41 (Beaufort 9)
-  if (is.null(threshold_knots)) {
-    env_val <- Sys.getenv("STORM_ALERT_THRESHOLD_KNOTS", unset = "")
-    if (nzchar(env_val)) {
-      threshold_knots <- suppressWarnings(as.numeric(env_val))
-      if (is.na(threshold_knots)) threshold_knots <- 41
-    } else {
-      threshold_knots <- 41
-    }
-  }
+  # Resolve threshold once: param > env var > package default
+  threshold_knots <- storm_alert_threshold(threshold_knots)
   cli::cli_alert_info("Threshold: {threshold_knots} knots (Beaufort {knots_to_beaufort(threshold_knots)})")
 
   # Step 1: Fetch forecasts

@@ -1,7 +1,8 @@
 name: Daily Storm Alert
 
 # Checks Open-Meteo wind forecasts for all Irish buoy stations.
-# Sends email alert ONLY when Beaufort 9+ (strong gale) winds are forecast.
+# Sends email alert ONLY when the forecast sustained wind reaches the storm
+# threshold set in R/storm_alert.R (gusts do not count).
 # No email on calm days.
 #
 # When storms are detected, directly triggers the data update workflow
@@ -23,7 +24,6 @@ jobs:
     env:
       GMAIL_USERNAME: ${{ secrets.GMAIL_USERNAME }}
       GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-      STORM_ALERT_THRESHOLD_KNOTS: '41'
 
     steps:
       - uses: actions/checkout@v6
