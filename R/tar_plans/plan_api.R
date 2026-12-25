@@ -65,7 +65,9 @@ plan_api <- list(
       stations <- stations[!grepl("^String$|^degrees", stations$station_id), ]
       .api_wrap(stations, "stations",
         "All buoy station metadata (ID, call sign, coordinates)")
-    }
+    },
+    # Outside source (ERDDAP): asked again on every run, never kept for ever.
+    cue = targets::tar_cue(mode = "always")
   ),
 
   # Summary statistics (reuses dashboard_stats target)
@@ -235,6 +237,7 @@ plan_api <- list(
   targets::tar_target(
     api_latest,
     {
+      force(data_version) # rebuild when the database content changes
       latest <- generate_api_latest(n = 1L)
       .api_wrap(
         list(
@@ -463,6 +466,7 @@ plan_api <- list(
   targets::tar_target(
     api_bulk_parquet,
     {
+      force(data_version) # rebuild when the database content changes
       parquet_dir <- "docs/vignettes/data"
       dir.create(parquet_dir, recursive = TRUE, showWarnings = FALSE)
       parquet_path <- file.path(parquet_dir, "buoy_data.parquet")

@@ -43,7 +43,7 @@ plan_wave_analysis <- list(
     targets::tar_target(
       analysis_per_station,
       {
-        data_update
+        force(data_version) # rebuild when the database content changes (runs after data_update)
         con <- connect_duckdb()
         on.exit(DBI::dbDisconnect(con))
         data <- buoy_tbl(con) |>
@@ -117,6 +117,7 @@ plan_wave_analysis <- list(
   targets::tar_target(
     rogue_wave_events,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -130,6 +131,7 @@ plan_wave_analysis <- list(
   targets::tar_target(
     rogue_wave_statistics,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 

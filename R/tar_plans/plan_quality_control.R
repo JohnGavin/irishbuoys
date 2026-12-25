@@ -8,6 +8,7 @@ plan_quality_control <- list(
   targets::tar_target(
     data_completeness,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -35,6 +36,7 @@ plan_quality_control <- list(
   targets::tar_target(
     outlier_check,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -69,6 +71,7 @@ plan_quality_control <- list(
   targets::tar_target(
     rogue_waves,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 

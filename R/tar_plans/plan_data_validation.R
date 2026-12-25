@@ -25,6 +25,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_temporal_coverage,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -104,6 +105,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_temporal_gaps,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -160,6 +162,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_sampling_frequency,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -212,6 +215,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_station_completeness,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -268,6 +272,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_duplicate_check,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -306,6 +311,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_freshness,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -341,6 +347,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_value_ranges,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
