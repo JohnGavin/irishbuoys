@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-25
+
+### Completed
+- Unfreeze the public data ([#105](https://github.com/JohnGavin/irishbuoys/issues/105), [#106](https://github.com/JohnGavin/irishbuoys/issues/106), partly). The live `api/v1/latest.json` and Parquet download had stopped at 2026-06-22 because targets that read the database had no data dependency, so they were never rebuilt.
+- New target `data_version` (per-station row count and newest time, exported helper `compute_data_version()`); every target that reads the database now depends on it (33 targets; a test over the pipeline graph fails when one does not). Targets that read outside sources (`telemetry_github_activity`, `api_stations`, `latest_erddap_timestamp`, `stations`) refresh on every run, `recent_data` once a day.
+- `telemetry_github_activity` counted issues and PRs with `per_page = 1` and `length()`, so it always said 1; it now reads `total_count` from the search API and returns NA with a warning when the call fails.
+- One definition of "usable" quality flag (`qc_usable_flags`, `qc_is_usable()`, `qc_filter_usable()`, `qc_status()`, `qc_summary()`): flags 0 (not checked) and 1 (good) are usable, 9 (missing) and NA are not. Flag 0 is no longer called "good": reports show good, not checked and missing separately. Every row of the seed Parquet has flag 0, so the old `qc_flag = 1` filters had been dropping all of it. README, vignette snippets and docs examples updated.
+- `save_api_files` is a `format = "file"` target (value: the paths; `api_files_summary` keeps the size table). New pre-upload check `check_api_outputs()` / `scripts/check_api_outputs.R`: every API file must exist and be valid JSON, and `latest.json` and the Parquet must not be older than the database's newest usable observation (exit 1 fail, 3 could not compare). It runs in `data-update.yml` before the site artifact is uploaded.
+- `data-update.yml`: dry-run mode (`dry_run` input, and always on any ref other than `main`; no Gmail secrets, no commit or push, no Hugging Face, no deploy, no issue; the site is still built and uploaded as an artifact); the CI no longer commits the Parquet (the June file stays tracked as the fixed seed, refreshed by hand); the Hugging Face push is its own job (`push-huggingface`), fails loudly and opens or updates an issue labelled `hf-sync`.
+- New workflow `r-tests.yml` runs `devtools::test()` on every pull request (read-only token, no secrets).
+- `data-freshness-check.yml` also watches the live `latest.json`, the live Parquet and the Hugging Face copy, each with its own `stale-*` and `check-failed-*` labels (`scripts/gh_issue_for_label.sh`, `scripts/freshness_classify.sh`). Limit 96 h: the schedule is every second day (72 h across some month ends) plus about 10 h of ERDDAP lag.
+
+### Known Limitations
+- Not fully resolved: #105 and #106 stay open until a run on `main` has published fresh data and the freshness issues have closed. The seed Parquet (June) is still the bootstrap; each run replays everything since it from ERDDAP.
+- `data_version` sees added rows and new newest times, not in-place revisions of existing rows.
+- Storm-forecast targets are not refreshed by the new dependency: refreshing them would make `data-update.yml` send duplicate storm emails. `storm-alert.yml` still passes the Gmail secrets at job level; not changed here.
+- Why `telemetry_github_activity` once failed with "Invalid GitHub PAT format" was not diagnosed.
+- `generate_api_latest()` prints a dbplyr note ("ORDER BY is ignored in subqueries"); the result is correct.
+- `generate_and_send_summary()` and the storm send functions still read the Gmail variables directly; only the pipeline targets use the dry-run helpers.
+- The Hugging Face push previously may never have run (its `if` read a variable defined in its own step); the first run of the new job is the first real test. The freshness checks have not run on GitHub yet.
+- The Parquet freshness check uses the file's Last-Modified (deploy time), a light proxy; the pre-upload check is what proves the content.
+- Not run here: `devtools::check()` (see the PR).
+
 ## 2026-11-21
 
 ### Completed
