@@ -17,6 +17,8 @@ _targets/
 *.parquet
 *.arrow
 *.csv
+# The station snapshot is the one committed home of station positions and depths
+!inst/extdata/station_snapshot.csv
 inst/extdata/*.duckdb
 # JSON ignored except in docs/ and vignettes/data/
 *.json

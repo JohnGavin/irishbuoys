@@ -876,7 +876,7 @@ Ratio = Max Wave / Signif Wave = `r if(!is.null(worked_signif_wave_example)) pas
 
 # Joint Analysis
 
-**Question:** Does M6 (furthest offshore, 320km) predict wave conditions at other stations hours in advance?
+**Question:** Does M6 (the westernmost, deep-water station) predict wave conditions at other stations hours in advance?
 
 ```{r joint-setup}
 #| include: false
@@ -912,13 +912,13 @@ if (has_joint_data) {
   dist_df$Station <- rownames(dist_df)
   dist_df <- dist_df[, c("Station", colnames(dist_matrix))]
 
-  create_dt(dist_df, "Distances between stations (km). M6 is 320km offshore in deep Atlantic (3000m depth).")
+  create_dt(dist_df, "Distances between stations (km), computed from the station positions in the committed station snapshot (ERDDAP positions).")
 } else {
   htmltools::div(class = "alert alert-warning", "Joint analysis data not available. Run targets::tar_make()")
 }
 ```
 
-**Station Map (conceptual positions):**
+**Station Map (positions from the station snapshot):**
 
 ```{r joint-map}
 #| echo: false
@@ -927,13 +927,13 @@ if (has_joint_data) {
   station_info <- joint_analysis_results$station_info
 
   p <- ggplot(station_info, aes(x = lon, y = lat)) +
-    geom_point(aes(size = depth_m, color = distance_km), alpha = 0.8) +
+    geom_point(aes(size = depth_m, color = station_depth_category(depth_m)), alpha = 0.8) +
     geom_text(aes(label = station_id), vjust = -1.5, size = 4, fontface = "bold") +
     scale_size_continuous(name = "Depth (m)", range = c(4, 12)) +
-    scale_color_viridis_c(name = "Distance\nOffshore (km)", option = "plasma") +
+    scale_color_viridis_d(name = "Depth category", option = "plasma") +
     labs(
       title = "Irish Weather Buoy Network",
-      subtitle = "M6 is 320km offshore in deep Atlantic; others are on continental shelf",
+      subtitle = "Symbol size is water depth; colour is depth category (cut-offs in station_depth_category())",
       x = "Longitude", y = "Latitude"
     ) +
     theme_minimal(base_size = 12) +
@@ -969,7 +969,7 @@ if (has_joint_data && !is.null(pair_correlations_wave)) {
     "Cross-correlations between station pairs. ",
     "Optimal Lag = hours at maximum correlation. ",
     "Expected Lag assumes ~30 km/h wave propagation (typical swell speed). ",
-    "High correlations between nearby stations (M2-M3) suggest shared storm exposure."
+    "High correlations between stations that are close together suggest shared storm exposure."
   ))
 }
 ```
@@ -978,7 +978,7 @@ if (has_joint_data && !is.null(pair_correlations_wave)) {
 
 **Can M6 (offshore) predict wave heights at coastal stations?**
 
-M6 is 320km offshore in the deep Atlantic. Waves reaching M6 will propagate toward coastal stations over several hours.
+M6 is the westernmost station, in deep Atlantic water. Waves reaching M6 will propagate toward coastal stations over several hours.
 
 ```{r joint-m6-pred}
 #| echo: false
@@ -1009,8 +1009,8 @@ if (has_joint_data && !is.null(m6_prediction_summary)) {
 
 - **Positive lag** means M6 observations *precede* coastal observations
 - **R² > 0.5** indicates useful predictive skill
-- Stations facing the Atlantic (M5, M2, M3) should have better predictions
-- M4 (southeast) may have lower skill due to different storm exposure
+- Stations on the Atlantic side (M3 off the south-west, M4 off the north-west) may have better predictions
+- M2 (Irish Sea) and M5 (off the south-east coast) are more sheltered from Atlantic swell and may have lower skill due to different storm exposure
 
 #### Joint Extremes
 

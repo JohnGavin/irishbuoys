@@ -209,10 +209,14 @@ reference:
       - fit_bivariate_copula
       - fit_spatial_maxstable
       - get_station_info
+      - get_station_reference
       - haversine_distance
       - joint_analysis_summary
       - predict_station_lagged
+      - station_depth_category
       - station_distance_matrix
+      - write_station_snapshot
+      - check_station_drift
 
   - title: "API"
     desc: "Functions for REST and static JSON API endpoints"

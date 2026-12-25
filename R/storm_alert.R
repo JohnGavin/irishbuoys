@@ -80,7 +80,8 @@ beaufort_to_description <- function(beaufort) {
 #' @family storm-alert
 #' @examples
 #' \dontrun{
-#' fetch_open_meteo_forecast(51.22, -9.99, "M2", forecast_days = 1)
+#' m2 <- get_station_info()[1, ]
+#' fetch_open_meteo_forecast(m2$lat, m2$lon, m2$station_id, forecast_days = 1)
 #' }
 fetch_open_meteo_forecast <- function(lat, lon, station_id,
                                       forecast_days = 7, timeout = 30) {
@@ -186,7 +187,8 @@ fetch_all_forecasts <- function(station_info = get_station_info(),
 #' @family storm-alert
 #' @examples
 #' \dontrun{
-#' fetch_open_meteo_marine(51.22, -9.99, "M2", forecast_days = 1)
+#' m2 <- get_station_info()[1, ]
+#' fetch_open_meteo_marine(m2$lat, m2$lon, m2$station_id, forecast_days = 1)
 #' }
 fetch_open_meteo_marine <- function(lat, lon, station_id,
                                     forecast_days = 7, timeout = 30) {

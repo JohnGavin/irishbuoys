@@ -154,12 +154,12 @@ plan_wave_analysis <- list(
           TRUE ~ "Strong (>20 m/s)"
         )
 
-        # Station depth categories (approximate)
-        # M2, M3, M4, M5 are deep water; M6 is shelf edge
-        rogues$depth_category <- dplyr::case_when(
-          rogues$station_id %in% c("M2", "M3", "M4", "M5") ~ "Deep Water",
-          rogues$station_id == "M6" ~ "Shelf Edge",
-          TRUE ~ "Unknown"
+        # Station depth categories, derived from the published water depth
+        # (cut-offs: station_depth_category()); a station without a depth is
+        # "Unknown", never a guess
+        station_depths <- get_station_info()
+        rogues$depth_category <- station_depth_category(
+          station_depths$depth_m[match(rogues$station_id, station_depths$station_id)]
         )
 
         # Time of day

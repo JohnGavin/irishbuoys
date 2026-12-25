@@ -13,26 +13,28 @@ NULL
 #'
 #' @description
 #' Returns a data frame with station metadata including coordinates and depths.
+#' The values are read from the committed snapshot
+#' `inst/extdata/station_snapshot.csv` (see [get_station_reference()] for the
+#' sources, fetch date and depth status of each value). Reading it needs no
+#' network, so storm alerts work during an ERDDAP outage.
 #'
-#' @return Data frame with columns: station_id, location, lat, lon, depth_m, distance_km
+#' @return Data frame with columns: station_id, location, lat, lon, depth_m,
+#'   distance_km. `depth_m` is `NA` where no depth is published. `distance_km`
+#'   (distance from shore) is always `NA`: no published source gives it, and
+#'   the values it held before were unsourced. Use [station_depth_category()]
+#'   for depth classes.
 #' @export
 #' @examples
 #' get_station_info()
 get_station_info <- function() {
-
-data.frame(
-    station_id = c("M2", "M3", "M4", "M5", "M6"),
-    location = c(
-      "Southwest Ireland",
-      "Southwest Ireland",
-      "Southeast Ireland",
-      "West Ireland",
-      "Northwest Atlantic"
-    ),
-    lat = c(51.22, 51.22, 51.69, 51.69, 53.07),
-    lon = c(-9.99, -10.55, -6.70, -10.00, -15.93),
-    depth_m = c(155, 155, 62, 70, 3000),
-    distance_km = c(50, 65, 30, 55, 320),
+  ref <- read_station_snapshot()
+  data.frame(
+    station_id = ref$station_id,
+    location = ref$location,
+    lat = ref$lat,
+    lon = ref$lon,
+    depth_m = ref$depth_m,
+    distance_km = NA_real_,
     stringsAsFactors = FALSE
   )
 }
@@ -48,8 +50,11 @@ data.frame(
 #' @return Distance in kilometers
 #' @export
 #' @examples
-#' # Distance from M6 to M2
-#' haversine_distance(53.07, -15.93, 51.22, -9.99)
+#' # Distance from M6 to M2, from the station positions
+#' info <- get_station_info()
+#' m6 <- info[info$station_id == "M6", ]
+#' m2 <- info[info$station_id == "M2", ]
+#' haversine_distance(m6$lat, m6$lon, m2$lat, m2$lon)
 haversine_distance <- function(lat1, lon1, lat2, lon2) {
   # Earth's radius in km
 

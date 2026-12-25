@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-25
+
+### Completed
+- Station positions ([#98](https://github.com/JohnGavin/irishbuoys/issues/98)): `get_station_info()` no longer holds typed coordinates. Positions, water depths and location descriptors for M2-M6 are read from one committed file, `inst/extdata/station_snapshot.csv`, which `inst/scripts/build_station_snapshot.R` writes from live ERDDAP (positions) and the NDBC station pages (depth, descriptor), with the fetch date and source URL on every row. Reading it needs no network, so storm alerts work during an ERDDAP outage.
+- The old table put M2 at the south-west coast (ERDDAP: Irish Sea, 53.48 N 5.43 W), M4 off the south-east (ERDDAP: off the north-west, 55.00 N 10.00 W) and M5 on the west (ERDDAP: off the south-east, 51.69 N 6.70 W). Storm and marine forecasts, distances, expected lags and the spatial-extremes inputs for M2, M4 and M5 used the wrong places until now.
+- New: `get_station_reference()` (values, sources, depth status), `station_depth_category()` (cut-offs 100 m and 1000 m), `check_station_drift()` (snapshot vs live ERDDAP: match / differs / could_not_check; warns, never errors), `write_station_snapshot()`. Pipeline target `station_drift` runs the check every `tar_make()`.
+- `dashboard_static.qmd` no longer carries its own station table: the table and caption are targets (`dash_vignette_station_table`, `dash_vignette_station_caption`) built from the snapshot; chunk titles no longer repeat names, depths or distances. `wave_analysis.qmd`, `storm_oct2020.qmd`, `README` prose corrected to match the positions. The rogue-wave depth category in `plan_wave_analysis.R` is derived from depth.
+
+### Known Limitations
+- `get_station_info()$distance_km` (distance from shore) is now `NA`: its old values were unsourced and no published source gives it.
+- The station pairs of the copula ring and the propagation test were chosen on the wrong map; not changed here (later PR). Published results that used M2, M4 or M5 positions or distances change when the pipeline is next run.
+- Depths for M3, M5 and M6 come from a source whose buoy position is 18 to 37 km from the ERDDAP position (`depth_status` = `published_position_differs`).
+- Version 0.3.1 is provisional: another PR takes 0.3.0; adjust at rebase.
+
 ## 2026-11-21
 
 ### Completed

@@ -7,10 +7,18 @@
 get_station_info()
 }
 \value{
-Data frame with columns: station_id, location, lat, lon, depth_m, distance_km
+Data frame with columns: station_id, location, lat, lon, depth_m,
+distance_km. \code{depth_m} is \code{NA} where no depth is published. \code{distance_km}
+(distance from shore) is always \code{NA}: no published source gives it, and
+the values it held before were unsourced. Use \code{\link[=station_depth_category]{station_depth_category()}}
+for depth classes.
 }
 \description{
 Returns a data frame with station metadata including coordinates and depths.
+The values are read from the committed snapshot
+\code{inst/extdata/station_snapshot.csv} (see \code{\link[=get_station_reference]{get_station_reference()}} for the
+sources, fetch date and depth status of each value). Reading it needs no
+network, so storm alerts work during an ERDDAP outage.
 }
 \examples{
 get_station_info()

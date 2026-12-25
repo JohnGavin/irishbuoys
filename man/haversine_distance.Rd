@@ -18,6 +18,9 @@ Distance in kilometers
 Calculates the great-circle distance between two points using the Haversine formula.
 }
 \examples{
-# Distance from M6 to M2
-haversine_distance(53.07, -15.93, 51.22, -9.99)
+# Distance from M6 to M2, from the station positions
+info <- get_station_info()
+m6 <- info[info$station_id == "M6", ]
+m2 <- info[info$station_id == "M2", ]
+haversine_distance(m6$lat, m6$lon, m2$lat, m2$lon)
 }

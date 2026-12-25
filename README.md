@@ -388,11 +388,13 @@ Buoy Network.
 
 ### Available Stations
 
-- **M2**: Southwest of Ireland
-- **M3**: Southwest of Ireland
-- **M4**: Southeast of Ireland
-- **M5**: West of Ireland
-- **M6**: Northwest of Ireland
+- **M2**: Irish Sea
+- **M3**: Off the south-west coast
+- **M4**: Off the north-west coast
+- **M5**: Off the south-east coast
+- **M6**: Far west, in the Atlantic
+
+Exact positions, depths and their sources: `get_station_reference()`.
 - **M1**: Historical data (decommissioned)
 - **FS1**: Historical data
 

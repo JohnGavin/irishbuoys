@@ -131,7 +131,9 @@ targets::tar_load(c(
   dash_vignette_reg_stats,
   dash_vignette_scatter_data,
   dash_vignette_rogue,
-  dash_vignette_rl
+  dash_vignette_rl,
+  dash_vignette_station_table,
+  dash_vignette_station_caption
 ))
 
 # Aliases for concise access
@@ -261,16 +263,6 @@ create_dt <- function(data, caption = "", time_width = "140px") {
   dt
 }
 
-# Static station info (hardcoded reference data)
-station_info <- data.frame(
-  Station = c("M2", "M3", "M4", "M5", "M6"),
-  Location = c("Southwest Ireland", "Southwest Ireland", "Southeast Ireland", "West Ireland", "Northwest Ireland"),
-  Latitude = c(51.22, 51.22, 51.69, 51.69, 53.07),
-  Longitude = c(-9.99, -10.55, -6.70, -10.00, -15.93),
-  `Water Depth (m)` = c(155, 155, 62, 70, 3000),
-  `Distance from Shore (km)` = c(50, 65, 30, 55, 320),
-  check.names = FALSE
-)
 ```
 
 # Max Wave (m)
@@ -286,40 +278,40 @@ station_info <- data.frame(
 create_dygraph(buoy_hourly, "hmax", paste0("Max Wave (m) - Hourly Data (", date_caption, ")"))
 ```
 
-**Caption:** Time series of [Max Wave](#reference) (m) showing the tallest individual wave recorded during each hourly 17.5-min measurement window. **Hourly data (`r n_hourly_display` observations)** - no daily averaging to preserve full detail. The highest Max Wave (**`r max_hmax` m**) was recorded at **`r max_station_hmax`** on **`r max_hmax_date` UTC** (zoom to this date to see it). M6 (deep Atlantic, 3000m depth) typically shows larger waves due to open ocean exposure.
+**Caption:** Time series of [Max Wave](#reference) (m) showing the tallest individual wave recorded during each hourly 17.5-min measurement window. **Hourly data (`r n_hourly_display` observations)** - no daily averaging to preserve full detail. The highest Max Wave (**`r max_hmax` m**) was recorded at **`r max_station_hmax`** on **`r max_hmax_date` UTC** (zoom to this date to see it). M6 (the deep-water station; depths are in the Station Info table) typically shows larger waves due to open ocean exposure.
 
 #### M2
 
 ```{r}
-#| title: "Max Wave (m) at M2 - Southwest Ireland (155m depth, 50km offshore)"
+#| title: "Max Wave (m) at M2"
 create_dygraph(get_station_data(buoy_hourly, "M2"), "hmax", "Max Wave (m) - M2 Hourly", by_station = FALSE)
 ```
 
 #### M3
 
 ```{r}
-#| title: "Max Wave (m) at M3 - Southwest Ireland (155m depth, 65km offshore)"
+#| title: "Max Wave (m) at M3"
 create_dygraph(get_station_data(buoy_hourly, "M3"), "hmax", "Max Wave (m) - M3 Hourly", by_station = FALSE)
 ```
 
 #### M4
 
 ```{r}
-#| title: "Max Wave (m) at M4 - Southeast Ireland (62m depth, 30km offshore)"
+#| title: "Max Wave (m) at M4"
 create_dygraph(get_station_data(buoy_hourly, "M4"), "hmax", "Max Wave (m) - M4 Hourly", by_station = FALSE)
 ```
 
 #### M5
 
 ```{r}
-#| title: "Max Wave (m) at M5 - West Ireland (70m depth, 55km offshore)"
+#| title: "Max Wave (m) at M5"
 create_dygraph(get_station_data(buoy_hourly, "M5"), "hmax", "Max Wave (m) - M5 Hourly", by_station = FALSE)
 ```
 
 #### M6
 
 ```{r}
-#| title: "Max Wave (m) at M6 - Northwest Atlantic (3000m depth, 320km offshore)"
+#| title: "Max Wave (m) at M6"
 create_dygraph(get_station_data(buoy_hourly, "M6"), "hmax", "Max Wave (m) - M6 Hourly", by_station = FALSE)
 ```
 
@@ -367,35 +359,35 @@ create_dygraph(buoy_hourly, "wave_height", paste0("Signif Wave (m) - Hourly Data
 #### M2
 
 ```{r}
-#| title: "Signif Wave (m) at M2 - Southwest Ireland (155m depth)"
+#| title: "Signif Wave (m) at M2"
 create_dygraph(get_station_data(buoy_hourly, "M2"), "wave_height", "Signif Wave (m) - M2 Hourly", by_station = FALSE)
 ```
 
 #### M3
 
 ```{r}
-#| title: "Signif Wave (m) at M3 - Southwest Ireland (155m depth)"
+#| title: "Signif Wave (m) at M3"
 create_dygraph(get_station_data(buoy_hourly, "M3"), "wave_height", "Signif Wave (m) - M3 Hourly", by_station = FALSE)
 ```
 
 #### M4
 
 ```{r}
-#| title: "Signif Wave (m) at M4 - Southeast Ireland (62m depth)"
+#| title: "Signif Wave (m) at M4"
 create_dygraph(get_station_data(buoy_hourly, "M4"), "wave_height", "Signif Wave (m) - M4 Hourly", by_station = FALSE)
 ```
 
 #### M5
 
 ```{r}
-#| title: "Signif Wave (m) at M5 - West Ireland (70m depth)"
+#| title: "Signif Wave (m) at M5"
 create_dygraph(get_station_data(buoy_hourly, "M5"), "wave_height", "Signif Wave (m) - M5 Hourly", by_station = FALSE)
 ```
 
 #### M6
 
 ```{r}
-#| title: "Signif Wave (m) at M6 - Northwest Atlantic (3000m depth)"
+#| title: "Signif Wave (m) at M6"
 create_dygraph(get_station_data(buoy_hourly, "M6"), "wave_height", "Signif Wave (m) - M6 Hourly", by_station = FALSE)
 ```
 
@@ -442,35 +434,35 @@ create_dygraph(buoy_hourly, "wind_speed", paste0("Wind Speed (knots) - Hourly Da
 #### M2
 
 ```{r}
-#| title: "Wind Speed (kn) at M2 - Southwest Ireland"
+#| title: "Wind Speed (kn) at M2"
 create_dygraph(get_station_data(buoy_hourly, "M2"), "wind_speed", "Wind Speed (kn) - M2 Hourly", by_station = FALSE)
 ```
 
 #### M3
 
 ```{r}
-#| title: "Wind Speed (kn) at M3 - Southwest Ireland"
+#| title: "Wind Speed (kn) at M3"
 create_dygraph(get_station_data(buoy_hourly, "M3"), "wind_speed", "Wind Speed (kn) - M3 Hourly", by_station = FALSE)
 ```
 
 #### M4
 
 ```{r}
-#| title: "Wind Speed (kn) at M4 - Southeast Ireland"
+#| title: "Wind Speed (kn) at M4"
 create_dygraph(get_station_data(buoy_hourly, "M4"), "wind_speed", "Wind Speed (kn) - M4 Hourly", by_station = FALSE)
 ```
 
 #### M5
 
 ```{r}
-#| title: "Wind Speed (kn) at M5 - West Ireland"
+#| title: "Wind Speed (kn) at M5"
 create_dygraph(get_station_data(buoy_hourly, "M5"), "wind_speed", "Wind Speed (kn) - M5 Hourly", by_station = FALSE)
 ```
 
 #### M6
 
 ```{r}
-#| title: "Wind Speed (kn) at M6 - Northwest Atlantic"
+#| title: "Wind Speed (kn) at M6"
 create_dygraph(get_station_data(buoy_hourly, "M6"), "wind_speed", "Wind Speed (kn) - M6 Hourly", by_station = FALSE)
 ```
 
@@ -889,13 +881,7 @@ High gust factors often occur with convective activity, frontal passages, or flo
 ###### Station Info
 
 ```{r}
-create_dt(station_info, paste0(
-  "Irish Weather Buoy Network Stations. ",
-  "Water depth affects wave behavior: shallow (M4) vs deep (M6) stations show different wave characteristics. ",
-  "Distance offshore affects wind exposure and fetch length. ",
-  "M6 is in deep Atlantic waters (3000m depth, 320km offshore), experiencing open ocean conditions. ",
-  "Other stations are on the continental shelf (62-155m depth, 30-65km offshore)."
-))
+create_dt(dash_vignette_station_table, dash_vignette_station_caption)
 ```
 
 #### Data Sources

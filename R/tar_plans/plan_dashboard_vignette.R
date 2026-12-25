@@ -12,6 +12,7 @@
 #' - dash_vignette_reg_stats   : Wind-wave regression statistics
 #' - dash_vignette_rogue       : Rogue merged events, rogue waves, extreme gusts
 #' - dash_vignette_rl          : Return level tables (1yr, 5yr, 10yr, all wide)
+#' - dash_vignette_station_table / _caption : Station table from the station snapshot
 
 plan_dashboard_vignette <- list(
 
@@ -403,5 +404,17 @@ plan_dashboard_vignette <- list(
         rl_all = rl_all_wide
       )
     }
+  ),
+
+  # Station table: positions, depths and names all come from the committed
+  # station snapshot (get_station_reference()); nothing is typed in the vignette
+  targets::tar_target(
+    dash_vignette_station_table,
+    station_display_table()$table
+  ),
+
+  targets::tar_target(
+    dash_vignette_station_caption,
+    station_display_table()$caption
   )
 )

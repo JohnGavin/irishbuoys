@@ -19,6 +19,15 @@ plan_joint_analysis <- list(
     station_distance_matrix(station_info)
   ),
 
+  # Drift check: committed station snapshot vs live ERDDAP. Warns on a
+  # difference, only informs when ERDDAP cannot be reached, and never errors,
+  # so an outage cannot break the pipeline or the storm alert.
+  targets::tar_target(
+    station_drift,
+    check_station_drift(),
+    cue = targets::tar_cue(mode = "always")
+  ),
+
   # Cross-correlation analysis for wave height
   targets::tar_target(
     pair_correlations_wave,
@@ -108,21 +117,21 @@ plan_joint_analysis <- list(
   ),
 
   # Copula analysis for adjacent station pairs (in-memory, safe for crew workers)
-  # M6-M2: offshore to southwest coast
+  # M6-M2: far-west Atlantic station to the Irish Sea station
   targets::tar_target(
     copula_m6_m2_wave,
     fit_bivariate_copula(analysis_data, "M6", "M2", "wave_height", "gumbel"),
     deployment = "worker"
   ),
 
-  # M6-M5: offshore to west coast (closest to M6)
+  # M6-M5: far-west Atlantic station to the south-east-coast station
   targets::tar_target(
     copula_m6_m5_wave,
     fit_bivariate_copula(analysis_data, "M6", "M5", "wave_height", "gumbel"),
     deployment = "worker"
   ),
 
-  # M2-M3: two southwest stations (should be highly correlated)
+  # M2-M3: Irish Sea station and south-west-coast station (not neighbours)
   targets::tar_target(
     copula_m2_m3_wave,
     fit_bivariate_copula(analysis_data, "M2", "M3", "wave_height", "gumbel"),
@@ -130,7 +139,8 @@ plan_joint_analysis <- list(
   ),
 
   # Adjacent ring: 5 geographically adjacent pairs (was C(5,2)=10).
-  # Ring order: M6(offshore) → M5(west) → M4(southeast) → M3(southwest) → M2(southwest) → M6.
+  # Ring order (as chosen on the earlier, wrong map; revisit with the corrected positions):
+  # M6 → M5 → M4 → M3 → M2 → M6.
   # Non-adjacent pairs (M6-M3, M6-M4, M2-M4, M2-M5, M3-M5) removed to halve
   # copula runtime (~2.5 min saved per tar_make). Restored if needed for
   # cross-network dependence analysis.
