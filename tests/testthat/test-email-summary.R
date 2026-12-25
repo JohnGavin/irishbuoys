@@ -109,8 +109,7 @@ test_that("validate_email_freshness: fresh data passes silently", {
 test_that("validate_email_freshness: partially stale data warns", {
   stats <- tibble::tibble(
     station_id = c("M2", "M3", "M4"),
-    latest = Sys.time() - c(1, 200, 200) * 3600  # M2 fresh, M3/M4 stale
-
+    latest = Sys.time() - c(1, 2, 200) * 3600  # M2/M3 fresh, M4 stale
   )
   expect_warning(
     validate_email_freshness(stats),

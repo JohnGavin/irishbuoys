@@ -302,13 +302,21 @@ compute_data_coverage <- function(con, start_date, end_date) {
 
 #' Validate Email Data Freshness
 #'
-#' Checks that the latest observation timestamps in ingestion_stats
-#' are within an acceptable window of the current time.
+#' Checks that the newest observation of each station is recent enough to
+#' send the weekly email. The age of a station is the age of its newest
+#' observation over all time (not just inside the report window). A station
+#' with no observation at all has no age and counts as stale.
 #'
-#' @param ingestion_stats Tibble with `station_id` and `latest` columns
+#' The email is refused (an error) when more than half of the stations are
+#' stale; fewer stale stations give a warning that names them. The guard
+#' stops the email only: callers decide what else happens.
+#'
+#' @param ingestion_stats Tibble with `station_id` and `latest` columns,
+#'   where `latest` is the newest observation of the station (`NA` if none)
 #' @param max_stale_hours Maximum acceptable age of data in hours (default: 96)
 #'
-#' @return ingestion_stats (invisibly), or aborts if ALL stations are stale
+#' @return ingestion_stats (invisibly), or aborts if more than half of the
+#'   stations are stale
 #' @examples
 #' stats <- tibble::tibble(
 #'   station_id = c("M2", "M3"),
@@ -325,28 +333,80 @@ validate_email_freshness <- function(ingestion_stats, max_stale_hours = 96) {
   }
 
   now <- Sys.time()
-  stale <- ingestion_stats |>
-    dplyr::mutate(
-      age_hours = as.numeric(difftime(now, .data$latest, units = "hours"))
-    ) |>
-    dplyr::filter(.data$age_hours > max_stale_hours)
+  age_hours <- as.numeric(difftime(now, ingestion_stats$latest, units = "hours"))
+  no_obs <- is.na(age_hours)
+  is_stale <- no_obs | age_hours > max_stale_hours
+  n_stale <- sum(is_stale)
+  n_total <- nrow(ingestion_stats)
+  stale_ids <- ingestion_stats$station_id[is_stale]
+  detail <- c(
+    "i" = "Stale stations: {paste(stale_ids, collapse = ', ')}",
+    if (any(no_obs)) {
+      c("i" = "No observation at all: {paste(ingestion_stats$station_id[no_obs], collapse = ', ')}")
+    }
+  )
 
-  if (nrow(stale) == nrow(ingestion_stats)) {
+  if (n_stale > n_total / 2) {
+    headline <- if (n_stale == n_total) {
+      "ALL stations have stale data (> {max_stale_hours}h old, or no observation)."
+    } else {
+      "{n_stale} of {n_total} stations have stale data (> {max_stale_hours}h old, or no observation): more than half."
+    }
     cli::cli_abort(c(
-      "x" = "ALL stations have stale data (> {max_stale_hours}h old).",
-      "i" = "Oldest: {round(max(stale$age_hours, na.rm = TRUE), 1)} hours.",
+      "x" = headline,
+      if (any(!no_obs)) {
+        c("i" = "Oldest: {round(max(age_hours, na.rm = TRUE), 1)} hours.")
+      },
+      detail,
       "i" = "Check that data_update target ran successfully before email generation."
     ))
   }
 
-  if (nrow(stale) > 0) {
+  if (n_stale > 0) {
     cli::cli_warn(c(
-      "!" = "{nrow(stale)}/{nrow(ingestion_stats)} stations have data > {max_stale_hours}h old.",
-      "i" = "Stale stations: {paste(stale$station_id, collapse = ', ')}"
+      "!" = "{n_stale}/{n_total} stations have data > {max_stale_hours}h old.",
+      detail
     ))
   }
 
   invisible(ingestion_stats)
+}
+
+#' HTML note naming stations that have stopped reporting
+#'
+#' Computed from the newest observation of each station, never typed: it
+#' lists every station older than `max_stale_hours` (or with no observation)
+#' with the date of its last observation and how long ago that was.
+#'
+#' @param ing `ingestion_stats` from [generate_weekly_summary()].
+#' @param max_stale_hours Age in hours above which a station is an outage.
+#' @return A string of HTML, empty when no station is an outage.
+#' @noRd
+email_outage_note <- function(ing, max_stale_hours = formals(validate_email_freshness)$max_stale_hours) {
+  if (is.null(ing) || nrow(ing) == 0) {
+    return("")
+  }
+  age_h <- as.numeric(difftime(ing$report_composed[1], ing$latest, units = "hours"))
+  out <- is.na(age_h) | age_h > max_stale_hours
+  if (!any(out)) {
+    return("")
+  }
+  items <- vapply(which(out), function(i) {
+    if (is.na(age_h[i])) {
+      paste0("<li><strong>", ing$station_id[i], "</strong>: no observation in the database.</li>")
+    } else {
+      paste0(
+        "<li><strong>No observation from ", ing$station_id[i], " since ",
+        format(ing$latest[i], "%Y-%m-%d"), "</strong> (",
+        floor(age_h[i] / 24), " days ago).</li>"
+      )
+    }
+  }, character(1))
+  paste0(
+    "<p style='color:#dc3545;'><strong>Outage:</strong> ",
+    "stations whose newest observation is more than ", max_stale_hours,
+    " hours old.</p><ul>", paste(items, collapse = ""), "</ul>"
+  )
 }
 
 #' Generate Weekly Summary Statistics
@@ -565,14 +625,22 @@ generate_weekly_summary <- function(
     dplyr::summarise(
       new_records = dplyr::n(),
       earliest = min(.data$time, na.rm = TRUE),
-      latest = max(.data$time, na.rm = TRUE),
       .groups = "drop"
     ) |>
+    dplyr::collect()
+
+  # Newest observation of each station over ALL time (irishbuoys#113): a
+  # station silent for months must show as an outage, not as "no data in the
+  # window". A station with no observation at all stays NA.
+  newest_data <- buoy_tbl(con) |>
+    dplyr::group_by(.data$station_id) |>
+    dplyr::summarise(latest = max(.data$time, na.rm = TRUE), .groups = "drop") |>
     dplyr::collect()
 
   ingestion_stats <- all_stations |>
     dplyr::select("station_id") |>
     dplyr::left_join(ingestion_data, by = "station_id") |>
+    dplyr::left_join(newest_data, by = "station_id") |>
     dplyr::mutate(
       new_records = tidyr::replace_na(new_records, 0L),
       report_composed = report_composed,
@@ -586,10 +654,11 @@ generate_weekly_summary <- function(
     ) |>
     dplyr::arrange(.data$station_id)
 
-  # Validate freshness when data exists (abort if ALL stations stale, warn if some)
-  if (nrow(ingestion_stats) > 0) {
-    validate_email_freshness(ingestion_stats, max_stale_hours = 96)
-  } else {
+  # The freshness guard (validate_email_freshness) runs where the email is
+  # sent (plan_email_report.R, email_preview.R), so a refused email never
+  # stops this summary, the pipeline or the site. The email itself names
+  # every station that has stopped reporting.
+  if (nrow(ingestion_stats) == 0) {
     cli::cli_warn(c(
       "!" = "No ingestion data found in lookback window.",
       "i" = "Email may contain stale data. Check that the database has recent records."
@@ -806,8 +875,8 @@ create_email_summary <- function(summary) {
       paste0(
         "<tr><td>", row$station_id, "</td>",
         "<td>", format(row$new_records, big.mark = ","), "</td>",
-        "<td>", format(row$earliest, "%Y-%m-%d %H:%M"), "</td>",
-        "<td>", format(row$latest, "%Y-%m-%d %H:%M"), "</td>",
+        "<td>", if (is.na(row$earliest)) "-" else format(row$earliest, "%Y-%m-%d %H:%M"), "</td>",
+        "<td>", if (is.na(row$latest)) "none" else format(row$latest, "%Y-%m-%d %H:%M"), "</td>",
         "<td>", stale_label, "</td></tr>"
       )
     }, character(1)), collapse = "")
@@ -815,8 +884,9 @@ create_email_summary <- function(summary) {
     composed_ts <- format(ing$report_composed[1], "%Y-%m-%d %H:%M:%S %Z")
     paste0(
       "<p><small>Report composed: <strong>", composed_ts, "</strong>. ",
-      "Staleness = hours since latest observation. ",
+      "Latest = the station's newest observation ever; Staleness = hours since then. ",
       "<span style='color:#dc3545'>Alert</span> if &gt; 18h.</small></p>",
+      email_outage_note(ing),
       "<table border='1' style='border-collapse: collapse;'>",
       "<tr><th>Station</th><th>New Records</th><th>Earliest</th>",
       "<th>Latest</th><th>Staleness</th></tr>",
