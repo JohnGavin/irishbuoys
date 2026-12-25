@@ -149,6 +149,7 @@ cor_wave_hmax <- sc$cor_wave_hmax
 max_hmax <- sc$max_hmax
 max_hmax_date <- sc$max_hmax_date
 max_station_hmax <- sc$max_hmax_station
+hmax_suspect_note <- sc$hmax_suspect_note
 max_signif <- sc$max_signif
 max_signif_date <- sc$max_signif_date
 max_station_signif <- sc$max_signif_station
@@ -278,7 +279,7 @@ create_dt <- function(data, caption = "", time_width = "140px") {
 create_dygraph(buoy_hourly, "hmax", paste0("Max Wave (m) - Hourly Data (", date_caption, ")"))
 ```
 
-**Caption:** Time series of [Max Wave](#reference) (m) showing the tallest individual wave recorded during each hourly 17.5-min measurement window. **Hourly data (`r n_hourly_display` observations)** - no daily averaging to preserve full detail. The highest Max Wave (**`r max_hmax` m**) was recorded at **`r max_station_hmax`** on **`r max_hmax_date` UTC** (zoom to this date to see it). M6 (the deep-water station; depths are in the Station Info table) typically shows larger waves due to open ocean exposure.
+**Caption:** Time series of [Max Wave](#reference) (m) showing the tallest individual wave recorded during each hourly 17.5-min measurement window. **Hourly data (`r n_hourly_display` observations)** - no daily averaging to preserve full detail. The highest Max Wave (**`r max_hmax` m**) was recorded at **`r max_station_hmax`** on **`r max_hmax_date` UTC** (zoom to this date to see it). M6 (the deep-water station; depths are in the Station Info table) typically shows larger waves due to open ocean exposure. `r hmax_suspect_note`
 
 #### M2
 

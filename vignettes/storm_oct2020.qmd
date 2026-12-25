@@ -24,7 +24,7 @@ stations <- get_station_info()
 peaks <- storm_peak_summary(storm)
 story <- storm_story(storm, "M6")
 min_share_pct <- round(100 * storm_min_valid_share)
-max_ratio <- storm_max_hmax_hs_ratio
+max_ratio <- .wave_fault_rules$max_hmax_hs_ratio
 n_stations <- length(unique(storm$station_id))
 
 peaks_ok <- peaks[peaks$peak_status == "ok", ]

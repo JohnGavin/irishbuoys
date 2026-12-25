@@ -80,6 +80,13 @@ plan_wave_analysis <- list(
         analysis_per_station_M6
       )
       cli::cli_alert_success("Loaded {nrow(data)} QC-passed observations")
+      # Hmax of rows in sensor-fault episodes is set to NA (raw value kept in
+      # hmax_raw, flag in wave_fault) so rogue-wave counts, return levels and
+      # records leave them out. No row is removed. See R/wave_faults.R.
+      data <- mask_faulty_hmax(data)
+      cli::cli_alert_info(
+        "{sum(data$wave_fault)} row{?s} in suspected sensor-fault episodes: Hmax left out"
+      )
       validate_buoy_data(data, "analysis_data", min_rows = 100)
     }
   ),

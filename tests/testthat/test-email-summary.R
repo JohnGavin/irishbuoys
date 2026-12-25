@@ -10,7 +10,7 @@ test_that("generate_weekly_summary returns expected structure", {
   expect_named(result, c(
     "current_week", "previous_week", "historical",
     "extreme_events", "ingestion_stats", "data_coverage",
-    "db_stats", "update_result", "report_date", "period"
+    "db_stats", "update_result", "report_date", "period", "suspect_readings"
   ), ignore.order = TRUE)
   expect_s3_class(result$current_week, "data.frame")
   expect_s3_class(result$previous_week, "data.frame")

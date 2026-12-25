@@ -13,11 +13,9 @@
 #' @keywords internal
 NULL
 
-# Largest Hmax/Hs ratio of a reading that is still counted as one reading of the
-# same sea. A package convention, chosen well above the rogue-wave ratio of 2
-# (rogue waves must stay in) and well below the one fault seen in the October
-# 2020 data (a ratio of 14); not a published limit.
-storm_max_hmax_hs_ratio <- 3
+# The largest Hmax/Hs ratio of a reading that is still counted as one reading
+# of the same sea is `.wave_fault_rules$max_hmax_hs_ratio` (R/wave_faults.R):
+# the weekly email, the rogue-wave counts and this summary use the one value.
 
 # Smallest share of a station's hours that must have a valid reading for a peak
 # to be reported. A package convention.
@@ -28,7 +26,7 @@ storm_min_valid_share <- 0.5
 #' @param max_ratio Largest Hmax/Hs ratio accepted.
 #' @return Logical vector, `FALSE` for any missing value.
 #' @noRd
-storm_valid_reading <- function(hmax, hs, max_ratio = storm_max_hmax_hs_ratio) {
+storm_valid_reading <- function(hmax, hs, max_ratio = .wave_fault_rules$max_hmax_hs_ratio) {
   ok <- !is.na(hmax) & !is.na(hs) & hs > 0 & hmax >= hs & hmax <= max_ratio * hs
   ok %in% TRUE
 }

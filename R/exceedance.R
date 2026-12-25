@@ -88,7 +88,9 @@ ib_rogue_ratio_thresholds <- function() {
     n_na_dropped = as.integer(sum(has_na)),
     n_not_computable = as.integer(n_not_computable),
     n_hmax_lt_hs = as.integer(sum(kept$hmax < kept$wave_height)),
-    n_ratio_gt_3 = as.integer(sum(kept$hmax / kept$wave_height > 3)),
+    n_ratio_gt_3 = as.integer(sum(
+      kept$hmax / kept$wave_height > .wave_fault_rules$max_hmax_hs_ratio
+    )),
     n_plotted = nrow(kept)
   )
 
@@ -117,7 +119,8 @@ ib_rogue_ratio_thresholds <- function() {
     checks$n_na_dropped, " dropped for NA values and ",
     checks$n_not_computable, " with Hs or period <= 0; ",
     checks$n_hmax_lt_hs, " with Hmax < Hs and ",
-    checks$n_ratio_gt_3, " with Hmax/Hs > 3 kept (flagged, not dropped)."
+    checks$n_ratio_gt_3, " with Hmax/Hs > ", .wave_fault_rules$max_hmax_hs_ratio,
+    " kept (flagged, not dropped)."
   )
   list(data = out, checks = checks, caption = checks$caption)
 }

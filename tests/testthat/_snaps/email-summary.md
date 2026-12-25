@@ -68,9 +68,9 @@
     Code
       sort(names(result))
     Output
-       [1] "current_week"    "data_coverage"   "db_stats"        "extreme_events" 
-       [5] "historical"      "ingestion_stats" "period"          "previous_week"  
-       [9] "report_date"     "update_result"  
+       [1] "current_week"     "data_coverage"    "db_stats"         "extreme_events"  
+       [5] "historical"       "ingestion_stats"  "period"           "previous_week"   
+       [9] "report_date"      "suspect_readings" "update_result"   
 
 ---
 

@@ -331,6 +331,7 @@ plan_telemetry <- list(
         rogue <- dplyr::tbl(con, "buoy_data") |>
           dplyr::filter(qc_flag == 1L) |>
           dplyr::collect() |>
+          mask_faulty_hmax() |>  # sensor-fault episodes: Hmax left out
           dplyr::mutate(
             month = lubridate::floor_date(time, "month"),
             is_rogue = hmax > 2 * wave_height & wave_height > 0

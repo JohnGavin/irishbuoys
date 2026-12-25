@@ -27,7 +27,9 @@ detect_rogue_waves(
 \item{stations}{Optional vector of station IDs to filter}
 }
 \value{
-Data frame of rogue wave events with associated conditions
+Data frame of rogue wave events with associated conditions. Readings
+in suspected sensor-fault episodes (\code{\link[=flag_wave_faults]{flag_wave_faults()}}) are left out;
+their number is in \code{attr(x, "n_suspect_excluded")}.
 }
 \description{
 Functions for detecting and analyzing rogue waves from buoy data.

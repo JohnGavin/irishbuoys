@@ -68,4 +68,10 @@ result$h3_table
 DBI::dbDisconnect(con)
 }
 }
+\seealso{
+Other rogue-waves: 
+\code{\link{flag_wave_faults}()},
+\code{\link{mask_faulty_hmax}()},
+\code{\link{summarise_wave_faults}()}
+}
 \concept{rogue-waves}

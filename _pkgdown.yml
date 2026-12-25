@@ -111,6 +111,9 @@ reference:
       - add_wave_metrics
       - rogue_wave_report
       - test_rogue_propagation
+      - flag_wave_faults
+      - mask_faulty_hmax
+      - summarise_wave_faults
 
   - title: "Extreme Value Analysis"
     desc: "Functions for fitting extreme value models"

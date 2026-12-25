@@ -37,6 +37,16 @@ plan_wave_vignette <- list(
     }
   ),
 
+  # Sentence stating how many readings sensor-fault episodes took out of the
+  # Hmax-based figures (empty when none)
+  targets::tar_target(
+    wave_vignette_fault_note,
+    wave_fault_note(
+      sum(wave_fault_summary$n_fault),
+      "the rogue-wave events, Hmax return levels and records"
+    )
+  ),
+
   # Rogue wave events table with gust_ratio column
   targets::tar_target(
     wave_vignette_rogue_table,

@@ -69,6 +69,11 @@ plan_dashboard_vignette <- list(
         max_hmax = round(max_hmax_row$hmax, 1),
         max_hmax_date = format(max_hmax_row$time, "%Y-%m-%d %H:%M"),
         max_hmax_station = max_hmax_row$station_id,
+        # Rows in sensor-fault episodes, left out of every Max Wave figure
+        n_hmax_suspect = sum(data$wave_fault),
+        hmax_suspect_note = wave_fault_note(
+          sum(data$wave_fault), "the Max Wave records, tables and plots"
+        ),
         max_signif = round(max_signif_row$wave_height, 1),
         max_signif_date = format(max_signif_row$time, "%Y-%m-%d %H:%M"),
         max_signif_station = max_signif_row$station_id,

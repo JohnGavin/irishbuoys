@@ -247,6 +247,7 @@ tryCatch({
   targets::tar_load(c(
     wave_vignette_missing_summary,
     wave_vignette_rogue_table,
+    wave_vignette_fault_note,
     wave_vignette_rl_wide,
     wave_vignette_gpd_params,
     wave_vignette_threshold_sens,
@@ -256,6 +257,7 @@ tryCatch({
   # Fallback: targets may not exist in older pipeline runs
   wave_vignette_missing_summary <<- NULL
   wave_vignette_rogue_table <<- NULL
+  wave_vignette_fault_note <<- ""
   wave_vignette_rl_wide <<- NULL
   wave_vignette_gpd_params <<- NULL
   wave_vignette_threshold_sens <<- NULL
@@ -477,6 +479,8 @@ if (!is.null(wave_vignette_missing_summary)) {
 # Rogue Waves
 
 **Rogue Wave Definition:** Max Wave / Signif Wave > 2.0. See [definitions](#definitions) and [methodology](#methodology) for details.
+
+`r wave_vignette_fault_note`
 
 ## All Events
 

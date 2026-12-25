@@ -14,7 +14,9 @@ analyze_rogue_statistics(con, threshold = 2, min_wave_height = 2)
 \item{min_wave_height}{Minimum significant wave height (default: 2m)}
 }
 \value{
-List containing rogue wave statistics by station and overall
+List containing rogue wave statistics by station and overall.
+Readings in suspected sensor-fault episodes (\code{\link[=flag_wave_faults]{flag_wave_faults()}}) are
+left out of every count and counted in \code{suspect_excluded}.
 }
 \description{
 Computes statistics on rogue wave occurrence rates and associated conditions.

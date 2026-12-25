@@ -41,7 +41,8 @@ plan_quality_control <- list(
       # Use dplyr/dbplyr - check extreme values with bind_rows instead of UNION ALL
       buoy_tbl <- dplyr::tbl(con, "buoy_data") |>
         dplyr::filter(qc_flag == 1L) |>
-        dplyr::collect()
+        dplyr::collect() |>
+        mask_faulty_hmax()  # sensor-fault episodes: Hmax left out, not deleted
 
       # Wave height outliers
       wave_outliers <- buoy_tbl |>
@@ -72,14 +73,16 @@ plan_quality_control <- list(
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
-      # Use dplyr/dbplyr for rogue wave detection
+      # Rows are flagged for sensor-fault episodes before the rule is applied
+      # (R/wave_faults.R): an episode needs the rows around a reading.
       dplyr::tbl(con, "buoy_data") |>
+        dplyr::filter(qc_flag == 1L) |>
+        dplyr::collect() |>
+        mask_faulty_hmax() |>
         dplyr::filter(
           hmax > 2 * wave_height,
-          wave_height > 0,
-          qc_flag == 1L
+          wave_height > 0
         ) |>
-        dplyr::collect() |>
         dplyr::mutate(
           height_ratio = hmax / wave_height
         ) |>
@@ -87,6 +90,12 @@ plan_quality_control <- list(
         dplyr::arrange(dplyr::desc(time)) |>
         head(100)
     }
+  ),
+
+  # Rows in suspected sensor-fault episodes, per station
+  targets::tar_target(
+    wave_fault_summary,
+    summarise_wave_faults(analysis_data)
   ),
 
   # Generate data quality report
@@ -97,6 +106,7 @@ plan_quality_control <- list(
         completeness = data_completeness,
         outliers = outlier_check,
         rogue_waves = rogue_waves,
+        wave_faults = wave_fault_summary,
         report_date = Sys.Date()
       )
     }

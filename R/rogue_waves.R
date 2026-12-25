@@ -21,7 +21,9 @@
 #' @param end_date Optional end date filter
 #' @param stations Optional vector of station IDs to filter
 #'
-#' @return Data frame of rogue wave events with associated conditions
+#' @return Data frame of rogue wave events with associated conditions. Readings
+#'   in suspected sensor-fault episodes ([flag_wave_faults()]) are left out;
+#'   their number is in `attr(x, "n_suspect_excluded")`.
 #'
 #' @export
 #' @examples
@@ -63,32 +65,42 @@ detect_rogue_waves <- function(
     ))
   }
 
-  # Start with lazy table reference
+  # Rows are read first and flagged for sensor-fault episodes (R/wave_faults.R)
+  # because an episode needs the rows around a reading, not only the reading.
+  # Context hours before `start_date` let an episode that began earlier be seen.
   tbl_ref <- buoy_tbl(con)
-
-  # Apply filters using dplyr verbs
-  tbl_ref <- tbl_ref |>
-    dplyr::filter(
-      !is.na(.data$hmax),
-      !is.na(.data$wave_height),
-      .data$wave_height >= !!min_wave_height,
-      .data$hmax > !!threshold * .data$wave_height
-    )
-
-  if (!is.null(start_date)) {
-    tbl_ref <- tbl_ref |> dplyr::filter(.data$time >= !!start_date)
-  }
-
-  if (!is.null(end_date)) {
-    tbl_ref <- tbl_ref |> dplyr::filter(.data$time <= !!end_date)
-  }
-
   if (!is.null(stations)) {
     tbl_ref <- tbl_ref |> dplyr::filter(.data$station_id %in% !!stations)
   }
+  lo <- if (is.null(start_date)) NULL else as.POSIXct(start_date, tz = "UTC")
+  hi <- if (is.null(end_date)) NULL else as.POSIXct(end_date, tz = "UTC")
+  if (!is.null(lo)) {
+    lo_read <- lo - .wave_fault_rules$context_hours * 3600
+    tbl_ref <- tbl_ref |> dplyr::filter(.data$time >= !!lo_read)
+  }
+  if (!is.null(hi)) {
+    tbl_ref <- tbl_ref |> dplyr::filter(.data$time <= !!hi)
+  }
 
-  # Select columns and calculate rogue ratio
-  rogues <- tbl_ref |>
+  all_rows <- tbl_ref |>
+    dplyr::select(
+      "station_id", "time", "wave_height", "hmax",
+      "wave_period", "tp", "wind_speed", "wind_direction",
+      "gust", "atmospheric_pressure", "sea_temperature"
+    ) |>
+    dplyr::collect()
+  all_rows$time <- as.POSIXct(all_rows$time, tz = "UTC")
+  all_rows <- flag_wave_faults(all_rows)
+
+  in_window <- rep(TRUE, nrow(all_rows))
+  if (!is.null(lo)) in_window <- in_window & all_rows$time >= lo
+  if (!is.null(hi)) in_window <- in_window & all_rows$time <= hi
+  meets_rule <- in_window & !is.na(all_rows$hmax) & !is.na(all_rows$wave_height) &
+    all_rows$wave_height >= min_wave_height &
+    all_rows$hmax > threshold * all_rows$wave_height
+  n_suspect_excluded <- sum(meets_rule & all_rows$wave_fault)
+
+  rogues <- all_rows[meets_rule & !all_rows$wave_fault, , drop = FALSE] |>
     dplyr::mutate(
       rogue_ratio = .data$hmax / .data$wave_height,
       peak_period = .data$tp
@@ -98,13 +110,19 @@ detect_rogue_waves <- function(
       "wave_period", "peak_period", "wind_speed", "wind_direction",
       "gust", "atmospheric_pressure", "sea_temperature"
     ) |>
-    dplyr::arrange(dplyr::desc(.data$rogue_ratio), dplyr::desc(.data$time)) |>
-    dplyr::collect()
+    dplyr::arrange(dplyr::desc(.data$rogue_ratio), dplyr::desc(.data$time))
+  rogues <- tibble::as_tibble(rogues)
+  attr(rogues, "n_suspect_excluded") <- as.integer(n_suspect_excluded)
 
   if (nrow(rogues) > 0) {
     cli::cli_alert_success("Detected {nrow(rogues)} rogue wave events (threshold: {threshold})")
   } else {
     cli::cli_alert_info("No rogue waves detected with threshold {threshold}")
+  }
+  if (n_suspect_excluded > 0L) {
+    cli::cli_alert_info(
+      "{n_suspect_excluded} reading{?s} in suspected sensor-fault episodes left out (see {.fn flag_wave_faults})"
+    )
   }
 
   return(rogues)
@@ -119,7 +137,9 @@ detect_rogue_waves <- function(
 #' @param threshold Hmax/WaveHeight ratio threshold (default: 2.0)
 #' @param min_wave_height Minimum significant wave height (default: 2m)
 #'
-#' @return List containing rogue wave statistics by station and overall
+#' @return List containing rogue wave statistics by station and overall.
+#'   Readings in suspected sensor-fault episodes ([flag_wave_faults()]) are
+#'   left out of every count and counted in `suspect_excluded`.
 #'
 #' @export
 #' @examples
@@ -137,21 +157,24 @@ analyze_rogue_statistics <- function(
 
   cli::cli_h2("Analyzing Rogue Wave Statistics")
 
-  # Eligible observations: wave_height >= threshold with valid hmax
-  eligible_tbl <- buoy_tbl(con) |>
-    dplyr::filter(
-      .data$wave_height >= !!min_wave_height,
-      !is.na(.data$hmax),
-      !is.na(.data$wave_height)
-    )
+  # Eligible observations: wave_height >= threshold with valid hmax, outside
+  # sensor-fault episodes. All rows are read and flagged first because an
+  # episode needs the rows around a reading (R/wave_faults.R).
+  all_rows <- buoy_tbl(con) |> dplyr::collect()
+  all_rows$time <- as.POSIXct(all_rows$time, tz = "UTC")
+  all_rows <- flag_wave_faults(all_rows)
+  eligible_all <- all_rows[
+    !is.na(all_rows$hmax) & !is.na(all_rows$wave_height) &
+      all_rows$wave_height >= min_wave_height, , drop = FALSE
+  ]
+  suspect_by_station <- table(eligible_all$station_id[eligible_all$wave_fault])
+  n_suspect_excluded <- sum(eligible_all$wave_fault)
 
-  # Overall statistics
-  eligible_data <- eligible_tbl |>
+  eligible_data <- eligible_all[!eligible_all$wave_fault, , drop = FALSE] |>
     dplyr::mutate(
       is_rogue = .data$hmax > !!threshold * .data$wave_height,
       rogue_ratio = .data$hmax / .data$wave_height
-    ) |>
-    dplyr::collect()
+    )
 
   rogue_data <- dplyr::filter(eligible_data, .data$is_rogue)
 
@@ -161,7 +184,8 @@ analyze_rogue_statistics <- function(
     rogue_pct = round(100 * nrow(rogue_data) / max(nrow(eligible_data), 1), 2),
     avg_rogue_ratio = if (nrow(rogue_data) > 0) round(mean(rogue_data$rogue_ratio), 4) else NA_real_,
     max_rogue_ratio = if (nrow(rogue_data) > 0) round(max(rogue_data$rogue_ratio), 4) else NA_real_,
-    max_hmax = if (nrow(rogue_data) > 0) round(max(rogue_data$hmax), 2) else NA_real_
+    max_hmax = if (nrow(rogue_data) > 0) round(max(rogue_data$hmax), 2) else NA_real_,
+    suspect_excluded = as.integer(n_suspect_excluded)
   )
 
   # Statistics by station
@@ -177,6 +201,10 @@ analyze_rogue_statistics <- function(
       .groups = "drop"
     ) |>
     dplyr::arrange(dplyr::desc(.data$rogue_pct))
+  by_station$suspect_excluded <- as.integer(
+    ifelse(by_station$station_id %in% names(suspect_by_station),
+           suspect_by_station[by_station$station_id], 0L)
+  )
 
   # Conditions associated with rogue waves vs normal waves
   conditions <- eligible_data |>
@@ -214,6 +242,11 @@ analyze_rogue_statistics <- function(
   cli::cli_alert_info("Rogue wave events: {overall$rogue_count} ({overall$rogue_pct}%)")
   if (!is.na(overall$max_hmax)) {
     cli::cli_alert_info("Maximum Hmax observed: {round(overall$max_hmax, 2)}m")
+  }
+  if (n_suspect_excluded > 0L) {
+    cli::cli_alert_info(
+      "{n_suspect_excluded} eligible reading{?s} in suspected sensor-fault episodes left out"
+    )
   }
 
  return(result)

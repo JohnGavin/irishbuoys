@@ -237,10 +237,11 @@ test_that("a summary without an Hmax figure says N/A rather than reusing Hs", {
 
 test_that("generate_weekly_summary reports the week's peak Hs and highest Hmax separately", {
   t <- week_times(days = 5)
+  n <- length(t)
+  hs <- c(2 + 0.5 * sin(seq_len(n - 1)), 3.6)  # varies: a constant Hs is a stuck sensor
   rows <- data.frame(
-    time = t, station_id = "M2",
-    wave_height = c(rep(2, length(t) - 1), 3.6),
-    hmax = c(rep(3.4, length(t) - 1), 6.2)
+    time = t, station_id = "M2", wave_height = hs,
+    hmax = c(1.6 * hs[-n], 6.2), wave_period = 6 + sin(seq_len(n) / 5)
   )
   db <- make_obs_db(rows)
   res <- suppressMessages(generate_weekly_summary(db_path = db))

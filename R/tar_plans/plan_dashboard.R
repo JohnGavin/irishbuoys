@@ -34,6 +34,11 @@ plan_dashboard <- list(
       # Convert time
       data$time <- as.POSIXct(data$time, tz = "UTC")
 
+      # Hmax of rows in sensor-fault episodes is set to NA (raw value in
+      # hmax_raw, flag in wave_fault): records, rogue tables and Hmax plots
+      # leave them out and the dashboard says how many. No row is removed.
+      data <- mask_faulty_hmax(data)
+
       cli::cli_alert_success("Prepared {nrow(data)} records for dashboard")
       data
     }

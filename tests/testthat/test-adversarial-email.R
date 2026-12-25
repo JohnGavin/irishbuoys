@@ -185,7 +185,7 @@ test_that("generate_weekly_summary: valid call with all defaults", {
   expect_named(result, c(
     "current_week", "previous_week", "historical",
     "extreme_events", "ingestion_stats", "data_coverage",
-    "db_stats", "update_result", "report_date", "period"
+    "db_stats", "update_result", "report_date", "period", "suspect_readings"
   ), ignore.order = TRUE)
 })
 
@@ -422,7 +422,7 @@ test_that("generate_and_send_summary: valid call with defaults", {
       expect_named(result, c(
         "current_week", "previous_week", "historical",
         "extreme_events", "ingestion_stats", "data_coverage",
-        "db_stats", "update_result", "report_date", "period"
+        "db_stats", "update_result", "report_date", "period", "suspect_readings"
       ), ignore.order = TRUE)
     }
   )
