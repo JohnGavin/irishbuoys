@@ -102,3 +102,52 @@ test_that("every exemption names a real target and states a reason", {
   expect_true(all(names(exempt_from_data_version) %in% graph$manifest$name))
   expect_true(all(nzchar(exempt_from_data_version)))
 })
+
+# ---- Outside sources nobody reads keep targets' default cue ----
+
+plan_target <- function(plan_file, plan_name, target) {
+  path <- testthat::test_path("..", "..", "R", "tar_plans", plan_file)
+  testthat::skip_if_not(file.exists(path), "plan files are not in this checkout")
+  env <- new.env(parent = asNamespace("irishbuoys"))
+  sys.source(path, env)
+  found <- Filter(
+    function(t) identical(t$settings$name, target),
+    env[[plan_name]]
+  )
+  expect_length(found, 1L)
+  found[[1]]
+}
+
+test_that("targets that no other target reads are not refreshed on every run", {
+  skip_if_not_installed("targets")
+  # Nothing depends on these three, so an extra ERDDAP call per run bought
+  # nothing (checked with targets::tar_network(): no outgoing edge).
+  for (target in c("latest_erddap_timestamp", "stations", "recent_data")) {
+    t <- plan_target("plan_data_acquisition.R", "plan_data_acquisition", target)
+    expect_equal(t$cue$mode, "thorough", info = target)
+  }
+})
+
+test_that("the targets that must be refreshed on every run still are", {
+  skip_if_not_installed("targets")
+  expect_equal(
+    plan_target("plan_data_acquisition.R", "plan_data_acquisition", "data_version")$cue$mode,
+    "always"
+  )
+  expect_equal(
+    plan_target("plan_api.R", "plan_api", "api_stations")$cue$mode,
+    "always"
+  )
+})
+
+test_that("nothing in the pipeline reads the three targets that were reverted", {
+  skip_on_cran()
+  skip_if_not_installed("targets")
+  root <- project_root()
+  skip_if(is.null(root), "_targets.R is not in this checkout")
+  graph <- pipeline_graph(root)
+  for (target in c("latest_erddap_timestamp", "stations", "recent_data")) {
+    expect_true(target %in% graph$manifest$name, info = target)
+    expect_equal(graph$edges$to[graph$edges$from == target], character(0), info = target)
+  }
+})

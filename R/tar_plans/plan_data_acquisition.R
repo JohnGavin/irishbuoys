@@ -3,12 +3,10 @@
 #' This plan handles downloading and storing data from the Irish Weather Buoy Network
 
 plan_data_acquisition <- list(
-  # Check for latest available data on ERDDAP.
-  # Outside source: always re-asked, otherwise the first answer is kept forever.
+  # Check for latest available data on ERDDAP
   targets::tar_target(
     latest_erddap_timestamp,
-    get_latest_timestamp(),
-    cue = targets::tar_cue(mode = "always")
+    get_latest_timestamp()
   ),
 
   # Get current database statistics
@@ -54,24 +52,18 @@ plan_data_acquisition <- list(
     cue = targets::tar_cue(mode = "always")
   ),
 
-  # Download a 30-day window for analysis. Outside source with a moving window
-  # (Sys.Date()), so it is refreshed at most once a day instead of never.
+  # Download specific date range for analysis
   targets::tar_target(
     recent_data,
     download_buoy_data(
       start_date = Sys.Date() - 30,
       end_date = Sys.Date()
-    ),
-    cue = tarchetypes::tar_cue_age(
-      name = recent_data,
-      age = as.difftime(1, units = "days")
     )
   ),
 
-  # Get station metadata (outside source; refreshed daily)
+  # Get station metadata
   targets::tar_target(
     stations,
-    get_stations(),
-    cue = targets::tar_cue(mode = "always")
+    get_stations()
   )
 )
