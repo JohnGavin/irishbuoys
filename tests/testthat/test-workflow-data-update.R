@@ -208,3 +208,50 @@ test_that("the Parquet is a fixed seed: CI does not commit it, and the file stay
   lines <- read_workflow_lines("data-update.yml")
   expect_true(any(grepl("refreshed by hand", lines, fixed = TRUE)))
 })
+
+# ---- Hugging Face copy: its own job, loud on failure ----
+
+test_that("the Hugging Face push is its own job, not a step of update-data", {
+  wf <- read_workflow("data-update.yml")
+  expect_true("push-huggingface" %in% names(wf$jobs))
+  for (step in workflow_steps(wf, "update-data")) {
+    expect_false(grepl("huggingface", step_text(step), ignore.case = TRUE), info = step$name)
+  }
+  hf <- wf$jobs[["push-huggingface"]]
+  expect_true(all(c("update-data", "mode") %in% unlist(hf$needs)))
+  expect_true(is_live_gated(hf[["if"]]))
+  # deploy-pages does not wait for it: a Hugging Face outage cannot block the site
+  expect_false("push-huggingface" %in% unlist(wf$jobs[["deploy-pages"]]$needs))
+})
+
+test_that("the Hugging Face job fails loudly: no swallowed error, token never printed", {
+  wf <- read_workflow("data-update.yml")
+  hf <- wf$jobs[["push-huggingface"]]
+  for (step in hf$steps) {
+    expect_null(step[["continue-on-error"]], info = step$name)
+    run <- paste(step$run, collapse = "\n")
+    expect_false(grepl("exit 0", run, fixed = TRUE), info = step$name)
+    expect_false(grepl("\\|\\|\\s*(true|echo)", run), info = step$name)
+    expect_false(grepl("set -[a-z]*x", run), info = step$name)
+    # no echo/printf of the token (the add-mask line is the one allowed mention)
+    lines <- strsplit(run, "\n")[[1]]
+    shown <- lines[grepl("(echo|printf|cat)[^|]*\\$\\{?HF_TOKEN", lines)]
+    expect_equal(shown[!grepl("::add-mask::", shown, fixed = TRUE)], character(0), info = step$name)
+  }
+  # the old step used `if: env.HF_TOKEN != ''` with the token in the step's own
+  # env; a step's own env is not visible to its `if`, so it could never run
+  expect_false(any(grepl("if:.*env\\.HF_TOKEN", workflow_code_lines("data-update.yml"))))
+})
+
+test_that("a failed Hugging Face push opens or updates an issue under its own label", {
+  wf <- read_workflow("data-update.yml")
+  hf <- wf$jobs[["push-huggingface"]]
+  expect_equal(hf$permissions$issues, "write")
+  alert <- Filter(
+    function(s) grepl("gh_issue_for_label.sh", paste(s$run, collapse = ""), fixed = TRUE),
+    hf$steps
+  )
+  expect_length(alert, 1)
+  expect_match(alert[[1]][["if"]], "failure()", fixed = TRUE)
+  expect_match(paste(alert[[1]]$run, collapse = ""), "hf-sync", fixed = TRUE)
+})
