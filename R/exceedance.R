@@ -61,11 +61,21 @@ ib_rogue_ratio_thresholds <- function() {
   data.frame(p = p, log_p = log_p)
 }
 
+# Words for the QC flag in a hover label: flag 1 is "good", flag 0 is "not
+# checked" (the provider has not run its check, so it is never called good or
+# passed), a missing flag is "not available", and any other code is "suspect".
+.ib_qc_note <- function(qc_flag) {
+  status <- as.character(qc_status(qc_flag))
+  ifelse(status %in% c("good", "not checked"), status,
+    ifelse(status == "no flag", "not available", "suspect")
+  )
+}
+
 # Pre-plot data checks and the model output per record.
 # `data` needs time, station_id, wave_height, hmax and wave_period; a qc_flag
 # column is used when present (0 = unchecked and 1 = good pass; anything else
 # is suspect, #114). Returns the cleaned records with ratio, n_waves,
-# nlog10_p (-log10 p) and suspect, plus the counts behind the figure caption.
+# nlog10_p (-log10 p), suspect and qc_note (QC wording for hover text), plus the counts behind the figure caption.
 .ib_exceedance_prep <- function(data, duration_s = ib_record_duration_s()) {
   required <- c("time", "station_id", "wave_height", "hmax", "wave_period")
   if (!is.data.frame(data) || !all(required %in% names(data))) {
@@ -97,6 +107,11 @@ ib_rogue_ratio_thresholds <- function() {
     !is.na(kept$qc_flag) & !qc_is_usable(kept$qc_flag)
   } else {
     rep(FALSE, nrow(kept))
+  }
+  out$qc_note <- if ("qc_flag" %in% names(kept)) {
+    .ib_qc_note(kept$qc_flag)
+  } else {
+    rep("not available", nrow(kept))
   }
   out$ratio <- kept$hmax / kept$wave_height
   out$n_waves <- duration_s / kept$wave_period

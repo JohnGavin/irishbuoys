@@ -220,7 +220,11 @@ get_variable_docs <- function(variable = NULL) {
         "1" = "Good data - passed all QC tests",
         "9" = "Missing value - no data available"
       ),
-      usage = "Filter data using QC_Flag == 1 for highest quality analyses"
+      usage = paste(
+        "Keep rows with flags 0 and 1 (qc_filter_usable() or QC_Flag %in% c(0, 1)).",
+        "Every row from the provider currently carries flag 0, so a filter on",
+        "flag 1 alone returns no rows."
+      )
     )
   )
 

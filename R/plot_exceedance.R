@@ -177,7 +177,7 @@ create_plot_wave_manhattan <- function(data, palette = ib_default_palette(),
     round(d$n_waves), " waves)<br>",
     "-log10(p): ", sprintf("%.2f", d$nlog10_p),
     ifelse(d$capped, " (above the axis cap)", ""), "<br>",
-    ifelse(d$suspect, "QC flag: suspect", "QC flag: passed")
+    "QC flag: ", d$qc_note
   )
 
   # Threshold lines: the p of Hmax/Hs = 2.0 and 2.2 for a typical record.
