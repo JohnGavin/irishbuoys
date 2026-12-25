@@ -213,7 +213,10 @@ plan_api <- list(
           )
         ),
         "correlations",
-        "Inter-station correlations for wave height, wind speed, and max wave height"
+        paste(
+          "Inter-station correlations for wave height, wind speed, and max wave height.",
+          "optimal_lag is in hours.", lag_sign_note
+        )
       )
     }
   ),

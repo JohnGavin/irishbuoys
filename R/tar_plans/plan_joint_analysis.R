@@ -178,6 +178,18 @@ plan_joint_analysis <- list(
     }
   ),
 
+  # The sentences under the M6 table, written from its numbers
+  targets::tar_target(
+    m6_prediction_text,
+    prediction_summary_text(m6_prediction_summary, "M6")
+  ),
+
+  # The sign convention of every lag on the page
+  targets::tar_target(
+    lag_sign_text,
+    lag_sign_note
+  ),
+
   # Joint extreme analysis for wave height
   targets::tar_target(
     joint_extremes_wave,

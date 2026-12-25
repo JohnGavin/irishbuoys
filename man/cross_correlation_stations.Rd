@@ -49,6 +49,10 @@ reading, so a lag is a number of hours even where the record has gaps. The
 value at a lag is the Pearson correlation over the hour pairs in which both
 stations have a reading. A lag with fewer than \code{min_pairs} pairs is refused:
 its correlation is \code{NA} and it cannot be the optimal lag.
+
+\strong{Sign of a lag.} A positive lag means \code{station1} leads: its reading at hour
+t is paired with the reading of \code{station2} at hour t + lag. Every lag in this
+package has this sign.
 }
 \examples{
 \dontrun{

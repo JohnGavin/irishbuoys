@@ -21,20 +21,30 @@ predict_station_lagged(
 
 \item{variable}{Variable to predict (default: "wave_height")}
 
-\item{lag_hours}{Lag in hours (positive = predictor leads target)}
+\item{lag_hours}{Lag in hours, positive when the predictor leads (see
+\code{\link[=cross_correlation_stations]{cross_correlation_stations()}}). \code{NULL} uses the optimal lag.}
 }
 \value{
 List with:
 \itemize{
 \item model: lm object
-\item r_squared: R-squared of prediction
-\item rmse: Root mean squared error
+\item r_squared: in-sample R-squared
+\item rmse: in-sample root mean squared error
+\item lag_hours, n_obs: the lag used and the number of hour pairs
 \item predictions: data frame with actual and predicted values
 }
+
+With too little data, \code{error} is set, \code{lag_hours}, \code{r_squared} and \code{rmse}
+are \code{NA}, and there is no model.
 }
 \description{
-Uses one station to predict another at the optimal lag.
-Particularly useful for M6 (offshore) predicting coastal stations.
+Straight-line fit of one station on another \code{lag_hours} earlier, by default at
+the lag with the largest correlation. Readings are paired by clock time, so
+the lag is in hours whatever gaps the record has.
+
+\code{r_squared} and \code{rmse} are in-sample: the line is fitted to the same hours it
+is scored on, and the default lag is chosen on them too. With a negative lag
+the target leads, so the fit is not a forecast.
 }
 \examples{
 \dontrun{

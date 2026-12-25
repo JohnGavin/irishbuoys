@@ -200,6 +200,15 @@ for wave height, wind speed, and maximum wave height.
 **Fields:** `overall.wind_wave`, `overall.wave_hmax`, `station_pairs.wave_height`,
 `station_pairs.wind_speed`, `station_pairs.hmax`
 
+```{r lag-sign}
+#| results: asis
+methods <- safe_tar_read("api_methods")
+d <- if (is.list(methods) && "data" %in% names(methods)) methods$data else methods
+if (is.list(d) && "cross_correlation" %in% names(d)) {
+  cat("**`optimal_lag`** is in hours.", d$cross_correlation$sign_convention)
+}
+```
+
 ### Overall correlations
 
 ```{r correlations-overall}
@@ -340,11 +349,12 @@ resolution to keep file size manageable.
 
 The `spatial.json` endpoint provides cross-station pair correlations
 for wave height, wind speed, and maximum wave height including distance,
-optimal lag, and maximum correlation.
+optimal lag, and maximum correlation. The sign of `optimal_lag` is explained
+under [Correlations](#correlations).
 
 **Fields:** `wave_height`, `wind_speed`, `hmax` (each a data frame with
 `station1`, `station2`, `distance_km`, `optimal_lag`, `max_correlation`,
-`expected_lag`, `n_obs`)
+`expected_lag`, `n_obs`, `n_pairs_optimal`, `sea_path`, `expected_lag_text`)
 
 ## Gust Factors {#gust-factors}
 

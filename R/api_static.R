@@ -513,7 +513,10 @@ generate_api_spatial <- function(pair_wave, pair_wind, pair_hmax) {
       hmax = round_pairs(pair_hmax)
     ),
     endpoint = "spatial",
-    description = "Cross-station correlation matrices for wave height, wind speed, Hmax"
+    description = paste(
+      "Cross-station correlation at the best lag for wave height, wind speed and Hmax.",
+      "optimal_lag is in hours.", lag_sign_note
+    )
   )
 }
 
@@ -641,10 +644,13 @@ generate_api_methods <- function() {
       ),
       cross_correlation = list(
         description = paste(
-          "Cross-correlation between station pairs at varying lags,",
-          "used to identify wave propagation patterns."
+          "Pearson correlation between two stations at each lag in hours,",
+          "over the hour pairs in which both have a reading (gaps stay gaps).",
+          "A lag with fewer than min_pairs pairs is not reported."
         ),
+        sign_convention = lag_sign_note,
         max_lag = 48,
+        min_pairs = lag_min_pairs,
         expected_propagation_speed = sprintf(
           "%.1f km/h (deep-water group velocity at T = %g s)",
           swell_group_velocity(swell_reference_period_s) * 3.6, swell_reference_period_s
