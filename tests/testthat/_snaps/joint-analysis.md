@@ -22,7 +22,7 @@
       args(cross_correlation_stations)
     Output
       function (data, station1, station2, variable = "wave_height", 
-          max_lag = 48) 
+          max_lag = 48, min_pairs = lag_min_pairs) 
       NULL
 
 # snapshot: args(get_station_info) signature
