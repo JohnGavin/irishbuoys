@@ -5,7 +5,7 @@ llm_instructions: This is an LLM-optimized API specification for the R package '
 kind: package
 schema_version: '1.1'
 name: irishbuoys
-version: 0.2.0
+version: 0.3.1
 language: R
 description: Analyze Irish Weather Buoy Network Data
 ---
@@ -13,7 +13,7 @@ kind: function
 name: get_station_info
 exported: true
 signature: get_station_info()
-returns: 'Data frame with columns: station_id, location, lat, lon, depth_m, distance_km'
+returns: 'Data frame with columns: station_id, location, lat, lon, depth_m, distance_km.'
 ---
 kind: function
 name: haversine_distance
@@ -580,6 +580,53 @@ arguments:
   station_info: Optional data frame from \link[=get_station_info]{get_station_info()}.
   station_pairs: Optional list of character vectors, each of length 2, specifying directed pairs c(source, receiver).
 returns: 'List with: Data frame with columns: station1, station2, distance_km, theoretical_lag_hrs, n_rogue_s1, n_rogue_s2, co_occurrence_count, co_occurrence_rate, marginal_rate, perm_mean_rate, p_value, h3_significant (logical), h3_verdict.'
+---
+kind: function
+name: station_area
+exported: true
+signature: station_area(lat, lon)
+arguments:
+  lat, lon: Decimal degrees (west negative).
+returns: Character vector such as "North-west of Ireland".
+---
+kind: function
+name: get_station_reference
+exported: true
+signature: get_station_reference()
+returns: Data frame with columns station_id, location, location_ndbc, lat, lon, depth_m, depth_ndbc_m, depth_status, ndbc_position_offset_km, ndbc_lat, ndbc_lon, position_source, depth_source, depth_ndbc_source, location_source, fetched.
+---
+kind: function
+name: station_depth_category
+exported: true
+signature: station_depth_category(depth_m)
+arguments:
+  depth_m: Numeric vector of water depths in metres.
+returns: Character vector of category labels.
+---
+kind: function
+name: write_station_snapshot
+exported: true
+signature: write_station_snapshot(path = file.path("inst", "extdata", "station_snapshot.csv"))
+arguments:
+  path: Output CSV path.
+returns: The snapshot data frame, invisibly.
+---
+kind: function
+name: check_station_drift
+exported: true
+signature: check_station_drift(fetch = fetch_erddap_station_positions,tolerance_km = 1)
+arguments:
+  fetch: 'Function returning a data frame with station_id, lat, lon (default: live ERDDAP).'
+  tolerance_km: Largest difference still counted as a match (default 1).
+returns: List with overall (one of the three outcomes) and stations, a data frame of station_id, status, difference_km.
+---
+kind: function
+name: station_depth_caveat
+exported: true
+signature: station_depth_caveat(ref = get_station_reference())
+arguments:
+  ref: Data frame from \link[=get_station_reference]{get_station_reference()}.
+returns: Character string.
 ---
 kind: function
 name: run_api
