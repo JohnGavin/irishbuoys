@@ -172,15 +172,17 @@ test_that("generate_api_trends returns valid structure", {
   )
   mock_annual_wave <- list(
     annual_stats = tibble::tibble(year = 2017:2024, mean = runif(8)),
-    trend_per_decade = 0.05,
-    p_value = 0.12,
-    r_squared = 0.08
+    trend_per_decade = 0.05, p_value = 0.12, r_squared = 0.08,
+    estimate_per_decade = 0.05, ci_low = -1, ci_high = 1, conf_level = 0.95,
+    n_years = 12L, first_year = 2013L, last_year = 2024L,
+    trend_supported = TRUE, note = "text"
   )
   mock_annual_wind <- list(
     annual_stats = tibble::tibble(year = 2017:2024, mean = runif(8)),
-    trend_per_decade = -0.3,
-    p_value = 0.03,
-    r_squared = 0.15
+    trend_per_decade = -0.3, p_value = 0.03, r_squared = 0.15,
+    estimate_per_decade = -0.3, ci_low = -1, ci_high = 1, conf_level = 0.95,
+    n_years = 12L, first_year = 2013L, last_year = 2024L,
+    trend_supported = TRUE, note = "text"
   )
 
   result <- generate_api_trends(mock_mk, mock_annual_wave, mock_annual_wind)

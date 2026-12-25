@@ -21,7 +21,8 @@ List with:
 }
 }
 \description{
-Calculates mean values by month and season for a variable.
+Calculates mean values by month and season for a variable. All readings are
+pooled, so a station counts for more in the months it reported more often.
 }
 \examples{
 set.seed(1)

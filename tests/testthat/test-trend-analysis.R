@@ -32,30 +32,18 @@ test_that("calculate_seasonal_means works with synthetic data", {
 
 test_that("calculate_annual_trends works with synthetic data", {
   set.seed(42)
-  # 5 years of data with slight upward trend
-  years <- 2016:2020
-  times <- do.call(c, lapply(years, function(y) {
-    seq.POSIXt(
-      as.POSIXct(paste0(y, "-01-01"), tz = "UTC"),
-      as.POSIXct(paste0(y, "-12-31"), tz = "UTC"),
-      by = "day"
-    )
-  }))
-  n <- length(times)
-  year_num <- as.integer(format(times, "%Y"))
-  trend <- 0.1 * (year_num - 2016)
+  # 11 years of hourly data with an upward change of 1 per decade
+  times <- seq(as.POSIXct("2010-01-01", tz = "UTC"),
+               as.POSIXct("2020-12-31 23:00", tz = "UTC"), by = "hour")
+  year_num <- as.integer(format(times, "%Y", tz = "UTC"))
   data <- data.frame(
     time = times,
-    wave_height = 3 + trend + rnorm(n, 0, 0.3)
+    wave_height = 3 + 0.1 * (year_num - 2010) + rnorm(length(times), 0, 0.3)
   )
-
   result <- calculate_annual_trends(data)
   expect_type(result, "list")
-  expect_true("annual_stats" %in% names(result))
-  expect_true("trend_per_decade" %in% names(result))
-  expect_equal(nrow(result$annual_stats), 5)
-  # Trend should be positive (upward)
-  expect_true(result$trend_per_decade > 0)
+  expect_equal(nrow(result$annual_stats), 11)
+  expect_equal(result$trend_per_decade, 1, tolerance = 0.05)
 })
 
 test_that("calculate_annual_trends handles insufficient data", {
@@ -143,38 +131,26 @@ test_that("detect_outliers_iqr handles NAs", {
 
 test_that("mann_kendall_test detects increasing trend", {
   set.seed(42)
-  n <- 200
+  times <- seq(as.POSIXct("2010-01-01", tz = "UTC"),
+               as.POSIXct("2020-12-31 23:00", tz = "UTC"), by = "hour")
   data <- data.frame(
-    time = seq.POSIXt(as.POSIXct("2020-01-01", tz = "UTC"), by = "hour", length.out = n),
-    wave_height = seq(1, 10, length.out = n) + rnorm(n, 0, 0.5)
+    time = times,
+    wave_height = seq(1, 10, length.out = length(times)) + rnorm(length(times), 0, 0.5)
   )
   result <- mann_kendall_test(data)
-  expect_type(result, "list")
-  expect_true(result$tau > 0)
+  expect_equal(result$tau, 1)
   expect_true(result$p_value < 0.05)
   expect_equal(result$trend_direction, "increasing")
 })
 
-test_that("mann_kendall_test returns no trend for random data", {
-  set.seed(123)
-  n <- 100
+test_that("mann_kendall_test says when there are too few whole years", {
   data <- data.frame(
-    time = seq.POSIXt(as.POSIXct("2020-01-01", tz = "UTC"), by = "hour", length.out = n),
-    wave_height = rnorm(n, 3, 0.1)
+    time = seq.POSIXt(as.POSIXct("2020-01-01", tz = "UTC"), by = "hour", length.out = 200),
+    wave_height = seq(1, 10, length.out = 200)
   )
   result <- mann_kendall_test(data)
-  expect_type(result, "list")
-  expect_true("tau" %in% names(result))
-  expect_true("p_value" %in% names(result))
-  expect_true("trend_direction" %in% names(result))
-})
-
-test_that("mann_kendall_test rejects insufficient data", {
-  data <- data.frame(
-    time = Sys.time() + 1:2,
-    wave_height = c(1, 2)
-  )
-  expect_error(mann_kendall_test(data), "at least 3")
+  expect_true(is.na(result$tau) && is.na(result$p_value))
+  expect_equal(result$trend_direction, "insufficient data")
 })
 
 test_that("compute_acf_summary returns tibble with correct structure", {
@@ -206,16 +182,12 @@ test_that("trend_summary_report produces output", {
     ),
     variable = "wave_height"
   )
-  annual <- list(
-    trend_per_decade = 0.15,
-    p_value = 0.03,
-    r_squared = 0.6
-  )
+  annual <- list(trend_per_decade = 0.15, note = "Fitted change: the note")
   report <- trend_summary_report(seasonal, annual)
   expect_type(report, "character")
   expect_true(nchar(report) > 50)
-  expect_true(grepl("Trend", report))
-  expect_true(grepl("significant", report))
+  expect_true(grepl("Fitted change: the note", report, fixed = TRUE))
+  expect_false(grepl("significan", report))
 })
 
 # ── Function signature snapshots (auto-added) ──────────────────────

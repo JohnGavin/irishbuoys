@@ -554,6 +554,10 @@ create_plot_monthly_wind <- function(seasonal_means_wind, date_caption = NULL,
 
 #' Create Annual Trends Line Plot
 #'
+#' Whole years only, each as its difference from the average year within station
+#' and calendar month (`year_effects` of [calculate_annual_trends()]). The pooled
+#' yearly means are not drawn: they move with the stations that reported.
+#'
 #' @param annual_trends Annual trends from calculate_annual_trends
 #' @param date_caption Date range caption
 #' @param palette Name of a palette preset, see [ib_palette_names()].
@@ -561,10 +565,10 @@ create_plot_monthly_wind <- function(seasonal_means_wind, date_caption = NULL,
 #' @examples
 #' \dontrun{
 #' trends <- list(
-#'   annual_stats = data.frame(
+#'   year_effects = data.frame(
 #'     year = 2018:2024,
-#'     mean = runif(7, 1.5, 3.5),
-#'     sd = runif(7, 0.3, 1.0)
+#'     effect = runif(7, -0.3, 0.3),
+#'     n_stations = 5
 #'   )
 #' )
 #' create_plot_annual_trends(trends)
@@ -572,31 +576,30 @@ create_plot_monthly_wind <- function(seasonal_means_wind, date_caption = NULL,
 #' @export
 create_plot_annual_trends <- function(annual_trends, date_caption = NULL,
                                       palette = ib_default_palette()) {
-  if (is.null(annual_trends) || !"annual_stats" %in% names(annual_trends)) {
+  if (is.null(annual_trends) || !"year_effects" %in% names(annual_trends)) {
     return(NULL)
   }
 
-  annual <- annual_trends$annual_stats
+  annual <- annual_trends$year_effects
 
   .ib_palette_figure(palette, function(pal) {
     st <- pal$semantic
     plotly::plot_ly(
-      annual, x = ~year, y = ~mean,
+      annual, x = ~year, y = ~effect,
       type = "scatter", mode = "lines+markers",
       marker = list(size = 8, color = st$primary),
       line = list(color = st$primary),
-      error_y = list(type = "data", array = ~sd, color = st$neutral_light),
       text = ~paste0(
         "Year: ", year, "<br>",
-        "Mean Hs: ", round(mean, 2), " m<br>",
-        "SD: ", round(sd, 2), " m"
+        "Mean Hs, difference from the average year: ", sprintf("%+.2f", effect), " m<br>",
+        "Stations with a whole year: ", n_stations
       ),
       hoverinfo = "text"
     ) |>
       irishbuoys_layout(
-        title = paste0("Annual Wave Height Trend", if (!is.null(date_caption)) paste0(" (", date_caption, ")") else ""),
+        title = paste0("Wave Height by Whole Year", if (!is.null(date_caption)) paste0(" (", date_caption, ")") else ""),
         xaxis = list(title = "Year"),
-        yaxis = list(title = "Mean Hs (m)")
+        yaxis = list(title = "Mean Hs, difference from the average year (m)")
       )
   })
 }

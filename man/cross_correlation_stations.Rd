@@ -9,7 +9,8 @@ cross_correlation_stations(
   station1,
   station2,
   variable = "wave_height",
-  max_lag = 48
+  max_lag = 48,
+  min_pairs = lag_min_pairs
 )
 }
 \arguments{
@@ -20,26 +21,45 @@ cross_correlation_stations(
 \item{variable}{Variable to analyze (default: "wave_height")}
 
 \item{max_lag}{Maximum lag in hours to test (default: 48)}
+
+\item{min_pairs}{Fewest hour pairs a lag needs (default: 720, 30 days of
+hourly readings)}
 }
 \value{
 List with:
 \itemize{
-\item ccf: cross-correlation values at each lag
-\item optimal_lag: lag (hours) with maximum correlation
+\item ccf: correlation at each lag, \code{NA} for a refused lag
+\item lag_hours: the lags (hours)
+\item n_pairs: hour pairs behind each lag
+\item optimal_lag: lag (hours) with the largest absolute correlation
 \item max_correlation: correlation at optimal lag
-\item lag_hours: vector of lag values
+\item n_pairs_optimal: hour pairs at the optimal lag
+\item n_obs: hours in which both stations have a reading
 }
+
+If every lag is refused, \code{optimal_lag} and \code{max_correlation} are \code{NA} and
+there is an \code{error} element.
 }
 \description{
-Computes cross-correlation function (CCF) between two stations for a given variable,
-identifying the optimal lag for prediction.
+Correlation between two stations at each lag from \code{-max_lag} to \code{max_lag}
+hours, and the lag at which it is strongest.
+
+Both series are put on a full hourly grid, with \code{NA} where there is no
+reading, so a lag is a number of hours even where the record has gaps. The
+value at a lag is the Pearson correlation over the hour pairs in which both
+stations have a reading. A lag with fewer than \code{min_pairs} pairs is refused:
+its correlation is \code{NA} and it cannot be the optimal lag.
+
+\strong{Sign of a lag.} A positive lag means \code{station1} leads: its reading at hour
+t is paired with the reading of \code{station2} at hour t + lag. Every lag in this
+package has this sign.
 }
 \examples{
 \dontrun{
 data <- data.frame(
-  time = rep(seq(as.POSIXct("2024-01-01"), by = "hour", length.out = 100), 2),
-  station_id = rep(c("M2", "M3"), each = 100),
-  wave_height = c(rnorm(100, 3, 1), rnorm(100, 2.5, 0.8))
+  time = rep(seq(as.POSIXct("2024-01-01"), by = "hour", length.out = 1000), 2),
+  station_id = rep(c("M2", "M3"), each = 1000),
+  wave_height = c(rnorm(1000, 3, 1), rnorm(1000, 2.5, 0.8))
 )
 cross_correlation_stations(data, "M2", "M3")
 }

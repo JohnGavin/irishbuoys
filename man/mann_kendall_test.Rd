@@ -7,27 +7,36 @@
 mann_kendall_test(data, variable = "wave_height", time_col = "time")
 }
 \arguments{
-\item{data}{Data frame with time and value columns}
+\item{data}{Data frame with hourly time and value columns, and \code{station_id}
+when there is more than one station}
 
 \item{variable}{Name of the variable (default: "wave_height")}
 
 \item{time_col}{Name of the time column (default: "time")}
 }
 \value{
-List with tau, p_value, and trend_direction ("increasing",
-"decreasing", or "no trend").
+List with \code{tau}, \code{p_value}, \code{n_years} and \code{trend_direction}:
+"increasing" or "decreasing" only when there are at least 10 whole years
+and p < 0.05, "insufficient data" (with \code{NA} tau and p) below 3 whole
+years, otherwise "not established", which does not mean that there is no
+trend.
 }
 \description{
-Performs a non-parametric Mann-Kendall trend test on a time series variable.
-Uses Kendall's tau via \code{stats::cor.test(method = "kendall")}.
+Mann-Kendall test on whole years: Kendall's tau between the year and its
+within-station, within-month effect (see \code{\link[=calculate_annual_trends]{calculate_annual_trends()}} for what
+makes a year whole).
+
+The p-value of the test assumes independent values. Hourly readings are far
+from that: each hour nearly repeats the last, and on them the test reports a
+trend for ordinary weather. Years are close to independent, so the test uses
+one value per year and its exact null distribution. With a handful of years
+it can detect only a very regular change.
 }
 \examples{
-\dontrun{
-data <- data.frame(
-  time = seq(as.POSIXct("2020-01-01"), by = "day", length.out = 365),
-  wave_height = seq(2, 3, length.out = 365) + rnorm(365, 0, 0.2)
-)
+set.seed(1)
+time <- seq(as.POSIXct("2018-01-01", tz = "UTC"),
+            as.POSIXct("2021-12-31 23:00", tz = "UTC"), by = "hour")
+data <- data.frame(time = time, wave_height = 2 + rnorm(length(time), 0, 0.3))
 mann_kendall_test(data)
-}
 
 }

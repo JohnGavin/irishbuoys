@@ -80,7 +80,7 @@ test_that("analyze_joint_extremes works with synthetic data", {
 
 test_that("cross_correlation_stations works with synthetic data", {
   set.seed(42)
-  n <- 200
+  n <- 1000
   time <- seq.POSIXt(as.POSIXct("2020-01-01"), by = "hour", length.out = n)
   signal <- sin(2 * pi * seq_len(n) / 24)  # 24-hour cycle
   data <- data.frame(
