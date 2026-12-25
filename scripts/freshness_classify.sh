@@ -2,8 +2,9 @@
 # Is a timestamp newer than a limit?
 #
 # Usage: freshness_classify.sh LIMIT_HOURS TIMESTAMP
-#   TIMESTAMP is ISO 8601 UTC ("2026-12-25T10:00:00Z", fractional seconds
-#   allowed) or an HTTP date ("Wed, 23 Dec 2026 13:09:32 GMT").
+#   TIMESTAMP is ISO 8601 UTC ("2026-12-25T10:00:00Z"; the Z, a fraction and
+#   a space instead of the T are all optional) or an HTTP date
+#   ("Wed, 23 Dec 2026 13:09:32 GMT"). Anything else is "could not decide".
 #
 # Prints one line starting "fresh", "stale" or "unknown" and exits
 #   0 fresh (age <= limit), 1 stale (age > limit),
@@ -27,16 +28,29 @@ if [ -z "$stamp" ] || [ "$stamp" = "null" ]; then
   exit 3
 fi
 
+# Epoch seconds of a timestamp, or failure. Only two shapes are accepted, so a
+# word that GNU date would take ("yesterday", "now") is "could not decide":
+#   ISO 8601 UTC, with or without a trailing Z or fractional seconds, with a T
+#   or a space between date and time ("2026-12-25T10:00:00", "2026-12-25 10:00",
+#   "2026-12-25T10:00:00.000Z"); the JSON writer in this package omits the Z.
+#   An HTTP date ("Wed, 23 Dec 2026 13:09:32 GMT").
+# Works with GNU date (Linux, Nix) and BSD date (macOS system tools).
 to_epoch() {
-  local s="$1" iso http out
-  iso="$(printf '%s' "$s" | sed -E 's/\.[0-9]+Z$/Z/')"
-  # GNU date (Linux runners, nix)
-  if out="$(date -u -d "$s" +%s 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
-  if command -v gdate >/dev/null 2>&1 && out="$(gdate -u -d "$s" +%s 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
-  # BSD date (macOS)
-  if out="$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$iso" +%s 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
-  http="$(printf '%s' "$s" | sed -E 's/ GMT$//')"
-  if out="$(date -j -u -f '%a, %d %b %Y %H:%M:%S' "$http" +%s 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
+  local s="$1" iso out
+  local iso_re='^([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2})(:[0-9]{2})?(\.[0-9]+)?(Z|\+00:?00)?$'
+  local http_re='^[A-Za-z]{3}, [0-9]{2} [A-Za-z]{3} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$'
+  if [[ "$s" =~ $iso_re ]]; then
+    iso="${BASH_REMATCH[1]}T${BASH_REMATCH[2]}${BASH_REMATCH[3]:-:00}"
+    if out="$(date -u -d "${iso}Z" +%s 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
+    if command -v gdate >/dev/null 2>&1 && out="$(gdate -u -d "${iso}Z" +%s 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
+    if out="$(date -j -u -f '%Y-%m-%dT%H:%M:%S' "$iso" +%s 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
+    return 1
+  fi
+  if [[ "$s" =~ $http_re ]]; then
+    if out="$(date -u -d "$s" +%s 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
+    if command -v gdate >/dev/null 2>&1 && out="$(gdate -u -d "$s" +%s 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
+    if out="$(date -j -u -f '%a, %d %b %Y %H:%M:%S' "${s% GMT}" +%s 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
+  fi
   return 1
 }
 
