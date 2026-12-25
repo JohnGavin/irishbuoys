@@ -238,9 +238,34 @@ test_that("the Hugging Face job fails loudly: no swallowed error, token never pr
     shown <- lines[grepl("(echo|printf|cat)[^|]*\\$\\{?HF_TOKEN", lines)]
     expect_equal(shown[!grepl("::add-mask::", shown, fixed = TRUE)], character(0), info = step$name)
   }
-  # the old step used `if: env.HF_TOKEN != ''` with the token in the step's own
-  # env; a step's own env is not visible to its `if`, so it could never run
+  # the old step skipped silently (`if: env.HF_TOKEN != ''`, then a warning and
+  # exit 0 when the clone failed); the job now checks the token itself and fails
   expect_false(any(grepl("if:.*env\\.HF_TOKEN", workflow_code_lines("data-update.yml"))))
+  run <- paste(unlist(lapply(hf$steps, function(s) s$run)), collapse = "\n")
+  expect_match(run, "HF_TOKEN is not set", fixed = TRUE)
+})
+
+test_that("the Hugging Face job downloads the site into its own folder, not over the checkout", {
+  wf <- read_workflow("data-update.yml")
+  hf <- wf$jobs[["push-huggingface"]]
+  dl <- Filter(function(s) grepl("download-artifact", s$uses %||% ""), hf$steps)
+  expect_length(dl, 1L)
+  # the checkout has a tracked docs/ (the seed Parquet); the download must not land on it
+  expect_false(identical(dl[[1]]$with$path, "docs"))
+  expect_false(grepl("^docs", dl[[1]]$with$path))
+  run <- paste(unlist(lapply(hf$steps, function(s) s$run)), collapse = "\n")
+  parquet_line <- grep('^\\s*PARQUET=', strsplit(run, "\n")[[1]], value = TRUE)
+  expect_length(parquet_line, 1L)
+  expect_match(parquet_line, dl[[1]]$with$path, fixed = TRUE)
+  expect_false(grepl("PARQUET=\"docs/", parquet_line, fixed = TRUE))
+})
+
+test_that("the comments do not claim the old Hugging Face step never ran", {
+  # The 23 Dec 2026 log shows it ran: the clone failed because the access token
+  # was expired, and the error was reduced to a warning ("HF clone failed")
+  lines <- read_workflow_lines("data-update.yml")
+  expect_false(any(grepl("may never have run|never ran|cannot see", lines)))
+  expect_true(any(grepl("expired", lines)))
 })
 
 test_that("a failed Hugging Face push opens or updates an issue under its own label", {
@@ -254,4 +279,86 @@ test_that("a failed Hugging Face push opens or updates an issue under its own la
   expect_length(alert, 1)
   expect_match(alert[[1]][["if"]], "failure()", fixed = TRUE)
   expect_match(paste(alert[[1]]$run, collapse = ""), "hf-sync", fixed = TRUE)
+})
+
+# ---- least privilege: each job holds only the permissions it uses ----
+
+job_perms <- function(wf) lapply(wf$jobs, function(j) j$permissions)
+
+test_that("every job declares its own permissions and the workflow default is read-only", {
+  wf <- read_workflow("data-update.yml")
+  expect_equal(wf$permissions, list(contents = "read"))
+  for (job in names(wf$jobs)) {
+    # `{}` is an empty list in YAML: no permission at all
+    expect_true("permissions" %in% names(wf$jobs[[job]]), info = job)
+  }
+})
+
+test_that("write permissions sit only on the jobs that need them", {
+  wf <- read_workflow("data-update.yml")
+  perms <- job_perms(wf)
+  holders <- function(scope, value = "write") {
+    sort(names(Filter(function(p) identical(p[[scope]], value), perms)))
+  }
+  # the commit step is in update-data; nothing else may write to the repository
+  expect_equal(holders("contents"), "update-data")
+  expect_equal(holders("pages"), "deploy-pages")
+  expect_equal(holders("id-token"), "deploy-pages")
+  expect_equal(holders("issues"), c("push-huggingface", "update-skipped"))
+  # mode and the probe never write anything
+  for (job in c("mode", "probe-erddap")) {
+    expect_false(any(unlist(perms[[job]]) == "write"), info = job)
+  }
+  # deploy-pages writes pages and the token for it, and reads no repository content
+  expect_null(perms[["deploy-pages"]]$contents)
+})
+
+test_that("the job with contents: write is the one that commits, and a dry run still holds it", {
+  wf <- read_workflow("data-update.yml")
+  committers <- names(Filter(function(j) {
+    any(vapply(j$steps, function(s) grepl("git (commit|push)", paste(s$run, collapse = "\n")), logical(1)))
+  }, wf$jobs))
+  expect_equal(committers, "update-data")
+  # The commit step is gated, but the job-level token is not: it exists in a dry
+  # run too. The workflow says so, so nobody assumes otherwise.
+  lines <- read_workflow_lines("data-update.yml")
+  expect_true(any(grepl("dry run still holds", lines, ignore.case = TRUE)))
+})
+
+# ---- the ERDDAP probe says why it failed, and a skipped update is not a quiet success ----
+
+test_that("the probe runs the probe script and publishes the reason", {
+  wf <- read_workflow("data-update.yml")
+  probe <- wf$jobs[["probe-erddap"]]
+  runs <- paste(unlist(lapply(probe$steps, function(s) s$run)), collapse = "\n")
+  expect_match(runs, "scripts/erddap_probe.sh", fixed = TRUE)
+  expect_true(all(c("erddap_up", "reason", "probe_report") %in% names(probe$outputs)))
+  uses <- vapply(probe$steps, function(s) s$uses %||% "", "")
+  expect_true(any(grepl("actions/checkout", uses))) # the script comes from the checkout
+})
+
+test_that("a skipped update opens or updates an issue under its own label, never in a dry run", {
+  wf <- read_workflow("data-update.yml")
+  skipped <- wf$jobs[["update-skipped"]]
+  expect_false(is.null(skipped))
+  expect_true(is_live_gated(skipped[["if"]])) # a dry run raises nothing
+  expect_match(skipped[["if"]], "always()", fixed = TRUE) # it must run when update-data was skipped
+  expect_true(all(c("mode", "probe-erddap") %in% unlist(skipped$needs)))
+  runs <- paste(unlist(lapply(skipped$steps, function(s) s$run)), collapse = "\n")
+  expect_match(runs, "gh_issue_for_label.sh", fixed = TRUE)
+  expect_match(runs, "update-skipped", fixed = TRUE)
+  # it raises when the probe was down, and resolves when the update ran
+  conds <- unlist(lapply(skipped$steps, function(s) s[["if"]]))
+  expect_true(any(grepl("erddap_up == 'false'", conds, fixed = TRUE)))
+  expect_true(any(grepl("deploy-pages.result == 'success'", conds, fixed = TRUE)))
+})
+
+test_that("the site keeps its previous content: the skipped job never deploys or needs a deploy", {
+  wf <- read_workflow("data-update.yml")
+  # deploy-pages does not depend on the report job, so a failing issue call cannot block it
+  expect_false("update-skipped" %in% unlist(wf$jobs[["deploy-pages"]]$needs))
+  runs <- paste(unlist(lapply(wf$jobs[["update-skipped"]]$steps, function(s) s$run)), collapse = "\n")
+  expect_false(grepl("git (push|commit)|deploy-pages|upload-pages|configure-pages", runs))
+  # and update-data is still skipped, not failed, when the probe is down
+  expect_match(wf$jobs[["update-data"]][["if"]], "erddap_up == 'true'", fixed = TRUE)
 })

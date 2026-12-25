@@ -13,7 +13,7 @@ name: Data Update (daily)
 # Schedule:
 #   - Runs every 2nd day (odd days of the month, 06:00 UTC; was daily until 2026-10-16, to save Actions minutes)
 #   - ERDDAP data is hourly with ~10h lag (data_mode=M / delayed mode)
-#   - Runs every 2nd day keep the dashboard within ~54h of real-time (30h when daily); gap is 48h, but 24h (31st -> 1st) or 72h (29th -> 1st in 30-day months) at month end
+#   - Runs every 2nd day keep the dashboard within ~54h of real-time (30h when daily); gap is 48h, or 24h across a month end (31st -> 1st); it is never longer (29th -> 1st in a 30-day month is 48h, since the 30th is not an odd day)
 #   - Also triggered by storm-alert.yml when storms are detected
 #   - Can always be triggered manually via workflow_dispatch
 #
@@ -29,10 +29,13 @@ on:
         type: boolean
         default: false
 
+# Least privilege: the workflow default is read-only and every job declares
+# what it needs. Write access to the repository (the commit step) is held by
+# update-data only. A dry run still holds it in that job: the token exists
+# whether or not the commit step runs, and the step itself is gated on a live
+# run. (Splitting the commit into its own job would remove that; not done here.)
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 jobs:
   # ── Dry-run switch (the ONE place it is computed) ────────
@@ -43,6 +46,7 @@ jobs:
   mode:
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions: {}
     outputs:
       dry_run: ${{ steps.mode.outputs.dry_run }}
     steps:
@@ -68,37 +72,30 @@ jobs:
 
   # ── Upstream Probe ───────────────────────────────────────
   # Distinguishes an ERDDAP outage (upstream, not our bug) from a real
-  # pipeline failure. Probes with bounded retry (3 attempts, 30s/60s backoff,
-  # worst case ~4.5 min). If ERDDAP is unreachable, update-data and
-  # deploy-pages are SKIPPED (grey, not red) and this job emits a warning
-  # annotation + summary. The run stays green on purpose: a multi-day outage
-  # is alerted by the Data Freshness Monitor issue, and a genuine fetch/parse
-  # error with ERDDAP reachable still fails update-data red.
+  # pipeline failure. scripts/erddap_probe.sh tries 3 times (30 s, then 60 s
+  # apart, worst case about 4.5 min) and, when it fails, records WHY in the
+  # log, the job summary and the outputs: timeout before or after the
+  # connection, refused, DNS, TLS, or the HTTP status, with the connect and
+  # total times. If ERDDAP is unreachable, update-data and deploy-pages are
+  # SKIPPED (grey, not red) and the site keeps its previous content. The run
+  # does not look like a normal success: the update-skipped job below opens or
+  # updates an issue (label update-skipped; never in a dry run). A genuine
+  # fetch/parse error with ERDDAP reachable still fails update-data red.
   probe-erddap:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: read # to check out scripts/
     outputs:
       erddap_up: ${{ steps.probe.outputs.erddap_up }}
+      reason: ${{ steps.probe.outputs.reason }}
+      probe_report: ${{ steps.probe.outputs.probe_report }}
     steps:
-      - name: Probe ERDDAP (bounded retry)
+      - uses: actions/checkout@v6
+
+      - name: Probe ERDDAP (bounded retry, says why it failed)
         id: probe
-        run: |
-          URL='https://erddap.marine.ie/erddap/tabledap/IWBNetwork.csv?time&orderByMax(%22time%22)'
-          for attempt in 1 2 3; do
-            if curl -sf --max-time 60 -o /dev/null "$URL"; then
-              echo "ERDDAP reachable (attempt $attempt)"
-              echo "erddap_up=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "ERDDAP probe attempt $attempt/3 failed"
-            if [ "$attempt" -lt 3 ]; then
-              sleep $(( attempt * 30 ))
-            fi
-          done
-          echo "erddap_up=false" >> "$GITHUB_OUTPUT"
-          echo "::warning title=ERDDAP unreachable::ERDDAP unreachable - upstream outage, no update today (not a pipeline bug). See the Data Freshness Monitor issue."
-          echo "### ERDDAP unreachable - upstream outage" >> "$GITHUB_STEP_SUMMARY"
-          echo "Probe failed 3 times. Data update and deploy were skipped; the site keeps its previous content." >> "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/erddap_probe.sh
 
   # ── Main Pipeline Job ────────────────────────────────────
   # Runs on: 6-hourly schedule, storm-alert dispatch, or manual trigger.
@@ -108,6 +105,8 @@ jobs:
     if: needs.probe-erddap.outputs.erddap_up == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120  # runs routinely take 79-89 min; 90 was too tight (#89)
+    permissions:
+      contents: write # the commit step below; held in a dry run too (the step is gated)
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       # Read by R/dry_run.R. Anything but exactly 'false' is a dry run.
@@ -490,11 +489,12 @@ jobs:
   # Public dataset at hf://datasets/JohnGavin/irish-buoy-network. Its own job,
   # after update-data, and deploy-pages does NOT wait for it: a Hugging Face
   # outage cannot block the site, and a failed push is no longer swallowed.
-  # (The old step turned every error into a warning and exit 0, and its
-  # `if` read a variable that its own step defines, which a step's `if`
-  # cannot see.) On any failure the job is red and an issue labelled hf-sync is
-  # opened, or commented on if one is already open. The token is masked and
-  # never echoed or traced.
+  # The old step did run. On 23 Dec 2026 its clone failed (git-lfs: "User
+  # Access Token ... is expired") and the script turned that into a warning
+  # ("HF clone failed - skipping push") with exit 0, so the run stayed green
+  # while the copy stayed at 2026-06-22. Now any failure makes the job red and
+  # opens, or comments on, an issue labelled hf-sync. The token is masked and
+  # never echoed or traced. (Renewing the HF_TOKEN secret is a manual step.)
   push-huggingface:
     needs: [update-data, mode]
     if: success() && needs.mode.outputs.dry_run == 'false'
@@ -509,11 +509,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      # Its own folder: the checkout above has a tracked docs/ (the seed
+      # Parquet), and the download must not be laid over it.
       - name: Download built site (holds the Parquet built in this run)
         uses: actions/download-artifact@v4
         with:
           name: site
-          path: docs
+          path: built-site
 
       - name: Push Parquet to Hugging Face
         run: |
@@ -523,7 +525,7 @@ jobs:
             exit 1
           fi
           echo "::add-mask::${HF_TOKEN}"
-          PARQUET="docs/vignettes/data/buoy_data.parquet"
+          PARQUET="built-site/vignettes/data/buoy_data.parquet"
           if [ ! -s "$PARQUET" ]; then
             echo "::error title=Hugging Face push::no Parquet at $PARQUET in the built site"
             exit 1
@@ -567,6 +569,9 @@ jobs:
     if: success() && needs.mode.outputs.dry_run == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      pages: write # deploy-pages
+      id-token: write # deploy-pages proves its origin with an OIDC token
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -598,3 +603,58 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  # ── A skipped update is reported, and cleared when updates resume ─────────
+  # Runs after everything (always()) in a live run only: a dry run raises no
+  # issue. Own label (update-skipped), so another open issue cannot hide it.
+  #   probe down            open or update ONE issue (one comment a day at most)
+  #   deploy-pages success  close an update-skipped issue this workflow opened
+  # The site is not touched here: deploy-pages does not wait for this job.
+  update-skipped:
+    needs: [mode, probe-erddap, deploy-pages]
+    if: always() && needs.mode.outputs.dry_run == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # to check out scripts/
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REASON: ${{ needs.probe-erddap.outputs.reason }}
+      PROBE_REPORT: ${{ needs.probe-erddap.outputs.probe_report }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Update skipped (ERDDAP did not answer) - open or update an issue
+        if: needs.probe-erddap.outputs.erddap_up == 'false'
+        run: |
+          echo "::error title=Data update skipped::ERDDAP probe failed (${REASON}). The site keeps its previous content."
+          {
+            echo "### Data update skipped"
+            echo "ERDDAP probe failed: \`${REASON}\`. An issue labelled update-skipped was opened or updated."
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "- **What:** the scheduled data update did not run, because ERDDAP could not be reached."
+            echo "- **Reason:** ${REASON}"
+            echo "- **Effect:** the public site keeps its previous content; nothing was deployed."
+            echo "- **Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo ""
+            echo "<details>"
+            echo "<summary>Probe detail</summary>"
+            echo ""
+            echo "${PROBE_REPORT}"
+            echo ""
+            echo "</details>"
+            echo ""
+            echo "Opened by the data-update workflow under its own label, update-skipped. At most one comment a day; the issue closes itself after the next successful deploy."
+          } > "$RUNNER_TEMP/skipped_body.md"
+          bash scripts/gh_issue_for_label.sh update-skipped "Data update skipped: ERDDAP unreachable" "$RUNNER_TEMP/skipped_body.md"
+
+      - name: Update ran - close an earlier update-skipped issue
+        if: needs.deploy-pages.result == 'success'
+        run: |
+          {
+            echo "- **What:** the data update ran and the site was deployed."
+            echo "- **Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > "$RUNNER_TEMP/ran_body.md"
+          bash scripts/gh_issue_for_label.sh --resolve update-skipped "$RUNNER_TEMP/ran_body.md"
