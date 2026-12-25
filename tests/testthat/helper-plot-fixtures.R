@@ -32,11 +32,10 @@ make_seasonal_means <- function() {
 
 make_annual_trends <- function() {
   list(
-    annual_stats = data.frame(
+    year_effects = data.frame(
       year = 2019:2024,
-      mean = runif(6, 1.5, 3.5),
-      sd = runif(6, 0.3, 0.8),
-      stringsAsFactors = FALSE
+      effect = runif(6, -0.3, 0.3),
+      n_stations = 5L
     )
   )
 }

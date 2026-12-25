@@ -137,8 +137,10 @@ if (is.list(d) && "overall" %in% names(d)) {
 ## Seasonal Patterns {#seasonal}
 
 The `seasonal.json` endpoint provides monthly and seasonal (DJF/MAM/JJA/SON)
-mean statistics for wave height and wind speed, plus annual trend analysis
-with linear trend per decade and significance (p-value).
+mean statistics for wave height and wind speed, plus yearly statistics and the
+change per decade within stations, with its interval. The monthly and seasonal
+means pool all readings, so a station counts for more in the months it reported
+more often.
 
 **Fields:** `wave.monthly`, `wave.seasonal`, `wind.monthly`, `wind.seasonal`,
 `annual_trends.wave`, `annual_trends.wind`
@@ -177,6 +179,20 @@ if (is.list(d) && "wind" %in% names(d)) {
 
 ### Annual trends
 
+`annual_stats` pools whichever stations reported in a year, so its rows are not
+comparable between years; `year_effects` compares whole years within station and
+calendar month. `trend_per_decade` is `null` when the record is too short to
+support a trend.
+
+```{r seasonal-trend-notes}
+#| results: asis
+seasonal <- safe_tar_read("api_seasonal")
+d <- if (is.list(seasonal) && "data" %in% names(seasonal)) seasonal$data else seasonal
+if (is.list(d) && "annual_trends" %in% names(d)) {
+  cat(paste0("- ", c(d$annual_trends$wave$note, d$annual_trends$wind$note)), sep = "\n")
+}
+```
+
 ```{r seasonal-trends}
 #| results: asis
 seasonal <- safe_tar_read("api_seasonal")
@@ -185,7 +201,7 @@ if (is.list(d) && "annual_trends" %in% names(d)) {
   cat("```json\n")
   cat(jsonlite::toJSON(
     list(annual_trends = d$annual_trends),
-    pretty = TRUE, auto_unbox = TRUE
+    pretty = TRUE, auto_unbox = TRUE, na = "null"
   ))
   cat("\n```\n")
 }
@@ -320,12 +336,15 @@ record counts, date ranges, and summary statistics.
 ## Trends {#trends}
 
 The `trends.json` endpoint provides Mann-Kendall trend test results per
-station and variable, plus overall annual trend statistics for wave height
-and wind speed.
+station and variable, plus the change per decade within stations for wave height
+and wind speed. Both use one value per whole year, because neighbouring hours are
+too alike to count separately.
 
 **Fields:** `mann_kendall` (per-station/variable: `tau`, `p_value`,
-`trend_direction`), `annual_trends.wave`, `annual_trends.wind`
-(each with `trend_per_decade`, `p_value`, `r_squared`)
+`n_years`, `trend_direction`), `annual_trends.wave`, `annual_trends.wind`
+(each with `note`, `trend_supported`, `trend_per_decade`, `p_value`, `r_squared`,
+`estimate_per_decade`, `ci_low`, `ci_high`, `conf_level`, `n_years`, `first_year`,
+`last_year`)
 
 ## Extremes {#extremes}
 
@@ -340,7 +359,9 @@ interval comparisons (delta-method vs bootstrap) into a single resource.
 
 The `decomposition.json` endpoint provides STL decomposition results
 (seasonal, trend, remainder components) per station, downsampled to daily
-resolution to keep file size manageable.
+resolution to keep file size manageable. Here "seasonal" is the daily cycle and
+"trend" is the level smoothed over a day or two, not a long-term change (for that
+see [Trends](#trends)).
 
 **Fields:** `resolution`, `stations` (per-station: `variable`,
 `n_daily_points`, `summary`, `components`)

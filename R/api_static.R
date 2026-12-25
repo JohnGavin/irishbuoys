@@ -120,7 +120,7 @@ generate_api_index <- function(
       list(
         endpoint = "trends.json",
         url = paste0(base_url, "trends.json"),
-        description = "Mann-Kendall trend tests and Sen's slope estimates per station/variable"
+        description = "Change per decade with its interval, and Mann-Kendall tests per station/variable"
       ),
       list(
         endpoint = "extremes.json",
@@ -309,19 +309,39 @@ generate_api_status <- function(dashboard_stats) {
   )
 }
 
+#' Annual Trend Fields for the API
+#'
+#' @param trend List from [calculate_annual_trends()].
+#' @return List of the fields shared by the `trends` and `seasonal` endpoints.
+#' @noRd
+api_annual_trend <- function(trend) {
+  list(
+    note = trend$note,
+    trend_supported = trend$trend_supported,
+    trend_per_decade = round(trend$trend_per_decade, 4),
+    p_value = round(trend$p_value, 4),
+    r_squared = round(trend$r_squared, 4),
+    estimate_per_decade = round(trend$estimate_per_decade, 4),
+    ci_low = round(trend$ci_low, 4),
+    ci_high = round(trend$ci_high, 4),
+    conf_level = trend$conf_level,
+    n_years = trend$n_years,
+    first_year = trend$first_year,
+    last_year = trend$last_year
+  )
+}
+
 #' Generate Trends Endpoint
 #'
 #' @description
-#' Returns Mann-Kendall trend tests per station/variable and overall
-#' annual trend statistics for wave height and wind speed.
+#' Returns Mann-Kendall trend tests per station/variable and the change per
+#' decade, with its interval, for wave height and wind speed.
 #'
-#' @param mann_kendall_per_station Named list of per-station Mann-Kendall
-#'   results. Each element is a station, containing named sub-elements
-#'   for each variable (e.g. `wave_height`, `wind_speed`), each with
-#'   `tau`, `p_value`, `trend_direction`.
-#' @param annual_trends_wave List with `annual_stats`, `trend_per_decade`,
-#'   `p_value`, `r_squared`.
-#' @param annual_trends_wind Same structure as `annual_trends_wave`.
+#' @param mann_kendall_per_station Named list of per-station results of
+#'   [mann_kendall_test()]. Each element is a station, containing named
+#'   sub-elements for each variable (e.g. `wave_height`, `wind_speed`).
+#' @param annual_trends_wave,annual_trends_wind Lists from
+#'   [calculate_annual_trends()].
 #'
 #' @return A list with `_meta` and `data` fields.
 #'
@@ -336,20 +356,15 @@ generate_api_trends <- function(
     data = list(
       mann_kendall = mann_kendall_per_station,
       annual_trends = list(
-        wave = list(
-          trend_per_decade = round(annual_trends_wave$trend_per_decade, 4),
-          p_value = round(annual_trends_wave$p_value, 4),
-          r_squared = round(annual_trends_wave$r_squared, 4)
-        ),
-        wind = list(
-          trend_per_decade = round(annual_trends_wind$trend_per_decade, 4),
-          p_value = round(annual_trends_wind$p_value, 4),
-          r_squared = round(annual_trends_wind$r_squared, 4)
-        )
+        wave = api_annual_trend(annual_trends_wave),
+        wind = api_annual_trend(annual_trends_wind)
       )
     ),
     endpoint = "trends",
-    description = "Mann-Kendall trend tests and Sen's slope estimates per station/variable"
+    description = paste(
+      "Change per decade within stations, with its interval, and Mann-Kendall",
+      "tests per station/variable, both on whole years"
+    )
   )
 }
 
@@ -602,19 +617,35 @@ generate_api_methods <- function() {
       ),
       mann_kendall = list(
         description = paste(
-          "Non-parametric trend test using Kendall's tau correlation",
-          "between time index and variable values."
+          "Kendall's tau between the year and its within-station,",
+          "within-month effect, one value per whole year, exact p-value."
         ),
         significance_level = 0.05,
+        min_years = trend_rules$min_years,
         trend_classification = list(
-          increasing = "tau > 0 and p < 0.05",
-          decreasing = "tau < 0 and p < 0.05",
-          no_trend = "p >= 0.05"
+          increasing = "tau > 0, p < 0.05 and at least min_years whole years",
+          decreasing = "tau < 0, p < 0.05 and at least min_years whole years",
+          not_established = "anything else; it does not mean that there is no trend"
         ),
         references = c(
           "Mann, H.B. (1945). Nonparametric tests against trend. Econometrica, 13, 245-259.",
           "Kendall, M.G. (1975). Rank Correlation Methods. Griffin, London."
         )
+      ),
+      annual_trend = list(
+        description = paste(
+          "Month means are compared between years at the same station and in the",
+          "same calendar month, giving one effect per year; a straight line is",
+          "fitted through the year effects. The interval comes from the scatter",
+          "of the years about the line, so correlated hours, months and stations",
+          "do not narrow it. It assumes that one year's scatter does not carry",
+          "over to the next."
+        ),
+        min_month_coverage = trend_rules$min_month_coverage,
+        min_year_months = trend_rules$min_year_months,
+        min_years = trend_rules$min_years,
+        conf_level = trend_rules$conf_level,
+        trend_per_decade = "null when there are fewer than min_years whole years"
       ),
       stl_decomposition = list(
         description = paste(

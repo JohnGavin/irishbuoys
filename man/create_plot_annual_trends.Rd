@@ -21,15 +21,17 @@ create_plot_annual_trends(
 plotly object
 }
 \description{
-Create Annual Trends Line Plot
+Whole years only, each as its difference from the average year within station
+and calendar month (\code{year_effects} of \code{\link[=calculate_annual_trends]{calculate_annual_trends()}}). The pooled
+yearly means are not drawn: they move with the stations that reported.
 }
 \examples{
 \dontrun{
 trends <- list(
-  annual_stats = data.frame(
+  year_effects = data.frame(
     year = 2018:2024,
-    mean = runif(7, 1.5, 3.5),
-    sd = runif(7, 0.3, 1.0)
+    effect = runif(7, -0.3, 0.3),
+    n_stations = 5
   )
 )
 create_plot_annual_trends(trends)

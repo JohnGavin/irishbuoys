@@ -176,17 +176,15 @@ plan_api <- list(
             seasonal = seasonal_means_wind$seasonal
           ),
           annual_trends = list(
-            wave = list(
-              annual_stats = annual_trends_wave$annual_stats,
-              trend_per_decade = round(annual_trends_wave$trend_per_decade, 4),
-              p_value = round(annual_trends_wave$p_value, 4),
-              r_squared = round(annual_trends_wave$r_squared, 4)
+            wave = c(
+              list(annual_stats = annual_trends_wave$annual_stats,
+                   year_effects = annual_trends_wave$year_effects),
+              api_annual_trend(annual_trends_wave)
             ),
-            wind = list(
-              annual_stats = annual_trends_wind$annual_stats,
-              trend_per_decade = round(annual_trends_wind$trend_per_decade, 4),
-              p_value = round(annual_trends_wind$p_value, 4),
-              r_squared = round(annual_trends_wind$r_squared, 4)
+            wind = c(
+              list(annual_stats = annual_trends_wind$annual_stats,
+                   year_effects = annual_trends_wind$year_effects),
+              api_annual_trend(annual_trends_wind)
             )
           )
         ),
@@ -305,19 +303,7 @@ plan_api <- list(
       results <- lapply(stats::setNames(stations, stations), function(st) {
         st_data <- analysis_data[analysis_data$station_id == st, ]
         lapply(stats::setNames(variables, variables), function(var) {
-          if (sum(!is.na(st_data[[var]])) < 10) {
-            return(list(
-              tau = NA_real_, p_value = NA_real_,
-              trend_direction = "insufficient data"
-            ))
-          }
-          tryCatch(
-            mann_kendall_test(st_data, variable = var, time_col = "time"),
-            error = function(e) list(
-              tau = NA_real_, p_value = NA_real_,
-              trend_direction = paste("error:", e$message)
-            )
-          )
+          mann_kendall_test(st_data, variable = var, time_col = "time")
         })
       })
       results
@@ -713,10 +699,10 @@ plan_api <- list(
         "Return level (gust)",     "kn",            "GPD return level for gust speed",                   "return-levels.json",
         "Seasonal mean (wave)",    "m",             "Monthly/seasonal mean wave height",                 "seasonal.json",
         "Seasonal mean (wind)",    "kn",            "Monthly/seasonal mean wind speed",                  "seasonal.json",
-        "Trend per decade (wave)", "m/decade",      "Linear trend in annual mean wave height",           "trends.json",
-        "Trend per decade (wind)", "kn/decade",     "Linear trend in annual mean wind speed",            "trends.json",
-        "Mann-Kendall tau",        "dimensionless", "Kendall rank correlation coefficient (-1 to 1)",    "trends.json",
-        "Mann-Kendall p-value",    "dimensionless", "Significance of monotonic trend",                   "trends.json",
+        "Trend per decade (wave)", "m/decade",      "Within-station change, whole years only; null when the record is too short", "trends.json",
+        "Trend per decade (wind)", "kn/decade",     "Within-station change, whole years only; null when the record is too short", "trends.json",
+        "Mann-Kendall tau",        "dimensionless", "Kendall rank correlation of year and year effect (-1 to 1)", "trends.json",
+        "Mann-Kendall p-value",    "dimensionless", "Exact p-value, one value per whole year",           "trends.json",
         "Rogue ratio",             "dimensionless", "Hmax / significant wave height (>2.0 = rogue)",     "rogue-waves.json",
         "Gust factor",             "dimensionless", "Gust / mean wind speed",                            "gust-factors.json",
         "Pair correlation",        "dimensionless", "Cross-station correlation (Pearson r, -1 to 1)",    "spatial.json",

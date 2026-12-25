@@ -11,22 +11,19 @@ generate_api_trends(
 )
 }
 \arguments{
-\item{mann_kendall_per_station}{Named list of per-station Mann-Kendall
-results. Each element is a station, containing named sub-elements
-for each variable (e.g. \code{wave_height}, \code{wind_speed}), each with
-\code{tau}, \code{p_value}, \code{trend_direction}.}
+\item{mann_kendall_per_station}{Named list of per-station results of
+\code{\link[=mann_kendall_test]{mann_kendall_test()}}. Each element is a station, containing named
+sub-elements for each variable (e.g. \code{wave_height}, \code{wind_speed}).}
 
-\item{annual_trends_wave}{List with \code{annual_stats}, \code{trend_per_decade},
-\code{p_value}, \code{r_squared}.}
-
-\item{annual_trends_wind}{Same structure as \code{annual_trends_wave}.}
+\item{annual_trends_wave, annual_trends_wind}{Lists from
+\code{\link[=calculate_annual_trends]{calculate_annual_trends()}}.}
 }
 \value{
 A list with \verb{_meta} and \code{data} fields.
 }
 \description{
-Returns Mann-Kendall trend tests per station/variable and overall
-annual trend statistics for wave height and wind speed.
+Returns Mann-Kendall trend tests per station/variable and the change per
+decade, with its interval, for wave height and wind speed.
 }
 \seealso{
 Other api: 
