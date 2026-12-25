@@ -505,7 +505,8 @@ calculate_gpd_return_levels <- function(
 #' This is the wind equivalent of the wave Hmax/Hs ratio.
 #'
 #' @param data Data frame with gust and wind_speed columns
-#' @param min_wind_speed Minimum sustained wind speed to consider (default: 5 m/s)
+#' @param min_wind_speed Minimum sustained wind speed to consider in knots, the
+#'   unit of the buoy wind speed (default: 5 kn)
 #'
 #' @return List with:
 #'   - summary: summary statistics of gust factor

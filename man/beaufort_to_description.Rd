@@ -20,6 +20,7 @@ beaufort_to_description(0:12)
 }
 \seealso{
 Other storm-alert: 
+\code{\link{beaufort_scale_table}()},
 \code{\link{create_storm_alert_email}()},
 \code{\link{detect_storm_events}()},
 \code{\link{fetch_all_forecasts}()},

@@ -107,21 +107,22 @@ validate_buoy_data <- function(data,
       na_pass = TRUE,
       label = "Max wave 0-40m"
     ) |>
-    # Check wind_speed is within physical bounds (0-100 m/s)
+    # Check wind_speed is within physical bounds (0-100 knots; the buoy
+    # wind speed is in knots, see get_data_dictionary())
     pointblank::col_vals_between(
       columns = "wind_speed",
       left = 0,
       right = 100,
       na_pass = TRUE,
-      label = "Wind speed 0-100 m/s"
+      label = "Wind speed 0-100 kn"
     ) |>
-    # Check gust is within physical bounds (0-150 m/s)
+    # Check gust is within physical bounds (0-150 knots)
     pointblank::col_vals_between(
       columns = "gust",
       left = 0,
       right = 150,
       na_pass = TRUE,
-      label = "Gust 0-150 m/s"
+      label = "Gust 0-150 kn"
     ) |>
     # Check atmospheric_pressure is within physical bounds (900-1100 hPa)
     pointblank::col_vals_between(

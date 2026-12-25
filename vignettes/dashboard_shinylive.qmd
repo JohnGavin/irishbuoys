@@ -123,8 +123,8 @@ VAR_CHOICES <- c(
   "Wave Height (m)" = "wave_height",
   "Max Wave Height (m)" = "hmax",
   "Wave Period (s)" = "wave_period",
-  "Wind Speed (m/s)" = "wind_speed",
-  "Wind Gust (m/s)" = "gust",
+  "Wind Speed (kn)" = "wind_speed",
+  "Wind Gust (kn)" = "gust",
   "Air Temperature (C)" = "air_temperature",
   "Sea Temperature (C)" = "sea_temperature",
   "Pressure (hPa)" = "atmospheric_pressure"
@@ -737,7 +737,7 @@ server <- function(input, output, session) {
       "Max Signif in dataset: ", round(max(data$wave_height, na.rm = TRUE), 1), "m (historical max ~15m Signif Wave)\n",
       "Max Wave in dataset: ", round(max(data$hmax, na.rm = TRUE), 1), "m (historical max ~23m individual wave)\n",
       "Max Wave/Signif Wave ratio: ", round(max(data$hmax/data$wave_height, na.rm = TRUE), 2), " (>2.0 = rogue wave)\n",
-      "Max wind_speed: ", round(max(data$wind_speed, na.rm = TRUE), 1), " m/s\n",
+      "Max wind_speed: ", round(max(data$wind_speed, na.rm = TRUE), 1), " kn\n",
       "Max gust factor: ", round(max(data$gust/data$wind_speed, na.rm = TRUE), 2), " (typical ~1.3)"
     )
   })

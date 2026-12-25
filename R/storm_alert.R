@@ -8,33 +8,173 @@
 #' @keywords internal
 NULL
 
+# The one home of the Beaufort scale. Lower edge, in knots, of Beaufort force
+# 1 to 12 (force 0 is everything below the first edge). Buoy wind speed and
+# gust are in knots (ERDDAP metadata; get_data_dictionary()). Every
+# classification of a wind speed, the Beaufort table on the analysis page
+# and the storm-alert wording derive from this vector.
+.ib_beaufort_edges_kn <- c(1, 4, 7, 11, 17, 22, 28, 34, 41, 48, 56, 64)
+
+# Beaufort force names, force 0 to 12
+.ib_beaufort_names <- c(
+  "Calm", "Light Air", "Light Breeze", "Gentle Breeze",
+  "Moderate Breeze", "Fresh Breeze", "Strong Breeze",
+  "Near Gale", "Gale", "Strong Gale", "Storm",
+  "Violent Storm", "Hurricane Force"
+)
+
 #' Convert Wind Speed in Knots to Beaufort Scale
 #'
 #' @description
 #' Vectorized conversion from wind speed in knots to the Beaufort scale (0-12).
+#' This is the one definition of the Beaufort classes in the package; the
+#' class edges are in knots, the unit of the buoy wind speed and gust
+#' (see [get_data_dictionary()]).
 #'
-#' @param wind_speed_kn Numeric vector of wind speeds in knots.
+#' @param wind_speed_kn Numeric vector of wind speeds in knots. A missing
+#'   speed gives a missing Beaufort number.
 #'
-#' @return Integer vector of Beaufort numbers (0-12).
+#' @return Integer vector of Beaufort numbers (0-12); `NA` where the speed is
+#'   missing.
 #' @export
 #' @family storm-alert
 #' @examples
 #' knots_to_beaufort(c(0, 5, 20, 34, 48, 64))
+#' knots_to_beaufort(NA)
 knots_to_beaufort <- function(wind_speed_kn) {
-  dplyr::case_when(
-    wind_speed_kn < 1 ~ 0L,
-    wind_speed_kn < 4 ~ 1L,
-    wind_speed_kn < 7 ~ 2L,
-    wind_speed_kn < 11 ~ 3L,
-    wind_speed_kn < 17 ~ 4L,
-    wind_speed_kn < 22 ~ 5L,
-    wind_speed_kn < 28 ~ 6L,
-    wind_speed_kn < 34 ~ 7L,
-    wind_speed_kn < 41 ~ 8L,
-    wind_speed_kn < 48 ~ 9L,
-    wind_speed_kn < 56 ~ 10L,
-    wind_speed_kn < 64 ~ 11L,
-    .default = 12L
+  if (is.logical(wind_speed_kn) && all(is.na(wind_speed_kn))) {
+    wind_speed_kn <- as.numeric(wind_speed_kn)
+  }
+  if (!is.numeric(wind_speed_kn)) {
+    cli::cli_abort(c(
+      "x" = "{.arg wind_speed_kn} must be numeric, not {.cls {class(wind_speed_kn)}}.",
+      "i" = "Wind speed is in knots."
+    ))
+  }
+  # findInterval() counts the edges at or below each speed: that is the force.
+  # A missing (or NaN) speed stays missing.
+  as.integer(findInterval(wind_speed_kn, .ib_beaufort_edges_kn))
+}
+
+#' Beaufort number of a buoy wind speed or gust
+#'
+#' Classifies buoy wind speed (or gust) after checking that the data
+#' dictionary gives the unit as knots, the unit the Beaufort edges are in.
+#'
+#' @param wind_speed_kn Numeric vector of buoy wind speeds or gusts.
+#' @param dict Data dictionary, default [get_data_dictionary()].
+#' @param variable Dictionary variable the values come from: `"WindSpeed"`
+#'   (default) or `"Gust"`.
+#' @return Integer vector as [knots_to_beaufort()].
+#' @noRd
+buoy_wind_beaufort <- function(wind_speed_kn, dict = get_data_dictionary(),
+                               variable = "WindSpeed") {
+  unit <- dict$units[dict$variable == variable]
+  if (length(unit) != 1L || is.na(unit)) {
+    cli::cli_abort(c(
+      "x" = "The data dictionary has no unit for {.val {variable}}.",
+      "i" = "Beaufort classes are in knots; the unit must be confirmed first."
+    ))
+  }
+  if (!identical(unit, "knots")) {
+    cli::cli_abort(c(
+      "x" = "The data dictionary gives {.val {variable}} in {.val {unit}}, not knots.",
+      "i" = "The Beaufort class edges are in knots; convert the values first."
+    ))
+  }
+  knots_to_beaufort(wind_speed_kn)
+}
+
+# Text of the knot range of Beaufort forces `first` to `last`
+.ib_beaufort_range_text <- function(first, last) {
+  lower <- if (first == 0L) NA_real_ else .ib_beaufort_edges_kn[first]
+  upper <- if (last >= 12L) NA_real_ else .ib_beaufort_edges_kn[last + 1L]
+  if (is.na(lower)) {
+    paste0("under ", upper)
+  } else if (is.na(upper)) {
+    paste0(lower, " or more")
+  } else {
+    paste0(lower, " to under ", upper)
+  }
+}
+
+# First and last Beaufort force of each plot group in `.ib_beaufort_levels`
+.ib_beaufort_group_forces <- list(
+  c(0L, 5L), c(6L, 7L), c(8L, 9L), c(10L, 10L), c(11L, 11L), c(12L, 12L)
+)
+
+# Plot group (factor, levels `.ib_beaufort_levels`) of Beaufort numbers
+beaufort_group <- function(beaufort) {
+  upper <- vapply(.ib_beaufort_group_forces, `[`, integer(1), 2L)
+  cut(
+    beaufort,
+    breaks = c(-Inf, upper[-length(upper)], Inf),
+    labels = .ib_beaufort_levels,
+    right = TRUE
+  )
+}
+
+# Wind-speed bands (Beaufort force ranges) of the rogue-wave conditions
+.ib_wind_band_forces <- list(
+  c(0L, 3L), c(4L, 5L), c(6L, 7L), c(8L, 9L), c(10L, 12L)
+)
+
+#' Wind-speed band of a wind speed in knots
+#'
+#' @param wind_speed_kn Numeric vector in knots.
+#' @return Character vector like `"Beaufort 4-5 (11 to under 22 kn)"`; `NA`
+#'   where the speed is missing.
+#' @noRd
+wind_category_kn <- function(wind_speed_kn) {
+  labels <- vapply(.ib_wind_band_forces, function(f) {
+    paste0(
+      "Beaufort ", f[1], "-", f[2],
+      " (", .ib_beaufort_range_text(f[1], f[2]), " kn)"
+    )
+  }, character(1))
+  upper <- vapply(.ib_wind_band_forces, `[`, integer(1), 2L)
+  bf <- knots_to_beaufort(wind_speed_kn)
+  as.character(cut(
+    bf,
+    breaks = c(-Inf, upper[-length(upper)], Inf),
+    labels = labels,
+    right = TRUE
+  ))
+}
+
+#' Beaufort Scale Table
+#'
+#' @description
+#' The Beaufort scale as a table in knots, built from the same class edges
+#' as [knots_to_beaufort()], grouped as on the analysis page.
+#'
+#' @return Data frame with columns `Beaufort`, `Description`,
+#'   `Wind speed (kn)` and `Sea state`.
+#' @export
+#' @family storm-alert
+#' @examples
+#' beaufort_scale_table()
+beaufort_scale_table <- function() {
+  sea_state <- c(
+    "Ripples to moderate waves", "Large waves, whitecaps",
+    "High waves, spray", "Very high waves",
+    "Exceptionally high waves", "Air filled with foam"
+  )
+  data.frame(
+    Beaufort = vapply(.ib_beaufort_group_forces, function(f) {
+      if (f[1] == f[2]) as.character(f[1]) else paste0(f[1], "-", f[2])
+    }, character(1)),
+    Description = vapply(.ib_beaufort_group_forces, function(f) {
+      first <- .ib_beaufort_names[f[1] + 1L]
+      last <- .ib_beaufort_names[f[2] + 1L]
+      if (f[1] == f[2]) first else paste(first, "to", last)
+    }, character(1)),
+    `Wind speed (kn)` = vapply(.ib_beaufort_group_forces, function(f) {
+      .ib_beaufort_range_text(f[1], f[2])
+    }, character(1)),
+    `Sea state` = sea_state,
+    check.names = FALSE,
+    stringsAsFactors = FALSE
   )
 }
 
@@ -51,15 +191,9 @@ knots_to_beaufort <- function(wind_speed_kn) {
 #' @examples
 #' beaufort_to_description(0:12)
 beaufort_to_description <- function(beaufort) {
-  labels <- c(
-    "Calm", "Light Air", "Light Breeze", "Gentle Breeze",
-    "Moderate Breeze", "Fresh Breeze", "Strong Breeze",
-    "Near Gale", "Gale", "Strong Gale", "Storm",
-    "Violent Storm", "Hurricane Force"
-  )
   # Clamp to valid range and index (1-based)
   idx <- pmin(pmax(as.integer(beaufort), 0L), 12L) + 1L
-  labels[idx]
+  .ib_beaufort_names[idx]
 }
 
 #' Fetch Wind Forecast from Open-Meteo for a Single Station

@@ -145,14 +145,9 @@ plan_wave_analysis <- list(
       rogues <- rogue_wave_events
 
       if (nrow(rogues) > 0) {
-        # Wind speed categories
-        rogues$wind_category <- dplyr::case_when(
-          rogues$wind_speed < 5 ~ "Calm (<5 m/s)",
-          rogues$wind_speed < 10 ~ "Light (5-10 m/s)",
-          rogues$wind_speed < 15 ~ "Moderate (10-15 m/s)",
-          rogues$wind_speed < 20 ~ "Fresh (15-20 m/s)",
-          TRUE ~ "Strong (>20 m/s)"
-        )
+        # Wind speed categories: Beaufort force ranges, wind speed in knots
+        # (wind_category_kn() uses the one Beaufort definition)
+        rogues$wind_category <- wind_category_kn(rogues$wind_speed)
 
         # Station depth categories, derived from the published water depth
         # (cut-offs: station_depth_category()); a station without a depth is

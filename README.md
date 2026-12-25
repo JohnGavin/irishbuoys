@@ -205,7 +205,7 @@ Interactive validation reports via
 
 - **[Analysis Data
   Validation](https://johngavin.github.io/irishbuoys/articles/validation_analysis_data.html)**:
-  Column checks, physical bounds (wave 0-30m, wind 0-100 m/s)
+  Column checks, physical bounds (wave 0-30m, wind 0-100 kn)
 - **[Rogue Wave
   Validation](https://johngavin.github.io/irishbuoys/articles/validation_rogue_events.html)**:
   Ensures Hmax \> 2 × Hs criterion

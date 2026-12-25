@@ -343,17 +343,6 @@ create_dt <- function(data, caption = "") {
   dt
 }
 
-# Beaufort scale classification (wind speed in m/s)
-classify_beaufort <- function(ws) {
-  cut(ws,
-    breaks = c(-Inf, 10.7, 17.1, 24.4, 28.4, 32.6, Inf),
-    labels = c("0-5 (Calm-Fresh)", "6-7 (Strong-Near Gale)",
-               "8-9 (Gale-Severe)", "10 (Storm)",
-               "11 (Violent Storm)", "12 (Hurricane)"),
-    right = TRUE
-  )
-}
-
 # Use irishbuoys_layout() for all plotly plots (dark theme, bottom legend)
 # Defined in R/plotly_helpers.R - no local legend_style needed
 
@@ -1398,16 +1387,12 @@ if (has_rf) {
 
 **Table: Beaufort Wind Scale**
 
-| Beaufort | Description | Wind Speed (m/s) | Sea State |
-|----------|-------------|------------------|-----------|
-| 0-5 | Calm to Fresh Breeze | 0 – 10.7 | Ripples to moderate waves |
-| 6-7 | Strong Breeze to Near Gale | 10.8 – 17.1 | Large waves, whitecaps |
-| 8-9 | Gale to Severe Gale | 17.2 – 24.4 | High waves, spray |
-| 10 | Storm | 24.5 – 28.4 | Very high waves |
-| 11 | Violent Storm | 28.5 – 32.6 | Exceptionally high waves |
-| 12 | Hurricane Force | > 32.7 | Air filled with foam |
+```{r beaufort-table}
+#| echo: false
+knitr::kable(beaufort_scale_table())
+```
 
-*Caption: Beaufort scale converts wind speed to descriptive categories. Used in [Gust Factor](#gust-factor) analysis.*
+*Caption: Beaufort scale converts wind speed to descriptive categories. Wind speed is in knots (kn), the unit of the buoy wind speed and gust; the table is built from the same class edges the package uses to classify every wind speed (`knots_to_beaufort()`). Used in [Gust Factor](#gust-factor) analysis.*
 
 #### Methodology
 

@@ -268,21 +268,10 @@ create_plot_wind_beaufort <- function(rogue_conditions, date_caption = NULL,
     )
   }
 
-  # Classify Beaufort
-  classify_beaufort <- function(ws) {
-    cut(ws,
-      breaks = c(-Inf, 10.7, 17.1, 24.4, 28.4, 32.6, Inf),
-      labels = c(
-        "0-5 (Calm-Fresh)", "6-7 (Strong-Near Gale)",
-        "8-9 (Gale-Severe)", "10 (Storm)",
-        "11 (Violent Storm)", "12 (Hurricane)"
-      ),
-      right = TRUE
-    )
-  }
-
+  # Beaufort group of the wind speed (knots): the classes come from
+  # knots_to_beaufort(), after checking the dictionary unit is knots
   rc <- rogue_conditions
-  rc$beaufort <- classify_beaufort(rc$wind_speed)
+  rc$beaufort <- beaufort_group(buoy_wind_beaufort(rc$wind_speed))
 
   .ib_palette_figure(palette, function(pal) {
     st <- pal$semantic

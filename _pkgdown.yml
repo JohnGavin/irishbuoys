@@ -254,6 +254,7 @@ reference:
       - fetch_met_eireann_warnings
       - knots_to_beaufort
       - beaufort_to_description
+      - beaufort_scale_table
 
   - title: "Observation Freshness"
     desc: "Observation-age confidence decay for dashboard risk metrics"
