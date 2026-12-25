@@ -218,7 +218,9 @@ email_event_table <- function(evt, type_key, max_rows = .email_max_events_per_ta
 #' @param start_date Start date for analysis
 #' @param end_date End date for analysis
 #'
-#' @return List with `coverage` tibble and `gaps` tibble
+#' @return List with `coverage` tibble (one row per station; 0% for a silent one)
+#'   and `gaps` tibble: 6 hours or more without a reading, counting from the start
+#'   and to the end of the window
 #'
 #' @export
 compute_data_coverage <- function(con, start_date, end_date) {
@@ -250,12 +252,14 @@ compute_data_coverage <- function(con, start_date, end_date) {
       .groups = "drop"
     ) |>
     dplyr::mutate(
-      expected_hours = expected_hours,
-      coverage_pct = round(100 * .data$actual_hours / expected_hours, 1),
-      missing_hours = expected_hours - .data$actual_hours
+      expected_hours = !!expected_hours,
+      coverage_pct = round(100 * .data$actual_hours / !!expected_hours, 1),
+      missing_hours = !!expected_hours - .data$actual_hours
     )
 
-  # Include ALL canonical stations (offline stations show 0% coverage)
+  # Include ALL canonical stations (offline stations show 0% coverage).
+  # After the join `expected_hours` is also a column, NA for a station with no
+  # reading; `!!` takes the number and not that column.
   all_stations <- get_station_info()
   coverage <- all_stations |>
     dplyr::select("station_id") |>
@@ -263,13 +267,22 @@ compute_data_coverage <- function(con, start_date, end_date) {
     dplyr::mutate(
       actual_hours = tidyr::replace_na(.data$actual_hours, 0L),
       n_records = tidyr::replace_na(.data$n_records, 0L),
-      expected_hours = expected_hours,
-      coverage_pct = round(100 * .data$actual_hours / expected_hours, 1),
-      missing_hours = expected_hours - .data$actual_hours
+      expected_hours = !!expected_hours,
+      coverage_pct = round(100 * .data$actual_hours / !!expected_hours, 1),
+      missing_hours = !!expected_hours - .data$actual_hours
     )
 
   # Gap detection: gaps >= 6 hours
-  # Collect first, then truncate to hour in R
+  # Collect first, then truncate to hour in R. Both ends of the window are added
+  # for every station, so a station that was silent all week, or fell silent
+  # during it, has a gap that runs to the edge.
+  window_edges <- tibble::tibble(
+    station_id = rep(all_stations$station_id, times = 2),
+    hour = rep(
+      c(as.POSIXct(start_date, tz = "UTC"), as.POSIXct(end_date, tz = "UTC")),
+      each = nrow(all_stations)
+    )
+  )
   all_obs <- buoy_tbl(con) |>
     dplyr::filter(
       .data$time >= !!as.POSIXct(start_date, tz = "UTC"),
@@ -279,6 +292,8 @@ compute_data_coverage <- function(con, start_date, end_date) {
     dplyr::mutate(
       hour = as.POSIXct(format(.data$time, "%Y-%m-%d %H:00:00"), tz = "UTC")
     ) |>
+    dplyr::select("station_id", "hour") |>
+    dplyr::bind_rows(window_edges) |>
     dplyr::distinct(.data$station_id, .data$hour) |>
     dplyr::arrange(.data$station_id, .data$hour) |>
     dplyr::group_by(.data$station_id) |>
@@ -656,9 +671,9 @@ generate_weekly_summary <- function(
     dplyr::arrange(.data$station_id)
 
   # The freshness guard (validate_email_freshness) runs where the email is
-  # sent (plan_email_report.R, email_preview.R), so a refused email never
-  # stops this summary, the pipeline or the site. The email itself names
-  # every station that has stopped reporting.
+  # sent (plan_email_report.R, generate_and_send_summary(), email_preview.R),
+  # so a refused email never stops this summary, the pipeline or the site. The
+  # email itself names every station that has stopped reporting.
   if (nrow(ingestion_stats) == 0) {
     cli::cli_warn(c(
       "!" = "No ingestion data found in lookback window.",
@@ -948,14 +963,16 @@ create_email_summary <- function(summary) {
         row <- gaps[i, ]
         paste0(
           "<tr><td>", row$station_id, "</td>",
-          "<td>", row$gap_start, "</td>",
-          "<td>", row$gap_end, "</td>",
+          "<td>", format(row$gap_start, "%Y-%m-%d %H:%M"), "</td>",
+          "<td>", format(row$gap_end, "%Y-%m-%d %H:%M"), "</td>",
           "<td>", row$gap_hours, "h</td></tr>"
         )
       }, character(1)), collapse = "")
 
       paste0(
         "<h3>Significant Gaps (&ge; 6 hours)</h3>",
+        "<p><small>Within the report period; a gap that touches its start or ",
+        "end may be longer.</small></p>",
         "<table border='1' style='border-collapse: collapse;'>",
         "<tr><th>Station</th><th>Gap Start</th><th>Gap End</th><th>Duration</th></tr>",
         gap_rows,
@@ -1064,6 +1081,8 @@ create_email_summary <- function(summary) {
 #' @description
 #' Main function to generate summary and send via email.
 #' Requires GMAIL_USERNAME and GMAIL_APP_PASSWORD environment variables.
+#' Stops with an error, and sends nothing, when the data is too old
+#' (see [validate_email_freshness()]).
 #'
 #' @param recipient Email recipient (default from GMAIL_USERNAME env var)
 #' @param sender Email sender (default from GMAIL_USERNAME env var)
@@ -1078,6 +1097,9 @@ generate_and_send_summary <- function(
 
   # Generate summary
   summary <- generate_weekly_summary()
+
+  # Refuse stale data before anything is composed or sent
+  validate_email_freshness(summary$ingestion_stats)
 
   # Create email
   email <- create_email_summary(summary)

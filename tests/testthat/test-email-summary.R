@@ -74,6 +74,7 @@ test_that("create_email_summary contains expected HTML content", {
 })
 
 test_that("generate_and_send_summary saves file when no credentials", {
+  local_project_db()
   withr::with_envvar(
     c(GMAIL_USERNAME = "", GMAIL_APP_PASSWORD = ""),
     {

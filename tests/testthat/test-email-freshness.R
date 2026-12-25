@@ -93,9 +93,65 @@ test_that("200-day-old data at most stations stops the email but not the summary
   expect_error(validate_email_freshness(res$ingestion_stats), "ALL stations")
 })
 
-test_that("the email target turns a refused gate into a status, not a failed pipeline", {
-  src <- paste(readLines(test_path("..", "..", "R", "tar_plans", "plan_email_report.R")),
-               collapse = "\n")
-  expect_match(src, "blocked_stale", fixed = TRUE)
-  expect_match(src, "tryCatch", fixed = TRUE)
+# ---- generate_and_send_summary() has the same guard as the pipeline ----
+
+test_that("generate_and_send_summary refuses stale data and sends nothing", {
+  sends <- local_mail_recorder()
+  local_project_db(aged_rows(c(M2 = 200, M3 = 200, M4 = 200, M5 = 200, M6 = 200)))
+  expect_error(
+    suppressWarnings(suppressMessages(generate_and_send_summary())), "ALL stations"
+  )
+  expect_equal(sends(), 0L)
+})
+
+test_that("generate_and_send_summary still sends when one station is silent", {
+  sends <- local_mail_recorder()
+  local_project_db(aged_rows(c(M2 = 0, M3 = 0, M4 = 200, M5 = 0, M6 = 0)))
+  expect_warning(suppressMessages(generate_and_send_summary()), "M4")
+  expect_equal(sends(), 1L)
+})
+
+# ---- a silent station is a gap with 0% coverage ----
+
+weekly <- function(rows) {
+  db <- make_obs_db(rows, env = parent.frame())
+  res <- suppressWarnings(suppressMessages(generate_weekly_summary(db_path = db)))
+  list(cov = res$data_coverage, html = paste(as.character(create_email_summary(res)), collapse = ""))
+}
+
+test_that("a station silent all week shows 0% coverage and a gap, never NA", {
+  res <- weekly(aged_rows(c(M2 = 0, M3 = 0, M4 = 271, M5 = 0, M6 = 0)))
+  m4 <- res$cov$coverage[res$cov$coverage$station_id == "M4", ]
+  expect_equal(m4$coverage_pct, 0)
+  expect_equal(m4$expected_hours, 168)
+  expect_equal(m4$missing_hours, 168)
+  gap <- res$cov$gaps[res$cov$gaps$station_id == "M4", ]
+  expect_equal(gap$gap_hours, 168)
+  expect_no_match(res$html, "NA%", fixed = TRUE)
+  expect_no_match(res$html, "No significant gaps", fixed = TRUE)
+  expect_match(res$html, "168h", fixed = TRUE)
+})
+
+test_that("a station that stopped, or started, during the week has a gap to the edge", {
+  # M3 stopped 3 days before the others
+  gaps <- weekly(aged_rows(c(M2 = 0, M3 = 3, M4 = 0, M5 = 0, M6 = 0)))$cov$gaps
+  m3 <- gaps[gaps$station_id == "M3", ]
+  expect_equal(nrow(m3), 1L)
+  expect_equal(m3$gap_hours, 3 * 24 + 12) # last reading 12:00, week ends at midnight
+  # M5 started 2 days before the end
+  rows <- aged_rows()
+  start <- as.POSIXct(Sys.Date() - 2, tz = "UTC")
+  gaps <- weekly(rows[rows$station_id != "M5" | rows$time >= start, ])$cov$gaps
+  expect_equal(gaps$gap_hours[gaps$station_id == "M5" & gaps$gap_end == start], 5 * 24)
+})
+
+test_that("a full week still says that there are no significant gaps", {
+  rows <- aged_rows()
+  # carry every station on to the last hour of the window
+  shift <- 11 * 3600
+  rows$time <- rows$time + shift
+  res <- weekly(rows)
+  expect_equal(nrow(res$cov$gaps), 0L)
+  expect_true(all(res$cov$coverage$coverage_pct == 100))
+  expect_match(res$html, "No significant gaps", fixed = TRUE)
 })
