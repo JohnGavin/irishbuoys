@@ -5,9 +5,19 @@ llm_instructions: This is an LLM-optimized API specification for the R package '
 kind: package
 schema_version: '1.1'
 name: irishbuoys
-version: 0.2.0
+version: 0.3.0
 language: R
 description: Analyze Irish Weather Buoy Network Data
+---
+kind: function
+name: check_api_outputs
+exported: true
+signature: check_api_outputs(api_dir = "docs/api/v1",parquet_path = "docs/vignettes/data/buoy_data.parquet",db_path = "inst/extdata/irish_buoys.duckdb")
+arguments:
+  api_dir: Folder with the JSON files.
+  db_path: DuckDB database (opened read-only; never created).
+  parquet_path: Bulk Parquet file.
+returns: A list with status, problems (character), reason (why the answer is "indeterminate", else NA) and newest, the newest observation time found in the database, latest_json and parquet.
 ---
 kind: function
 name: get_station_info
@@ -448,7 +458,7 @@ signature: generate_weekly_summary(db_path = "inst/extdata/irish_buoys.duckdb",l
 arguments:
   db_path: Path to DuckDB database
   lookback_days: 'Number of days to analyze (default: 7)'
-  qc_filter: 'QC flag filter: 1 = good only, 0 = include unverified, NULL = no filter'
+  qc_filter: 'QC flag filter: 1 = flag 1 (good) only, 0 = flag 0 (not checked) only, NULL (default) = usable rows, i.e.'
   update_result: Optional result from incremental_update() containing ingestion stats
 returns: List containing summary statistics and comparisons
 ---
@@ -467,6 +477,38 @@ signature: generate_and_send_summary(recipient = Sys.getenv("GMAIL_USERNAME"),se
 arguments:
   recipient: Email recipient (default from GMAIL_USERNAME env var)
   sender: Email sender (default from GMAIL_USERNAME env var)
+---
+kind: function
+name: qc_is_usable
+exported: true
+signature: qc_is_usable(x)
+arguments:
+  x: Integer vector of qc_flag values.
+returns: 'Logical vector: TRUE for flag 0 (not checked) or 1 (good); FALSE for 9 (missing), NA and any other code.'
+---
+kind: function
+name: qc_filter_usable
+exported: true
+signature: qc_filter_usable(data)
+arguments:
+  data: A data frame or lazy dplyr table with a qc_flag column.
+returns: data restricted to rows where \link[=qc_is_usable]{qc_is_usable()} holds.
+---
+kind: function
+name: qc_status
+exported: true
+signature: qc_status(x)
+arguments:
+  x: Integer vector of qc_flag values.
+returns: A factor with levels good (1), not checked (0), missing (9), other (any other code) and no flag (NA), always in that order.
+---
+kind: function
+name: qc_summary
+exported: true
+signature: qc_summary(data)
+arguments:
+  data: A data frame or lazy dplyr table with a qc_flag column.
+returns: A data frame with one row per group of \link[=qc_status]{qc_status()} (always all five), and columns status, n (integer) and share (of all rows; NA when there are no rows).
 ---
 kind: function
 name: ib_palette_names
@@ -1009,7 +1051,7 @@ signature: query_buoy_data(con,stations = NULL,start_date = NULL,end_date = NULL
 arguments:
   con: DBI connection object
   end_date: End date for query
-  qc_filter: 'Logical, filter for good quality data only (default: TRUE)'
+  qc_filter: 'Logical, keep only usable observations (default: TRUE): quality flag 0 (not checked) or 1 (good); flag 9 (missing) and NA are dropped.'
   start_date: Start date for query
   stations: 'Character vector of station IDs (default: all)'
   variables: Character vector of variables to return
@@ -1028,6 +1070,14 @@ signature: get_variable_docs(variable = NULL)
 arguments:
   variable: Character string specifying the variable name
 returns: List containing detailed documentation
+---
+kind: function
+name: compute_data_version
+exported: true
+signature: compute_data_version(db_path = "inst/extdata/irish_buoys.duckdb")
+arguments:
+  db_path: Path to the DuckDB database file.
+returns: A data frame with one row per station and columns station_id, n_rows (integer) and newest (newest observation time as an ISO 8601 UTC string, NA when a station has no time).
 ---
 kind: function
 name: prepare_wave_features
@@ -1264,9 +1314,10 @@ returns: A list with _meta and data fields suitable for jsonlite::toJSON().
 kind: function
 name: generate_api_status
 exported: true
-signature: generate_api_status(dashboard_stats)
+signature: generate_api_status(dashboard_stats, parquet_newest = NA_character_)
 arguments:
   dashboard_stats: List, output from the dashboard_stats target containing station (tibble) and overall (list) elements.
+  parquet_newest: Newest observation time inside the bulk Parquet, as ISO 8601 UTC text ("2026-12-23T12:00:00Z"), published as data.parquet_newest.
 returns: A list with _meta and data fields.
 ---
 kind: function
