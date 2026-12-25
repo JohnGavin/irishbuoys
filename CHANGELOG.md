@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-25 (published numbers)
+
+### Completed
+- Beaufort (#118): one scale in knots, `knots_to_beaufort()`; the rogue-wave plot used m/s edges on knot data. A missing wind speed stays missing (it was class 12). Wind labels that said m/s say kn. New export `beaufort_scale_table()`.
+- Weekly email: the station block says "Peak significant wave height (Hs)" and shows the highest single wave as a separate "Highest single wave (Hmax)" line (#114).
+- Sensor faults (#114): `flag_wave_faults()` marks whole fault episodes at one station (Hmax/Hs above 3, Hmax of 0 or below Hs, or Hs and period unchanged for 6 hours, plus the hours between and 1 hour either side). One constants set, `.wave_fault_rules`, replaces the separate 1-3 rules. Marked rows are left out of rogue-wave counts, Hmax return levels, records and the weekly anomaly list, never deleted (`mask_faulty_hmax()` keeps `hmax_raw`). The number left out is stated in the email, `detect_rogue_waves()`, `analyze_rogue_statistics()` and the wave and dashboard vignettes. New exports: `flag_wave_faults()`, `mask_faulty_hmax()`, `summarise_wave_faults()`.
+- Storm alert (#115): the threshold is Beaufort 10 (48 kn) of sustained wind, set in one place (`.storm_alert_default_threshold_kn`). The email heading, Beaufort wording, Hours column and schedule line follow it. The email no longer says gusts trigger the alert; gusts are shown for information. `storm-alert.yml` no longer sets its own threshold.
+- Email freshness guard (#113): each station's age is taken from its newest observation over all time; a station with none is stale; the email is refused when more than half of the stations are stale. The email lists stations that stopped reporting (computed from the data). A refusal blocks the email only: `email_sent` returns status `blocked_stale` and the pipeline and site still build.
+- Station lags count hours: `cross_correlation_stations()` puts both stations on a full hourly grid, correlates the hour pairs present at both, reports the pairs behind each lag and refuses a lag with fewer than 720 (30 days of hourly readings). Before, the gaps were removed and a lag counted rows.
+- One sign for a lag: positive when the first station leads, documented in `cross_correlation_stations()` and shown on the page and in the API from one text. Every non-zero `optimal_lag` in `spatial.json` and `correlations.json` changes sign. The M6 models were fitted with the lag reversed; in-sample R² on the committed data is now 0.31 (M2), 0.77 (M3), 0.74 (M4) and 0.45 (M5), from 0.30, 0.57, 0.52 and 0.37.
+- Annual change is estimated within station and calendar month, on whole years only (at least 70% of the hours in at least 10 months), with an interval from the scatter of the years. A trend is published only from 10 whole years. The committed data have 7, so `trend_per_decade`, `p_value` and `r_squared` are `null`. In their place: wave height -0.19 m per decade (95% interval -0.80 to +0.42), wind speed -0.17 kn per decade (-2.53 to +2.19). With data to 25 December 2026, which is what the site will publish, there are 8 whole years: -0.04 m (-0.52 to +0.44) and +0.57 kn (-1.56 to +2.69), still no trend. The former -0.14 m and +0.95 kn per decade followed which stations reported and how much of the current year had passed.
+- `mann_kendall_test()` uses one value per whole year and an exact p-value. On hourly readings it reported "increasing" or "decreasing" for nearly every station.
+- API: `trends.json` and `seasonal.json` add `note`, `trend_supported`, `estimate_per_decade`, `ci_low`, `ci_high`, `conf_level`, `n_years`, `first_year`, `last_year`; `seasonal.json` adds `year_effects`, and `n_stations` and `n_whole_stations` in `annual_stats`; station pairs add `n_pairs_optimal`; `methods.json` adds `annual_trend`, and the sign and pair minimum of lags. `trend_direction` is now "increasing", "decreasing", "not established" or "insufficient data"; "no trend" is gone.
+- Page sentences about lags, M6 fits and annual change are written from pipeline values; a test fails on a typed figure there.
+
+### Known Limitations
+- The whole years 2019 and 2020 rest on two stations and one station, and count as much as the later years.
+- The trend interval assumes that one year's scatter does not carry over to the next. Seven years cannot test that.
+- The R² of the M6 fits is in-sample; no held-out forecast was scored.
+- Not changed: `decompose_stl()`, `compute_acf_summary()` and `prepare_wave_features()` still count rows, so gaps shift their daily cycle and lags.
+- `flag_wave_faults()` limits (ratio 3, 6 unchanged hours, 3 hour merge, 1 hour margin) are conventions of this package, not published limits.
+- Version 0.4.0 is provisional; adjust at rebase.
+
 ## 2026-12-25
 
 ### Completed
