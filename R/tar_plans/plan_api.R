@@ -25,7 +25,8 @@
 #' - api_gust_factors   : Gust factor analysis (gust-factors.json)
 #' - api_methods        : Statistical methods docs (methods.json)
 #' - api_index          : Endpoint catalogue (index.json)
-#' - save_api_files     : Writes all JSON to docs/api/v1/
+#' - save_api_files     : Writes all JSON to docs/api/v1/ (format = "file")
+#' - api_files_summary  : File, path and size of each written file
 #'
 #' Intermediate targets:
 #' - mk_per_station     : Mann-Kendall tests per station/variable
@@ -399,6 +400,10 @@ plan_api <- list(
   # WRITE ALL JSON FILES TO docs/api/v1/
   # ==========================================================================
 
+  # format = "file": targets records the files themselves (their hashes), so a
+  # missing or hand-edited file makes the target out of date, and the target's
+  # value is the vector of paths. A table describing the files is built by
+  # api_files_summary below.
   targets::tar_target(
     save_api_files,
     {
@@ -426,8 +431,18 @@ plan_api <- list(
         "methods.json" = api_methods
       )
 
+      # The list above and the index must agree (api_expected_files() is the
+      # list the pre-upload check uses)
+      if (!setequal(names(api_files), api_expected_files())) {
+        cli::cli_abort(c(
+          "x" = "The files written differ from the endpoints the API index advertises.",
+          "i" = "Only written: {setdiff(names(api_files), api_expected_files())}",
+          "i" = "Only advertised: {setdiff(api_expected_files(), names(api_files))}"
+        ))
+      }
+
       # Write each file
-      results <- lapply(names(api_files), function(filename) {
+      paths <- vapply(names(api_files), function(filename) {
         path <- file.path(api_dir, filename)
         json <- jsonlite::toJSON(
           api_files[[filename]],
@@ -438,24 +453,22 @@ plan_api <- list(
           na = "null"
         )
         writeLines(json, path)
+        cli::cli_alert_success("{filename}: {round(file.info(path)$size / 1024, 1)} KB")
+        path
+      }, character(1))
 
-        size <- file.info(path)$size
-        cli::cli_alert_success("{filename}: {round(size / 1024, 1)} KB")
-
-        tibble::tibble(
-          file = filename,
-          path = path,
-          size_bytes = size,
-          size_kb = round(size / 1024, 1)
-        )
-      })
-
-      result <- dplyr::bind_rows(results)
       cli::cli_alert_success(
-        "Wrote {nrow(result)} API files to {api_dir} ({round(sum(result$size_kb), 1)} KB total)"
+        "Wrote {length(paths)} API files to {api_dir} ({round(sum(file.info(paths)$size) / 1024, 1)} KB total)"
       )
-      result
-    }
+      unname(paths)
+    },
+    format = "file"
+  ),
+
+  # File, path and size of each written API file (for the vignette)
+  targets::tar_target(
+    api_files_summary,
+    api_file_summary(save_api_files)
   ),
 
   # ==========================================================================

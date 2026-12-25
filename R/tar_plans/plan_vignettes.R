@@ -39,7 +39,7 @@ plan_vignettes <- list(
   ),
 
   # Static Data API - Endpoint documentation
-  # Dependencies: api_index, api_vignette_endpoints_dt, save_api_files
+  # Dependencies: api_index, api_vignette_endpoints_dt, api_files_summary
   tarchetypes::tar_quarto(
     vignette_api_usage,
     path = "vignettes/api-usage.qmd",

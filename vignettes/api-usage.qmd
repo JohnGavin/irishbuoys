@@ -47,7 +47,7 @@ tryCatch({
   tar_load(api_vignette_return_levels_dt)
   tar_load(api_vignette_rogue_waves_dt)
   tar_load(api_vignette_data_dict_dt)
-  tar_load(save_api_files)
+  tar_load(api_files_summary)
   tar_load(api_seasonal)
   tar_load(api_correlations)
   tar_load(api_stats)
@@ -493,7 +493,7 @@ if (is.list(bv) && "n_rows" %in% names(bv)) {
 ## API File Summary {#file-summary}
 
 ```{r file-sizes}
-safe_tar_read("save_api_files")
+safe_tar_read("api_files_summary")
 ```
 
 ## Live API {#live-api}

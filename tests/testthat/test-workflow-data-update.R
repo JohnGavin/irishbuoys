@@ -143,7 +143,7 @@ test_that("dry-run pipeline step reads no secret and sets the dry-run flag", {
   steps <- workflow_steps(wf, "update-data")
   dry <- Filter(
     function(s) grepl("dry_run != 'false'", s[["if"]] %||% "", fixed = TRUE) &&
-      grepl("tar_make_pipeline", paste(s$run), fixed = TRUE),
+      grepl("tar_make_pipeline", paste(s$run, collapse = ""), fixed = TRUE),
     steps
   )
   expect_length(dry, 1)
@@ -167,4 +167,24 @@ test_that("deploy-pages cannot run in a dry run", {
   wf <- read_workflow("data-update.yml")
   expect_true(is_live_gated(wf$jobs[["deploy-pages"]][["if"]]))
   expect_true("mode" %in% unlist(wf$jobs[["deploy-pages"]]$needs))
+})
+
+test_that("the API files are checked before the site artifact is uploaded", {
+  wf <- read_workflow("data-update.yml")
+  steps <- workflow_steps(wf, "update-data")
+  idx_check <- which(vapply(
+    steps, function(s) grepl("check_api_outputs.R", paste(s$run, collapse = ""), fixed = TRUE), logical(1)
+  ))
+  idx_upload <- which(vapply(
+    steps, function(s) identical(s$uses, "actions/upload-artifact@v4") &&
+      identical(s$with$name, "site"), logical(1)
+  ))
+  expect_length(idx_check, 1)
+  expect_length(idx_upload, 1)
+  expect_lt(idx_check, idx_upload)
+  check <- steps[[idx_check]]
+  # it runs in a dry run too, and a failure fails the job (no continue-on-error)
+  expect_null(check[["if"]])
+  expect_null(check[["continue-on-error"]])
+  expect_true(file.exists(testthat::test_path("..", "..", "scripts", "check_api_outputs.R")))
 })

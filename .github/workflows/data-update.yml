@@ -417,6 +417,14 @@ jobs:
           FOOTER_EOF
           echo "docs/index.html generated"
 
+      # ── Check what will be published ─────────────────────────
+      # Fails the job (so deploy-pages never runs) when an API file is missing,
+      # empty or invalid, or when latest.json or the Parquet holds an older
+      # newest observation than the database. Exit 1 = fail, 3 = could not
+      # compare; both stop the job. Runs in a dry run too.
+      - name: Check API outputs before upload
+        run: nix-shell default.nix -A shell --run "Rscript scripts/check_api_outputs.R"
+
       # ── Upload built site for Pages deploy (#89: don't commit HTML to main) ──
 
       - name: Upload built site artifact
