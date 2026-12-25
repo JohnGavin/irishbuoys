@@ -25,6 +25,8 @@ inst/extdata/*.duckdb
 # Parquet allowed in docs/ and vignettes/data/ for dashboard
 !docs/**/*.parquet
 !vignettes/data/*.parquet
+# docs/vignettes/data/buoy_data.parquet is the fixed seed of the CI database:
+# CI does not commit it; it is refreshed by hand (see data-update.yml).
 
 # Symlinks / generated
 AGENTS.md

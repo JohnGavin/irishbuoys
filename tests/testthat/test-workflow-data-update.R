@@ -188,3 +188,23 @@ test_that("the API files are checked before the site artifact is uploaded", {
   expect_null(check[["continue-on-error"]])
   expect_true(file.exists(testthat::test_path("..", "..", "scripts", "check_api_outputs.R")))
 })
+
+test_that("the Parquet is a fixed seed: CI does not commit it, and the file stays in the repo", {
+  wf <- read_workflow("data-update.yml")
+  commit <- Filter(
+    function(s) grepl("git commit", paste(s$run, collapse = ""), fixed = TRUE),
+    workflow_steps(wf, "update-data")
+  )
+  expect_length(commit, 1)
+  # nothing under docs/ is staged, and the Parquet is not named in the step
+  expect_false(grepl("git add docs", commit[[1]]$run, fixed = TRUE))
+  expect_false(grepl("buoy_data.parquet", commit[[1]]$run, fixed = TRUE))
+
+  # the seed the CI database is built from is still in the checkout...
+  seed <- testthat::test_path("..", "..", "docs", "vignettes", "data", "buoy_data.parquet")
+  skip_if_not(dir.exists(dirname(seed)), "docs/ is not in this checkout")
+  expect_true(file.exists(seed))
+  # ...and the workflow says it is refreshed by hand
+  lines <- read_workflow_lines("data-update.yml")
+  expect_true(any(grepl("refreshed by hand", lines, fixed = TRUE)))
+})

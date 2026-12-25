@@ -154,7 +154,13 @@ jobs:
       # (from _targets/ cache), sending emails with weeks-old data.
       # This fetch ensures the DB has fresh data BEFORE the pipeline runs.
 
-      - name: Bootstrap DuckDB from Parquet (skip full ERDDAP fetch)
+      # The seed: docs/vignettes/data/buoy_data.parquet is a FIXED file (data up
+      # to 2026-06-22). CI never commits it; it is refreshed by hand (copy the
+      # Parquet of a published run over it and commit). Every run starts from
+      # this seed and incremental_update() replays everything since the seed's
+      # newest observation from ERDDAP, so the longer the seed is left, the
+      # more each run downloads.
+      - name: Bootstrap DuckDB from the seed Parquet (skip full ERDDAP fetch)
         run: |
           PARQUET="docs/vignettes/data/buoy_data.parquet"
           DB="inst/extdata/irish_buoys.duckdb"
@@ -442,10 +448,11 @@ jobs:
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add inst/extdata/*.rds || true
-          # #89: do NOT commit rendered HTML to main (it bloated .git to 3.1 GB).
-          # Only the Parquet (needed by next run's DuckDB bootstrap) is committed;
+          # #89: do NOT commit rendered HTML to main (it bloated .git to 3.1 GB);
           # the full rendered site deploys from the build artifact (deploy-pages job).
-          git add docs/vignettes/data/buoy_data.parquet || true
+          # The Parquet is NOT committed either: the seed file is fixed (see the
+          # bootstrap step), and the Parquet that is published is the one built
+          # in this run.
           git diff --staged --quiet || git commit -m "Data update (${{ github.event_name }}): $(date +'%Y-%m-%dT%H:%M')Z"
           git push || true
 
