@@ -8,6 +8,11 @@ name: Data Freshness Monitor
 # enough to catch persistent staleness without noise.
 #
 # See: https://github.com/JohnGavin/irishbuoys/issues/56
+#
+# The ERDDAP check above watches the SOURCE. The second job, live-copies,
+# watches what the public actually gets: the live latest.json, the live
+# Parquet and the Hugging Face copy. (A pipeline that fails after ERDDAP is
+# healthy froze all three at 2026-06-22 while this workflow stayed silent.)
 
 on:
   schedule:
@@ -112,3 +117,120 @@ jobs:
           else
             echo "::notice::ERDDAP latest=${{ steps.check.outputs.latest_time }}, age=${{ steps.check.outputs.age_hours }}h, stale=${{ steps.check.outputs.stale }}"
           fi
+
+  # ── What the public gets ────────────────────────────────
+  # Each source has its OWN labels, so an open issue about one source (or about
+  # ERDDAP, label data-freshness) cannot silence another:
+  #   stale-<source>        the copy is older than its limit
+  #   check-failed-<source> the check itself could not be answered (site or API
+  #                         down, bad reply). That is "could not check", which
+  #                         is not the same as "stale" and is never reported as
+  #                         fresh.
+  #
+  # Limits (hours of age), chosen from how the data moves:
+  #   data-update.yml runs every second day (odd days of the month at 06:00 UTC).
+  #   The gap is 48 h, and 72 h across a month end after an even-length month
+  #   (for example the 29th to the 1st). The newest ERDDAP observation is about
+  #   10 h behind its run, and the pipeline takes up to an hour or two.
+  #   latest.json (age of its newest observation): 72 + 10 + 2 = 84 h in the
+  #   worst healthy case. Limit 96 h (4 days): it only fires after at least one
+  #   run has been missed, and it still tolerates an ERDDAP outage of about
+  #   half a day. A shorter limit would open an issue on every healthy month end.
+  #   Live Parquet and Hugging Face copy (age of the file's last change, which
+  #   is the time of the last run that published it): 72 + 2 = 74 h worst
+  #   healthy case, limit 96 h for the same reason. The Parquet's date is the
+  #   deploy time of the site, a light proxy that does not open the file; it
+  #   moves on every deploy, so it proves the last deploy, not the content (the
+  #   pre-upload check in data-update.yml proves the content).
+  #   The Hugging Face push is skipped when the file is unchanged, which only
+  #   happens when no new observation arrived; that is a 96 h-stale signal too.
+  live-copies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: live-api
+            stale_label: stale-live-api
+            failed_label: check-failed-live-api
+            what: "live latest.json (newest observation)"
+            url: https://johngavin.github.io/irishbuoys/api/v1/latest.json
+            limit_hours: 96
+          - source: live-parquet
+            stale_label: stale-live-parquet
+            failed_label: check-failed-live-parquet
+            what: "live Parquet download (Last-Modified)"
+            url: https://johngavin.github.io/irishbuoys/vignettes/data/buoy_data.parquet
+            limit_hours: 96
+          - source: hf
+            stale_label: stale-hf
+            failed_label: check-failed-hf
+            what: "Hugging Face copy (lastModified)"
+            url: https://huggingface.co/api/datasets/JohnGavin/irish-buoy-network
+            limit_hours: 96
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SOURCE: ${{ matrix.source }}
+      WHAT: ${{ matrix.what }}
+      URL: ${{ matrix.url }}
+      LIMIT_HOURS: ${{ matrix.limit_hours }}
+      STALE_LABEL: ${{ matrix.stale_label }}
+      FAILED_LABEL: ${{ matrix.failed_label }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Read the timestamp of ${{ matrix.what }}
+        id: read
+        run: |
+          # An empty STAMP means "could not read it" and is classified as unknown (3).
+          STAMP=""
+          case "$SOURCE" in
+            live-api)
+              STAMP="$(curl -sf --max-time 30 "$URL" | jq -r '[.data.observations[].time] | max // empty' || true)" ;;
+            live-parquet)
+              STAMP="$(curl -sfI --max-time 30 "$URL" | tr -d '\r' | sed -n 's/^[Ll]ast-[Mm]odified: //p' || true)" ;;
+            hf)
+              STAMP="$(curl -sf --max-time 30 "$URL" | jq -r '.lastModified // empty' || true)" ;;
+          esac
+          echo "stamp=$STAMP" >> "$GITHUB_OUTPUT"
+
+      - name: Classify and raise an issue under its own label
+        env:
+          STAMP: ${{ steps.read.outputs.stamp }}
+        run: |
+          set +e
+          RESULT="$(bash scripts/freshness_classify.sh "$LIMIT_HOURS" "$STAMP")"
+          CODE=$?
+          set -e
+          echo "$SOURCE: $RESULT (exit $CODE)"
+          BODY="$RUNNER_TEMP/freshness_body.md"
+          case "$CODE" in
+            0)
+              exit 0 ;;
+            1)
+              {
+                echo "- **What:** the ${WHAT} is older than its limit."
+                echo "- **Result:** ${RESULT}"
+                echo "- **Source:** ${URL}"
+                echo ""
+                echo "Opened by data-freshness-check under its own label, ${STALE_LABEL}, so another open issue cannot hide it. Check the latest data-update runs."
+              } > "$BODY"
+              bash scripts/gh_issue_for_label.sh "$STALE_LABEL" "Stale: ${WHAT}" "$BODY"
+              echo "::error title=Stale ${SOURCE}::${RESULT}"
+              exit 1 ;;
+            3)
+              {
+                echo "- **What:** the freshness of the ${WHAT} could not be checked."
+                echo "- **Result:** ${RESULT}"
+                echo "- **Source:** ${URL}"
+                echo ""
+                echo "This is not a statement that the copy is stale or fresh. Opened by data-freshness-check under label ${FAILED_LABEL}."
+              } > "$BODY"
+              bash scripts/gh_issue_for_label.sh "$FAILED_LABEL" "Could not check: ${WHAT}" "$BODY"
+              echo "::error title=Could not check ${SOURCE}::${RESULT}"
+              exit 3 ;;
+            *)
+              echo "::error title=Freshness check error::unexpected exit ${CODE}"
+              exit "$CODE" ;;
+          esac
