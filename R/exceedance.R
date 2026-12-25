@@ -94,7 +94,7 @@ ib_rogue_ratio_thresholds <- function() {
 
   out <- kept[, required, drop = FALSE]
   out$suspect <- if ("qc_flag" %in% names(kept)) {
-    !is.na(kept$qc_flag) & !(kept$qc_flag %in% c(0L, 1L))
+    !is.na(kept$qc_flag) & !qc_is_usable(kept$qc_flag)
   } else {
     rep(FALSE, nrow(kept))
   }

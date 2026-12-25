@@ -357,7 +357,8 @@ validate_email_freshness <- function(ingestion_stats, max_stale_hours = 96) {
 #'
 #' @param db_path Path to DuckDB database
 #' @param lookback_days Number of days to analyze (default: 7)
-#' @param qc_filter QC flag filter: 1 = good only, 0 = include unverified, NULL = no filter
+#' @param qc_filter QC flag filter: `1` = flag 1 (good) only, `0` = flag 0 (not
+#'   checked) only, `NULL` (default) = usable rows, i.e. flag 0 or 1 ([qc_is_usable()]).
 #' @param update_result Optional result from incremental_update() containing ingestion stats
 #'
 #' @return List containing summary statistics and comparisons
@@ -382,7 +383,7 @@ generate_weekly_summary <- function(
     if (!is.null(qc)) {
       tbl_ref |> dplyr::filter(.data$qc_flag == !!qc)
     } else {
-      tbl_ref |> dplyr::filter(.data$qc_flag != 9L)
+      qc_filter_usable(tbl_ref)
     }
   }
 

@@ -197,9 +197,9 @@ generate_api_latest <- function(
 
 
   # Use window function (row_number) which DuckDB translates natively
-  # Include qc_flag 0 (unchecked) and 1 (good) — ERDDAP data arrives as flag 0
+  # Usable = qc_flag 0 (not checked) or 1 (good): ERDDAP data arrives as flag 0
   result <- buoy_tbl(con) |>
-    dplyr::filter(.data$qc_flag %in% c(0L, 1L)) |>
+    qc_filter_usable() |>
     dplyr::group_by(.data$station_id) |>
     dplyr::arrange(dplyr::desc(.data$time), .by_group = TRUE) |>
     dplyr::mutate(rn = dplyr::row_number()) |>

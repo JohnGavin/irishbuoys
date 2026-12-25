@@ -24,7 +24,10 @@ query_buoy_data(
 
 \item{variables}{Character vector of variables to return}
 
-\item{qc_filter}{Logical, filter for good quality data only (default: TRUE)}
+\item{qc_filter}{Logical, keep only usable observations (default: TRUE):
+quality flag 0 (not checked) or 1 (good); flag 9 (missing) and \code{NA} are
+dropped. See \code{\link[=qc_is_usable]{qc_is_usable()}}. The provider delivers flag 0 on every row,
+so requiring flag 1 would return nothing.}
 }
 \value{
 Data frame with query results

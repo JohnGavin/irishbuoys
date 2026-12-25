@@ -475,7 +475,7 @@ plan_api <- list(
       on.exit(DBI::dbDisconnect(con), add = TRUE)
 
       df <- buoy_tbl(con) |>
-        dplyr::filter(.data$qc_flag %in% c(0L, 1L)) |>
+        qc_filter_usable() |>
         dplyr::collect()
 
       arrow::write_parquet(df, parquet_path)

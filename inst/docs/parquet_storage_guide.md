@@ -100,7 +100,7 @@ DBI::dbDisconnect(con)
 ```r
 # Only reads Jan 2024 partition files
 jan_data <- query_parquet(
-  "SELECT * FROM buoy_data WHERE qc_flag = 1",
+  "SELECT * FROM buoy_data WHERE qc_flag IN (0, 1)",
   date_range = c("2024-01-01", "2024-01-31")
 )
 ```
@@ -184,7 +184,7 @@ convert_duckdb_to_parquet()
 con <- query_parquet(date_range = c(Sys.Date() - 30, Sys.Date()))
 recent <- DBI::dbGetQuery(con, "
   SELECT * FROM buoy_data
-  WHERE wave_height > 3 AND qc_flag = 1
+  WHERE wave_height > 3 AND qc_flag IN (0, 1)
 ")
 DBI::dbDisconnect(con)
 

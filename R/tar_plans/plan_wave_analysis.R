@@ -79,7 +79,7 @@ plan_wave_analysis <- list(
         analysis_per_station_M5,
         analysis_per_station_M6
       )
-      cli::cli_alert_success("Loaded {nrow(data)} QC-passed observations")
+      cli::cli_alert_success("Loaded {nrow(data)} observations that carry a quality flag")
       validate_buoy_data(data, "analysis_data", min_rows = 100)
     }
   ),

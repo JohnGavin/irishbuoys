@@ -25,7 +25,10 @@ plan_quality_control <- list(
         dplyr::summarise(
           n_records = dplyr::n(),
           n_hours = dplyr::n_distinct(hour),
-          pct_good = mean(qc_flag == 1, na.rm = TRUE),
+          # good (1), not checked (0) and missing (9), reported separately
+          pct_good = mean(qc_status(qc_flag) == "good"),
+          pct_not_checked = mean(qc_status(qc_flag) == "not checked"),
+          pct_missing = mean(qc_status(qc_flag) == "missing"),
           .groups = "drop"
         ) |>
         dplyr::arrange(station_id, dplyr::desc(date))
@@ -42,7 +45,7 @@ plan_quality_control <- list(
 
       # Use dplyr/dbplyr - check extreme values with bind_rows instead of UNION ALL
       buoy_tbl <- dplyr::tbl(con, "buoy_data") |>
-        dplyr::filter(qc_flag == 1L) |>
+        qc_filter_usable() |>
         dplyr::collect()
 
       # Wave height outliers
@@ -79,9 +82,9 @@ plan_quality_control <- list(
       dplyr::tbl(con, "buoy_data") |>
         dplyr::filter(
           hmax > 2 * wave_height,
-          wave_height > 0,
-          qc_flag == 1L
+          wave_height > 0
         ) |>
+        qc_filter_usable() |>
         dplyr::collect() |>
         dplyr::mutate(
           height_ratio = hmax / wave_height

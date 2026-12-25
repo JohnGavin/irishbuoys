@@ -258,7 +258,10 @@ plan_telemetry <- list(
             latest_observation = max(time, na.rm = TRUE),
             total_observations = dplyr::n(),
             days_with_data = dplyr::n_distinct(as.Date(time)),
-            pct_qc_good = round(100.0 * sum(dplyr::if_else(qc_flag == 1L, 1L, 0L), na.rm = TRUE) / dplyr::n(), 1),
+            # good (1), not checked (0) and missing (9), reported separately
+            pct_qc_good = round(100.0 * sum(dplyr::if_else(qc_flag == !!qc_good_flag, 1L, 0L), na.rm = TRUE) / dplyr::n(), 1),
+            pct_qc_not_checked = round(100.0 * sum(dplyr::if_else(qc_flag == !!qc_not_checked_flag, 1L, 0L), na.rm = TRUE) / dplyr::n(), 1),
+            pct_qc_missing = round(100.0 * sum(dplyr::if_else(qc_flag == !!qc_missing_flag, 1L, 0L), na.rm = TRUE) / dplyr::n(), 1),
             .groups = "drop"
           ) |>
           dplyr::arrange(station_id) |>
@@ -270,7 +273,9 @@ plan_telemetry <- list(
           latest_observation = as.POSIXct(character()),
           total_observations = integer(),
           days_with_data = integer(),
-          pct_qc_good = numeric()
+          pct_qc_good = numeric(),
+          pct_qc_not_checked = numeric(),
+          pct_qc_missing = numeric()
         )
       }
     }
@@ -417,7 +422,7 @@ plan_telemetry <- list(
       if (DBI::dbExistsTable(con, "buoy_data")) {
         # Use dplyr/dbplyr - filter and collect, then aggregate in R
         rogue <- dplyr::tbl(con, "buoy_data") |>
-          dplyr::filter(qc_flag == 1L) |>
+          qc_filter_usable() |>
           dplyr::collect() |>
           dplyr::mutate(
             month = lubridate::floor_date(time, "month"),
@@ -718,12 +723,7 @@ plan_telemetry <- list(
         dplyr::group_by(month, season, qc_flag) |>
         dplyr::summarise(n_observations = sum(n_observations), .groups = "drop") |>
         dplyr::mutate(
-          qc_label = dplyr::case_when(
-            qc_flag == 0 ~ "Unknown",
-            qc_flag == 1 ~ "Good",
-            qc_flag == 9 ~ "Missing",
-            TRUE ~ as.character(qc_flag)
-          ),
+          qc_label = as.character(qc_status(qc_flag)),
           # Ensure season is ordered correctly
           season = factor(season, levels = c("Winter", "Spring", "Summer", "Autumn"))
         )
@@ -732,7 +732,7 @@ plan_telemetry <- list(
         ggplot2::ggplot(ggplot2::aes(x = month, y = n_observations, fill = qc_label)) +
         ggplot2::geom_col() +
         ggplot2::scale_fill_manual(
-          values = c("Good" = "#2ecc71", "Unknown" = "#f39c12", "Missing" = "#e74c3c")
+          values = c("good" = "#2ecc71", "not checked" = "#f39c12", "missing" = "#e74c3c")
         ) +
         ggplot2::facet_wrap(~season, ncol = 2, scales = "free_x") +
         ggplot2::labs(
