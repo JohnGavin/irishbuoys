@@ -157,7 +157,7 @@ plan_wave_analysis <- list(
         # Station depth categories, derived from the published water depth
         # (cut-offs: station_depth_category()); a station without a depth is
         # "Unknown", never a guess
-        station_depths <- get_station_info()
+        station_depths <- station_info  # target: from the station snapshot file
         rogues$depth_category <- station_depth_category(
           station_depths$depth_m[match(rogues$station_id, station_depths$station_id)]
         )

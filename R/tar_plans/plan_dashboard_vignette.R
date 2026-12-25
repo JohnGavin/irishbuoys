@@ -410,11 +410,17 @@ plan_dashboard_vignette <- list(
   # station snapshot (get_station_reference()); nothing is typed in the vignette
   targets::tar_target(
     dash_vignette_station_table,
-    station_display_table()$table
+    {
+      station_snapshot_file
+      station_display_table(get_station_reference())$table
+    }
   ),
 
   targets::tar_target(
     dash_vignette_station_caption,
-    station_display_table()$caption
+    {
+      station_snapshot_file
+      station_display_table(get_station_reference())$caption
+    }
   )
 )

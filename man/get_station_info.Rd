@@ -8,10 +8,14 @@ get_station_info()
 }
 \value{
 Data frame with columns: station_id, location, lat, lon, depth_m,
-distance_km. \code{depth_m} is \code{NA} where no depth is published. \code{distance_km}
-(distance from shore) is always \code{NA}: no published source gives it, and
-the values it held before were unsourced. Use \code{\link[=station_depth_category]{station_depth_category()}}
-for depth classes.
+distance_km. \code{location} is the compass area of the ERDDAP position from
+\code{\link[=station_area]{station_area()}}, for example \code{"North-west of Ireland"}; the source's own
+place names are in \code{\link[=get_station_reference]{get_station_reference()}}. \code{depth_m} is the EMODnet
+modelled seabed depth at the ERDDAP position (metres below Lowest
+Astronomical Tide), not a buoy measurement: see \code{\link[=station_depth_caveat]{station_depth_caveat()}}.
+\code{distance_km} (distance from shore) is always \code{NA}: no published source
+gives it, and the values it held before were unsourced. Use
+\code{\link[=station_depth_category]{station_depth_category()}} for depth classes.
 }
 \description{
 Returns a data frame with station metadata including coordinates and depths.

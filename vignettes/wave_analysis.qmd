@@ -887,7 +887,10 @@ targets::tar_load(c(
   pair_correlations_wave,
   m6_prediction_summary,
   joint_extremes_wave,
-  copula_summary
+  copula_summary,
+  station_depth_note,
+  m6_expected_lag_table,
+  m6_expected_lag_note
 ), store = "../_targets")
 
 has_joint_data <- !is.null(joint_analysis_results)
@@ -933,7 +936,7 @@ if (has_joint_data) {
     scale_color_viridis_d(name = "Depth category", option = "plasma") +
     labs(
       title = "Irish Weather Buoy Network",
-      subtitle = "Symbol size is water depth; colour is depth category (cut-offs in station_depth_category())",
+      subtitle = "Symbol size is modelled seabed depth (EMODnet); colour is depth category (cut-offs in station_depth_category())",
       x = "Longitude", y = "Latitude"
     ) +
     theme_minimal(base_size = 12) +
@@ -942,6 +945,8 @@ if (has_joint_data) {
   irishbuoys_ggplotly(p)
 }
 ```
+
+*Depth caveat: `r station_depth_note`*
 
 #### Cross-Correlations
 
@@ -1116,20 +1121,21 @@ For ocean buoys, λU > 0.3 indicates that storm events affect multiple stations 
 
 Waves travel at the **group velocity**, which depends on wave period:
 
-$$v_g = \frac{gT}{4\pi} \approx 1.56T \text{ m/s}$$
+$$v_g = \frac{gT}{4\pi} \approx 0.78T \text{ m/s}$$
 
-For typical swell with period T = 10s: $v_g \approx 15.6$ m/s $\approx 56$ km/h
-
-For longer period swell (T = 15s): $v_g \approx 23$ m/s $\approx 84$ km/h
+`r m6_expected_lag_note`
 
 **Expected lag from M6:**
 
-| Target | Distance (km) | Lag (T=10s) | Lag (T=15s) |
-|--------|--------------|-------------|-------------|
-| M5 | 200 | 3.6 h | 2.4 h |
-| M2 | 420 | 7.5 h | 5.0 h |
-| M3 | 380 | 6.8 h | 4.5 h |
-| M4 | 580 | 10.4 h | 6.9 h |
+```{r joint-expected-lag}
+#| echo: false
+if (has_joint_data) {
+  create_dt(m6_expected_lag_table, paste0(
+    "Expected travel time of swell from M6 to each other station: the distances of the ",
+    "Station Distances tab divided by the group velocity above, nearest station first."
+  ))
+}
+```
 
 *Actual lags vary with wave period, direction, and bathymetry.*
 

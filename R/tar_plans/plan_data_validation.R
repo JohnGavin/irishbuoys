@@ -38,6 +38,7 @@ plan_data_validation <- list(
       # Never group_by(station_id) on filtered data alone — stations with
       # zero recent records must appear as 0% coverage, not be omitted.
       # See rule: never-drop-missing-stations.
+      station_snapshot_file  # the station list comes from this file
       all_stations <- get_station_info()
 
       data_coverage <- buoy_tbl(con) |>

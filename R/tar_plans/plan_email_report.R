@@ -7,11 +7,14 @@ plan_email_report <- list(
   # data_update dependency ensures fresh data before email generation
   targets::tar_target(
     email_summary_data,
-    generate_weekly_summary(
-      db_path = "inst/extdata/irish_buoys.duckdb",
-      lookback_days = 7,
-      update_result = data_update
-    )
+    {
+      station_snapshot_file  # the station list comes from this file
+      generate_weekly_summary(
+        db_path = "inst/extdata/irish_buoys.duckdb",
+        lookback_days = 7,
+        update_result = data_update
+      )
+    }
   ),
 
   # Create HTML email from summary

@@ -8,10 +8,24 @@ NULL
 
 plan_joint_analysis <- list(
 
+  # The committed station snapshot (positions, depths, source place names) as
+  # a tracked file: editing it, or rebuilding it, makes every target that reads
+  # station positions, depths or names out of date. Targets whose function
+  # reads the snapshot itself name `station_snapshot_file` in their command
+  # for that reason (tests/testthat/test-station-reference.R checks it).
+  targets::tar_target(
+    station_snapshot_file,
+    "inst/extdata/station_snapshot.csv",
+    format = "file"
+  ),
+
   # Station information and distance matrix
   targets::tar_target(
     station_info,
-    get_station_info()
+    {
+      station_snapshot_file
+      get_station_info()
+    }
   ),
 
   targets::tar_target(
@@ -19,12 +33,36 @@ plan_joint_analysis <- list(
     station_distance_matrix(station_info)
   ),
 
+  # Expected swell travel time from M6, computed from the distances above
+  targets::tar_target(
+    m6_expected_lag_table,
+    expected_lag_table(station_distances, from = "M6", periods_s = c(10, 15))
+  ),
+
+  targets::tar_target(
+    m6_expected_lag_note,
+    expected_lag_note(c(10, 15))
+  ),
+
+  # Caveat shown beside every displayed depth (what the depth is, and where
+  # the NDBC cross-check disagrees), built from the snapshot
+  targets::tar_target(
+    station_depth_note,
+    {
+      station_snapshot_file
+      station_depth_caveat(get_station_reference())
+    }
+  ),
+
   # Drift check: committed station snapshot vs live ERDDAP. Warns on a
   # difference, only informs when ERDDAP cannot be reached, and never errors,
   # so an outage cannot break the pipeline or the storm alert.
   targets::tar_target(
     station_drift,
-    check_station_drift(),
+    {
+      station_snapshot_file
+      check_station_drift()
+    },
     cue = targets::tar_cue(mode = "always")
   ),
 
@@ -33,6 +71,7 @@ plan_joint_analysis <- list(
     pair_correlations_wave,
     {
       # Use analysis_data from plan_wave_analysis
+      station_snapshot_file  # distances come from the snapshot
       analyze_station_pairs(analysis_data, variable = "wave_height", max_lag = 48)
     }
   ),
@@ -41,6 +80,7 @@ plan_joint_analysis <- list(
   targets::tar_target(
     pair_correlations_wind,
     {
+      station_snapshot_file
       analyze_station_pairs(analysis_data, variable = "wind_speed", max_lag = 48)
     }
   ),
@@ -49,6 +89,7 @@ plan_joint_analysis <- list(
   targets::tar_target(
     pair_correlations_hmax,
     {
+      station_snapshot_file
       analyze_station_pairs(analysis_data, variable = "hmax", max_lag = 48)
     }
   ),

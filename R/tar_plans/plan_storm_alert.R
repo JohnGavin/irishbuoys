@@ -7,7 +7,10 @@ plan_storm_alert <- list(
   # Station info for forecast queries
   targets::tar_target(
     storm_station_info,
-    get_station_info()
+    {
+      station_snapshot_file  # out of date when the station snapshot changes
+      get_station_info()
+    }
   ),
 
   # Fetch wind forecasts for all stations

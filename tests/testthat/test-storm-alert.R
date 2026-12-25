@@ -212,8 +212,9 @@ test_that("create_storm_alert_email includes Met Eireann warnings", {
 test_that("fetch_open_meteo_forecast returns correct structure", {
   skip_if_offline()
 
-  # M2 coordinates, 1-day forecast
-  result <- fetch_open_meteo_forecast(51.22, -9.99, "M2", forecast_days = 1)
+  # M2 position (from the station snapshot), 1-day forecast
+  m2 <- get_station_info()[get_station_info()$station_id == "M2", ]
+  result <- fetch_open_meteo_forecast(m2$lat, m2$lon, "M2", forecast_days = 1)
   expect_s3_class(result, "tbl_df")
   # API may be unreachable in CI (DNS/SSL issues in Nix sandbox)
   skip_if(nrow(result) == 0, "Open Meteo API unreachable")
@@ -371,7 +372,8 @@ test_that("fetch_open_meteo_marine returns empty tibble for invalid coords", {
 
 test_that("fetch_open_meteo_marine returns expected schema for valid coords", {
   skip_if_offline()
-  result <- fetch_open_meteo_marine(51.22, -9.99, "M2", forecast_days = 1, timeout = 15)
+  m2 <- get_station_info()[get_station_info()$station_id == "M2", ]
+  result <- fetch_open_meteo_marine(m2$lat, m2$lon, "M2", forecast_days = 1, timeout = 15)
   skip_if(nrow(result) == 0, "Open-Meteo Marine API unreachable")
   expect_named(result, c(
     "station_id", "time", "wave_height_m", "wave_period_s",

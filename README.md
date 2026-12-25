@@ -388,13 +388,7 @@ Buoy Network.
 
 ### Available Stations
 
-- **M2**: Irish Sea
-- **M3**: Off the south-west coast
-- **M4**: Off the north-west coast
-- **M5**: Off the south-east coast
-- **M6**: Far west, in the Atlantic
-
-Exact positions, depths and their sources: `get_station_reference()`.
+- **M2, M3, M4, M5, M6**: the five real-time stations. Their positions, areas, modelled water depths and the sources and caveats of each are in `get_station_reference()`; `station_depth_caveat()` says how to read the depths.
 - **M1**: Historical data (decommissioned)
 - **FS1**: Historical data
 

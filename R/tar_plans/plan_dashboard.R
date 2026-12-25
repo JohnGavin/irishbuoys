@@ -48,6 +48,7 @@ plan_dashboard <- list(
       # Station-level statistics.
       # MANDATORY: canonical station list first, left-join data.
       # Offline stations appear with 0 records + NA metrics.
+      station_snapshot_file  # the station list comes from this file
       all_stations <- get_station_info()
       data_stats <- data |>
         dplyr::group_by(station_id) |>

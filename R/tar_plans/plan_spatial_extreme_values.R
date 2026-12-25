@@ -18,7 +18,8 @@ plan_spatial_extreme_values <- list(
       data = analysis_data,
       variable = "wave_height",
       n_bootstrap = 250,
-      boot_subsample = 10000
+      boot_subsample = 10000,
+      station_info = station_info
     ),
     deployment = "worker"
   ),
@@ -37,7 +38,8 @@ plan_spatial_extreme_values <- list(
       data = analysis_data,
       rogue_threshold = 2.0,
       min_wave_height = 2.0,
-      n_permutations = 1000
+      n_permutations = 1000,
+      station_info = station_info
     ),
     deployment = "worker"
   ),
@@ -54,7 +56,8 @@ plan_spatial_extreme_values <- list(
     fit_spatial_maxstable(
       data = analysis_data,
       variable = "wave_height",
-      min_years = 5
+      min_years = 5,
+      station_info = station_info
     )
   ),
 

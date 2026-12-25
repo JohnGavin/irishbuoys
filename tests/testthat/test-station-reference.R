@@ -1,6 +1,7 @@
 # Tests for R/station_reference.R: one home for station positions, depths and
 # names (inst/extdata/station_snapshot.csv, written by
-# inst/scripts/build_station_snapshot.R from live ERDDAP + a cited depth source).
+# inst/scripts/build_station_snapshot.R from live ERDDAP, the EMODnet
+# bathymetry service and the NDBC station pages).
 
 snapshot_file <- function() {
   testthat::test_path("..", "..", "inst", "extdata", "station_snapshot.csv")
@@ -25,13 +26,45 @@ erddap_fixture <- paste(
   sep = "\n"
 )
 
-ndbc_fixture <- function(title, depth_line) {
+ndbc_fixture <- function(title, depth_line,
+                         position_line = "<b>53.469 N 5.418 W (53&#176;28'8\" N 5&#176;25'5\" W)</b><br>") {
   paste0(
     "<div><h1>Station 62091  - ", title, "</h1>\n",
-    "<b>53.469 N 5.418 W (53&#176;28'8\" N 5&#176;25'5\" W)</b><br>\n",
+    position_line, "\n",
     depth_line, "\n"
   )
 }
+
+# EMODnet depth_sample response: depths are negative (below the datum)
+emodnet_fixture <- function(avg) {
+  sprintf(paste0(
+    '{"min":%s,"max":%s,"avg":%s,"stdev":0.0,"elementarySurfaces":1,',
+    '"interpolationType":false,"smoothed":%s,"smoothedOffset":0.05,',
+    '"reference":{"organisation_id":366,"identifier":"X","type":"CDI",',
+    '"metadata_url":"https://cdi-bathymetry.seadatanet.org/report/edmo/366/X"}}'
+  ), avg, avg, avg, avg)
+}
+
+# Independent reference values for the five stations. They are NOT read from
+# the snapshot: the depths are EMODnet depth_sample answers fetched by curl at
+# the ERDDAP positions on 2026-12-25; the statuses and areas follow from the
+# rules documented in R/station_reference.R. A snapshot value that is edited
+# by hand (or a rule that changes) fails these tests.
+reference_depth_m <- c(M2 = 90, M3 = 156, M4 = 117, M5 = 69.6, M6 = 3249)
+reference_status <- c(
+  M2 = "consistent", M3 = "ndbc_position_differs",
+  M4 = "ndbc_depth_conflicts", M5 = "ndbc_position_differs",
+  M6 = "ndbc_position_differs"
+)
+reference_area <- c(
+  M2 = "East of Ireland", M3 = "South-west of Ireland",
+  M4 = "North-west of Ireland", M5 = "South-east of Ireland",
+  M6 = "West of Ireland"
+)
+reference_ndbc_name <- c(
+  M2 = "20 NM East of Lambay", M3 = "30 NM Southwest of Mizen Head",
+  M4 = "Donegal Bay", M5 = "South East", M6 = "West Coast"
+)
 
 # ---- positions come from the snapshot, which came from ERDDAP ---------------
 
@@ -40,10 +73,21 @@ test_that("snapshot file exists and records fetch date and source URLs", {
   snap <- read_snapshot_raw()
   expect_equal(sort(snap$station_id), c("M2", "M3", "M4", "M5", "M6"))
   expect_true(all(c("fetched", "position_source", "depth_source",
-                    "location_source") %in% names(snap)))
+                    "depth_ndbc_source", "location_source") %in% names(snap)))
   expect_true(all(grepl("^\\d{4}-\\d{2}-\\d{2}$", snap$fetched)))
   expect_true(all(grepl("^https://erddap\\.marine\\.ie/", snap$position_source)))
   expect_true(all(grepl("^https://", snap$depth_source)))
+})
+
+test_that("each depth source URL is the EMODnet query for that station's position", {
+  snap <- read_snapshot_raw()
+  expect_true(all(grepl("^https://rest\\.emodnet-bathymetry\\.eu/depth_sample\\?geom=POINT",
+                        snap$depth_source)))
+  for (i in seq_len(nrow(snap))) {
+    expect_match(snap$depth_source[i], format(snap$lon[i], digits = 10), fixed = TRUE)
+    expect_match(snap$depth_source[i], format(snap$lat[i], digits = 10), fixed = TRUE)
+  }
+  expect_true(all(grepl("^https://www\\.ndbc\\.noaa\\.gov/", snap$depth_ndbc_source)))
 })
 
 test_that("get_station_info positions equal the snapshot positions", {
@@ -89,6 +133,8 @@ test_that("known inter-station distances match independent values", {
   expect_equal(d["M3", "M6"], 418.4, tolerance = 0.01)
   expect_equal(d["M4", "M6"], 439.5, tolerance = 0.01)
   expect_equal(d["M2", "M4"], 341.3, tolerance = 0.01)
+  expect_equal(d["M2", "M6"], 696, tolerance = 0.01)
+  expect_equal(d["M5", "M6"], 641, tolerance = 0.01)
 })
 
 # ---- offline safety ---------------------------------------------------------
@@ -153,7 +199,58 @@ test_that("marine forecast requests carry each station's own coordinates", {
   expect_gt(got[res$station_id == "M4", "lat"], 54.5)
 })
 
-# ---- depth and names --------------------------------------------------------
+# ---- depths: EMODnet at the ERDDAP position, NDBC as a cross-check ----------
+
+test_that("depth_m is the EMODnet depth at the ERDDAP position, not the NDBC depth", {
+  ref <- get_station_reference()
+  got <- stats::setNames(ref$depth_m, ref$station_id)
+  for (id in names(reference_depth_m)) {
+    expect_equal(unname(got[[id]]), unname(reference_depth_m[[id]]),
+                 tolerance = 1 / reference_depth_m[[id]], label = paste("depth", id))
+    expect_true(abs(got[[id]] - reference_depth_m[[id]]) <= 1, label = paste("within 1 m", id))
+  }
+  # the NDBC depth is kept beside it, as a different column
+  expect_equal(ref$depth_ndbc_m[ref$station_id == "M4"], 72)
+  expect_false(isTRUE(all.equal(ref$depth_m[ref$station_id == "M4"], 72)))
+})
+
+test_that("depth status follows depth agreement and position offset, per station", {
+  ref <- get_station_reference()
+  got <- stats::setNames(ref$depth_status, ref$station_id)
+  expect_equal(got[names(reference_status)], reference_status)
+  # M4: the NDBC position is where ERDDAP puts the buoy, but its depth is not
+  # the depth there, so it is flagged as conflicting
+  m4 <- ref[ref$station_id == "M4", ]
+  expect_lt(m4$ndbc_position_offset_km, 1)
+  expect_equal(m4$depth_status, "ndbc_depth_conflicts")
+})
+
+test_that("stored depth_status is recomputed from the stored numbers", {
+  ref <- get_station_reference()
+  expect_equal(
+    ref$depth_status,
+    classify_depth_status(ref$depth_m, ref$depth_ndbc_m, ref$ndbc_position_offset_km)
+  )
+  # offsets are recomputed from the stored NDBC position, not stored
+  expect_equal(
+    ref$ndbc_position_offset_km,
+    round(haversine_distance(ref$lat, ref$lon, ref$ndbc_lat, ref$ndbc_lon), 1)
+  )
+})
+
+test_that("classify_depth_status covers every outcome", {
+  s <- classify_depth_status(
+    depth_m =        c(90, 117,  156, 100, 100, NA, 117, 1000, 1000,  20,   20),
+    depth_ndbc_m =   c(95,  72,  155, 100,  NA, 100, 72, 1100, 1101,  29.9, 30.1),
+    offset_km =      c(1.8, 0.1, 18,   NA,   1,   1, 20,    1,    1,   1,    1)
+  )
+  expect_equal(s, c(
+    "consistent", "ndbc_depth_conflicts", "ndbc_position_differs",
+    "ndbc_position_unknown", "ndbc_depth_not_published", "depth_not_available",
+    "ndbc_depth_conflicts_and_position_differs",
+    "consistent", "ndbc_depth_conflicts", "consistent", "ndbc_depth_conflicts"
+  ))
+})
 
 test_that("depth categories use the stated cut-offs", {
   expect_equal(
@@ -163,31 +260,116 @@ test_that("depth categories use the stated cut-offs", {
   )
 })
 
-test_that("station depth categories follow the depths in the snapshot", {
+test_that("station depth categories follow the EMODnet depths", {
   ref <- get_station_reference()
   cat_by <- stats::setNames(station_depth_category(ref$depth_m), ref$station_id)
-  expect_equal(unname(cat_by["M6"]), "Deep (>=1000 m)")
-  expect_false(any(cat_by[c("M2", "M4", "M5")] == "Deep (>=1000 m)"))
+  expect_equal(unname(cat_by[c("M2", "M3", "M4", "M5", "M6")]), c(
+    "Shallow (<100 m)", "Intermediate (100-1000 m)", "Intermediate (100-1000 m)",
+    "Shallow (<100 m)", "Deep (>=1000 m)"
+  ))
 })
 
-test_that("location names do not contradict the positions", {
+test_that("every station has a positive numeric depth", {
+  ref <- get_station_reference()
+  expect_type(ref$depth_m, "double")
+  expect_false(anyNA(ref$depth_m))
+  expect_true(all(ref$depth_m > 0))
+})
+
+# ---- names: areas follow from the position; NDBC names are kept apart -------
+
+test_that("station_area gives the compass sector of a position seen from Ireland", {
+  expect_equal(
+    station_area(lat = c(55, 51, 53.4, 53.4, 54.5, 52, 52, 54.5),
+                 lon = c(-8, -8, -5, -12, -5, -5, -11, -11)),
+    c("North of Ireland", "South of Ireland", "East of Ireland", "West of Ireland",
+      "North-east of Ireland", "South-east of Ireland", "South-west of Ireland",
+      "North-west of Ireland")
+  )
+})
+
+test_that("station areas match the independent reference", {
   info <- get_station_info()
   loc <- stats::setNames(info$location, info$station_id)
-  # M2 is in the Irish Sea: never described as south-west
-  expect_false(grepl("south-?west", loc[["M2"]], ignore.case = TRUE))
-  # M4 is off the north-west: never described as south-east
-  expect_false(grepl("south-?east", loc[["M4"]], ignore.case = TRUE))
-  # M5 is off the south-east coast: never described as west
-  expect_false(grepl("^west", loc[["M5"]], ignore.case = TRUE))
+  expect_equal(loc[names(reference_area)], reference_area)
+  # an area is never the source's place name
+  expect_false(any(loc %in% reference_ndbc_name))
 })
 
-test_that("get_station_reference records a status for every depth", {
+test_that("a station's area changes when its position changes", {
   ref <- get_station_reference()
-  expect_true(all(ref$depth_status %in%
-    c("published", "published_position_differs", "not_published")))
-  expect_false(anyNA(ref$depth_status))
-  # a missing depth must be NA, never a guess
-  expect_true(all(is.na(ref$depth_m[ref$depth_status == "not_published"])))
+  moved <- ref
+  moved$lon[moved$station_id == "M6"] <- -5   # M6 moved to the Irish Sea
+  expect_equal(station_area(moved$lat, moved$lon)[moved$station_id == "M6"],
+               "East of Ireland")
+})
+
+test_that("NDBC place names are kept as the source gave them, in their own column", {
+  ref <- get_station_reference()
+  got <- stats::setNames(ref$location_ndbc, ref$station_id)
+  expect_equal(got[names(reference_ndbc_name)], reference_ndbc_name)
+})
+
+# ---- the caveat shown wherever depth is displayed ---------------------------
+
+test_that("the depth caveat states what the depth is and names every flagged station", {
+  txt <- station_depth_caveat()
+  expect_match(txt, "EMODnet", fixed = TRUE)
+  expect_match(txt, "Lowest Astronomical Tide", fixed = TRUE)
+  expect_match(txt, "not measured by the buoys", fixed = TRUE)
+  ref <- get_station_reference()
+  # offsets and depths in the text come from the data
+  m4 <- ref[ref$station_id == "M4", ]
+  expect_match(txt, paste0("M4: ", m4$depth_ndbc_m, " m against ", m4$depth_m, " m"), fixed = TRUE)
+  expect_match(txt, "Donegal Bay", fixed = TRUE)
+  for (id in c("M3", "M5", "M6")) {
+    off <- ref$ndbc_position_offset_km[ref$station_id == id]
+    expect_match(txt, paste0(id, " (", off, " km"), fixed = TRUE)
+  }
+  expect_false(grepl("M2 (", txt, fixed = TRUE))
+})
+
+test_that("the depth caveat changes with the data (it is not typed)", {
+  ref <- get_station_reference()
+  ref$ndbc_lat[ref$station_id == "M2"] <- ref$lat[ref$station_id == "M2"] + 1
+  ref$ndbc_position_offset_km <- round(
+    haversine_distance(ref$lat, ref$lon, ref$ndbc_lat, ref$ndbc_lon), 1)
+  ref$depth_status <- classify_depth_status(
+    ref$depth_m, ref$depth_ndbc_m, ref$ndbc_position_offset_km)
+  expect_match(station_depth_caveat(ref), "M2 (111", fixed = TRUE)
+  clean <- ref
+  clean$ndbc_lat <- clean$lat
+  clean$ndbc_lon <- clean$lon
+  clean$depth_ndbc_m <- clean$depth_m
+  clean$ndbc_position_offset_km <- 0
+  clean$depth_status <- "consistent"
+  expect_false(grepl("M2 (", station_depth_caveat(clean), fixed = TRUE))
+})
+
+test_that("the dashboard table and caption show depth source, datum, offsets and conflicts", {
+  out <- station_display_table()
+  ref <- get_station_reference()
+  expect_equal(out$table$Station, ref$station_id)
+  expect_equal(out$table$Area, ref$location)
+  expect_equal(out$table$Latitude, ref$lat)
+  expect_equal(out$table$`Modelled depth (m)`, ref$depth_m)
+  expect_equal(out$table$`NDBC depth (m)`, ref$depth_ndbc_m)
+  expect_equal(out$table$`Depth category`, station_depth_category(ref$depth_m))
+  expect_equal(out$table$`Depth check`, ref$depth_status)
+  expect_equal(out$table$`NDBC place name`, ref$location_ndbc)
+  expect_match(out$caption, ref$fetched[1], fixed = TRUE)
+  expect_match(out$caption, station_depth_caveat(ref), fixed = TRUE)
+})
+
+test_that("documents that display depth carry the caveat from its one home", {
+  root <- testthat::test_path("..", "..")
+  skip_if_not(dir.exists(file.path(root, "vignettes")), "source tree not available")
+  wave <- paste(readLines(file.path(root, "vignettes", "wave_analysis.qmd"), warn = FALSE),
+                collapse = "\n")
+  dash <- paste(readLines(file.path(root, "vignettes", "dashboard_static.qmd"), warn = FALSE),
+                collapse = "\n")
+  expect_match(wave, "station_depth_note", fixed = TRUE)
+  expect_match(dash, "dash_vignette_station_caption", fixed = TRUE)
 })
 
 # ---- snapshot builder pieces (offline fixtures) -----------------------------
@@ -206,11 +388,43 @@ test_that("ERDDAP parser refuses a response that lacks a station", {
   expect_error(parse_erddap_station_positions(bad), "M6")
 })
 
-test_that("NDBC page parser reads descriptor and depth", {
+test_that("EMODnet response is parsed to a positive depth in metres", {
+  expect_equal(parse_emodnet_depth(emodnet_fixture(-116.6)), 116.6)
+  expect_equal(parse_emodnet_depth(emodnet_fixture(-3249.4)), 3249.4)
+})
+
+test_that("EMODnet parser refuses land, no data and malformed answers", {
+  expect_error(parse_emodnet_depth(emodnet_fixture(12.5)), "not a seabed depth")
+  expect_error(parse_emodnet_depth('{"avg":null}'), "no depth")
+  expect_error(parse_emodnet_depth("<html>not json</html>"), "EMODnet")
+})
+
+test_that("EMODnet depth URL carries the station position", {
+  url <- emodnet_depth_url(54.999967, -9.999136)
+  expect_match(url, "^https://rest\\.emodnet-bathymetry\\.eu/depth_sample\\?geom=POINT")
+  expect_match(url, "-9.999136", fixed = TRUE)
+  expect_match(url, "54.999967", fixed = TRUE)
+})
+
+test_that("fetch_emodnet_depth reads the depth through the HTTP layer", {
+  seen <- NULL
+  httr2::local_mocked_responses(function(req) {
+    seen <<- req$url
+    httr2::response(status_code = 200,
+                    headers = list(`Content-Type` = "application/json"),
+                    body = charToRaw(emodnet_fixture(-90)))
+  })
+  expect_equal(fetch_emodnet_depth(53.4836, -5.4302), 90)
+  expect_match(seen, "emodnet-bathymetry", fixed = TRUE)
+})
+
+test_that("NDBC page parser reads descriptor, position and depth", {
   page <- ndbc_fixture("M2 - 20 NM East of Lambay", "<b>Water depth:</b> 95 m<br>")
   res <- parse_ndbc_station_page(page)
   expect_equal(res$location, "20 NM East of Lambay")
   expect_equal(res$depth_m, 95)
+  expect_equal(res$lat, 53.469)
+  expect_equal(res$lon, -5.418)
   page2 <- ndbc_fixture("M6 - West Coast", "<b>Water depth:</b> 3000.1 m<br>")
   expect_equal(parse_ndbc_station_page(page2)$depth_m, 3000.1)
 })
@@ -229,23 +443,36 @@ test_that("NDBC page parser errors on a page that is not a station page", {
                "not an NDBC station page", ignore.case = TRUE)
 })
 
-test_that("build_station_snapshot assembles rows and flags distant depth sources", {
+test_that("build_station_snapshot uses EMODnet for depth_m and keeps the NDBC values", {
   pos <- parse_erddap_station_positions(erddap_fixture)
   ndbc <- list(
     M2 = list(location = "20 NM East of Lambay", depth_m = 95, lat = 53.469, lon = -5.418),
     M3 = list(location = "30 NM Southwest of Mizen Head", depth_m = 155, lat = 51.130, lon = -10.330),
-    M4 = list(location = "Donegal Bay", depth_m = NA_real_, lat = 55.0, lon = -10.0),
-    M5 = list(location = "South East", depth_m = 70, lat = 51.41, lon = -6.42),
+    M4 = list(location = "Donegal Bay", depth_m = 72, lat = 55.0, lon = -10.0),
+    M5 = list(location = "South East", depth_m = NA_real_, lat = 51.41, lon = -6.42),
     M6 = list(location = "West Coast", depth_m = 3000.1, lat = 53.04, lon = -15.53)
   )
-  snap <- build_station_snapshot(pos, ndbc, fetched = as.Date("2026-12-25"))
+  emodnet <- c(M2 = 89.9, M3 = 156, M4 = 116.6, M5 = 69.6, M6 = 3249.4)
+  snap <- build_station_snapshot(pos, ndbc, emodnet, fetched = as.Date("2026-12-25"))
   expect_equal(snap$station_id, c("M2", "M3", "M4", "M5", "M6"))
   expect_equal(snap$fetched, rep("2026-12-25", 5))
-  expect_equal(snap$depth_status[snap$station_id == "M2"], "published")
-  expect_equal(snap$depth_status[snap$station_id == "M4"], "not_published")
-  # M5: depth source places the buoy about 40 km from the ERDDAP position
-  expect_equal(snap$depth_status[snap$station_id == "M5"], "published_position_differs")
-  expect_true(is.na(snap$depth_m[snap$station_id == "M4"]))
+  expect_equal(snap$depth_m, unname(emodnet))
+  expect_equal(snap$depth_ndbc_m, c(95, 155, 72, NA, 3000.1))
+  expect_equal(snap$location_ndbc[snap$station_id == "M4"], "Donegal Bay")
+  expect_equal(snap$ndbc_lat[snap$station_id == "M3"], 51.13)
+  expect_false("depth_status" %in% names(snap))   # derived at read time
+  expect_match(snap$depth_source[snap$station_id == "M4"], "-9.999136", fixed = TRUE)
+  expect_match(snap$depth_ndbc_source[snap$station_id == "M4"], "62093", fixed = TRUE)
+})
+
+test_that("build_station_snapshot refuses a missing EMODnet depth", {
+  pos <- parse_erddap_station_positions(erddap_fixture)
+  ndbc <- stats::setNames(
+    rep(list(list(location = "x", depth_m = 1, lat = 1, lon = 1)), 5), pos$station_id)
+  expect_error(
+    build_station_snapshot(pos, ndbc, c(M2 = 1, M3 = 1, M4 = 1, M5 = 1)),
+    "EMODnet"
+  )
 })
 
 # ---- drift check: match / differs / could not check ------------------------
@@ -308,25 +535,48 @@ test_that("a small difference inside the tolerance still matches", {
   expect_equal(res$overall, "match")
 })
 
-test_that("drift check is not wired to fail the storm-alert path", {
-  # storm alerts read get_station_info(), which never touches the network
+test_that("the real storm-alert path makes no request to a snapshot source", {
+  # Run send_storm_alert() (dry run) with every request mocked. Open-Meteo and
+  # Met Eireann answer; ERDDAP, EMODnet and NDBC would be an outage. If the
+  # alert path ever needs the live position/depth sources, the hosts below
+  # show up and this fails.
+  skip_if_not_installed("blastula")
+  hosts <- character()
+  httr2::local_mocked_responses(function(req) {
+    host <- httr2::url_parse(req$url)$hostname
+    hosts <<- c(hosts, host)
+    if (host == "api.open-meteo.com") {
+      return(httr2::response_json(body = list(hourly = list(
+        time = list("2026-12-25T00:00", "2026-12-25T01:00"),
+        wind_speed_10m = list(45, 46), wind_gusts_10m = list(60, 62)
+      ))))
+    }
+    if (host == "www.met.ie") {
+      return(httr2::response(status_code = 200, body = charToRaw("<x>Gale warning</x>")))
+    }
+    stop("simulated outage of ", host)
+  })
+  res <- suppressMessages(send_storm_alert(threshold_knots = 41, dry_run = TRUE))
+  expect_equal(res$status, "preview")
+  expect_setequal(res$stations_affected, c("M2", "M3", "M4", "M5", "M6"))
+  expect_false(any(grepl("erddap|emodnet|ndbc", hosts)))
+  expect_true(all(hosts %in% c("api.open-meteo.com", "www.met.ie")))
+  # the preview names areas a lay reader can follow, not the source's place names
+  html <- paste(readLines(res$preview_file, warn = FALSE), collapse = "\n")
+  expect_match(html, "East of Ireland", fixed = TRUE)
+  expect_match(html, "North-west of Ireland", fixed = TRUE)
+  expect_false(grepl("Donegal Bay", html, fixed = TRUE))
+  expect_false(grepl("Southwest of Mizen Head", html, fixed = TRUE))
+})
+
+test_that("the drift check survives an outage of the live position source", {
   httr2::local_mocked_responses(function(req) stop("outage"))
+  res <- suppressMessages(check_station_drift())
+  expect_equal(res$overall, "could_not_check")
   expect_no_error(get_station_info())
-  expect_no_error(suppressMessages(check_station_drift()))
 })
 
-# ---- display table and one-home guard ---------------------------------------
-
-test_that("station display table is derived from the snapshot", {
-  out <- station_display_table()
-  ref <- get_station_reference()
-  expect_equal(out$table$Station, ref$station_id)
-  expect_equal(out$table$Latitude, ref$lat)
-  expect_equal(out$table$`Water Depth (m)`, ref$depth_m)
-  expect_equal(out$table$`Depth category`, station_depth_category(ref$depth_m))
-  expect_match(out$caption, ref$fetched[1], fixed = TRUE)
-  expect_match(out$caption, "M6", fixed = TRUE)
-})
+# ---- one-home guard ---------------------------------------------------------
 
 # Files that may not carry a station value typed by hand. Allow-list (reason
 # each): vignettes/data/*.json are generated API output, not sources.
@@ -371,4 +621,176 @@ test_that("no station position, depth or old name is typed outside the snapshot"
            "Northwest Atlantic", "320 ?km", "3000 ?m depth")
   expect_equal(find_literals(files, c(paste0("(?<![0-9.])", values, "(?![0-9])"), old)),
                character())
+})
+
+# Typed distances and lags: a distance (km) or a lag (h) beside a station id in
+# a table row, or a number of km in prose, is a second copy of a value that
+# station_distance_matrix() computes. Speeds (km/h) are model constants, not
+# distances, and are not matched.
+typed_distance_patterns <- c(
+  "^\\s*\\|\\s*M[2-6]\\s*\\|\\s*[0-9][0-9.,]*\\s*\\|",     # | M5 | 200 | ...
+  "\\|\\s*[0-9]+(\\.[0-9]+)?\\s*h\\s*\\|",                # | 3.6 h | 2.4 h |
+  "(?<![0-9.])[0-9][0-9,.]*\\s?km(?!/h)",                  # 320 km, 420km
+  "[0-9]+\\s?(-|to)\\s?[0-9]+ hours? (later|after|before)"   # peaks 6-12 hours later
+)
+
+test_that("the typed-distance scan can fail (positive controls)", {
+  tmp <- withr::local_tempfile(fileext = ".qmd")
+  writeLines(c("| M5 | 200 | 3.6 h | 2.4 h |", "far away, 320 km offshore",
+               "swell at 56 km/h", "| Target | Distance (km) |",
+               "M3 and M4 peaked 6-12 hours later"), tmp)
+  hits <- find_literals(tmp, typed_distance_patterns)
+  # line 1 by the row and lag patterns, line 2 by the km pattern, line 5 by the hours pattern
+  expect_length(hits, 4L)
+  expect_true(any(grepl(":1 ", hits)))
+  expect_true(any(grepl(":2 ", hits)))
+  expect_false(any(grepl(":3 ", hits)))   # km/h is not a distance
+  expect_false(any(grepl(":4 ", hits)))   # a header is not a typed value
+  expect_true(any(grepl(":5 ", hits)))
+})
+
+test_that("no station distance or lag is typed in a document", {
+  root <- testthat::test_path("..", "..")
+  skip_if_not(dir.exists(file.path(root, "vignettes")), "source tree not available")
+  files <- c(
+    list.files(file.path(root, "vignettes"), pattern = "\\.qmd$", full.names = TRUE),
+    list.files(file.path(root, "inst", "articles"), pattern = "\\.qmd$", full.names = TRUE),
+    file.path(root, "README.qmd")
+  )
+  expect_equal(find_literals(files, typed_distance_patterns), character())
+})
+
+test_that("the expected-lag table is computed from the station distances", {
+  d <- station_distance_matrix()
+  tab <- expected_lag_table(d, from = "M6", periods_s = c(10, 15))
+  # order follows the distances, nearest first
+  expect_equal(tab$Target, names(sort(d["M6", c("M2", "M3", "M4", "M5")])))
+  expect_equal(tab$`Distance (km)`, round(unname(sort(d["M6", c("M2", "M3", "M4", "M5")])), 0))
+  # lag = distance / (deep-water group velocity g*T/(4*pi), converted to km/h)
+  vg_kmh <- function(T) 9.80665 * T / (4 * pi) * 3.6
+  dist <- unname(sort(d["M6", c("M2", "M3", "M4", "M5")]))
+  expect_equal(tab$`Lag (T=10 s, h)`, round(dist / vg_kmh(10), 1))
+  expect_equal(tab$`Lag (T=15 s, h)`, round(dist / vg_kmh(15), 1))
+  # independent spot check, by hand: T = 10 s gives v_g = 7.80 m/s = 28.1 km/h,
+  # so M3 (418.4 km from M6) is 418.4 / 28.1 = 14.9 h away; T = 15 s gives 42.1 km/h, 9.9 h
+  expect_equal(tab$`Lag (T=10 s, h)`[tab$Target == "M3"], 14.9, tolerance = 0.01)
+  expect_equal(tab$`Lag (T=15 s, h)`[tab$Target == "M3"], 9.9, tolerance = 0.01)
+  # the sentence beside the table states the same speeds, from the same function
+  note <- expected_lag_note(c(10, 15))
+  expect_match(note, "T = 10 s: 7.8 m/s (28.1 km/h)", fixed = TRUE)
+  expect_match(note, "T = 15 s: 11.7 m/s (42.1 km/h)", fixed = TRUE)
+})
+
+test_that("the wave_analysis expected-lag section is generated, not typed", {
+  root <- testthat::test_path("..", "..")
+  skip_if_not(dir.exists(file.path(root, "vignettes")), "source tree not available")
+  txt <- paste(readLines(file.path(root, "vignettes", "wave_analysis.qmd"), warn = FALSE),
+               collapse = "\n")
+  expect_match(txt, "m6_expected_lag_table", fixed = TRUE)
+})
+
+# ---- station targets depend on the snapshot file ----------------------------
+
+load_plan_targets <- function(files) {
+  env <- new.env(parent = globalenv())
+  for (f in files) sys.source(f, envir = env)
+  plans <- Filter(is.list, mget(ls(env, pattern = "^plan_"), envir = env))
+  # a plan is a list of targets, some of which are themselves lists of targets
+  flatten <- function(x) {
+    if (inherits(x, "tar_target")) return(list(x))
+    unlist(lapply(x, flatten), recursive = FALSE)
+  }
+  flatten(plans)
+}
+
+target_deps <- function(tgts) {
+  stats::setNames(lapply(tgts, function(t) t$deps), vapply(tgts, function(t) t$settings$name, ""))
+}
+
+reaches <- function(name, deps, goal, seen = character()) {
+  if (name == goal) return(TRUE)
+  if (name %in% seen) return(FALSE)
+  nxt <- intersect(deps[[name]], names(deps))
+  any(vapply(nxt, reaches, logical(1), deps = deps, goal = goal, seen = c(seen, name)))
+}
+
+station_functions <- c(
+  "get_station_info", "get_station_reference", "station_display_table",
+  "station_distance_matrix", "analyze_station_pairs", "test_rogue_propagation",
+  "compute_extremal_dependence", "fit_spatial_maxstable", "station_depth_caveat",
+  "generate_weekly_summary", "compute_data_coverage"
+)
+
+stations_without_snapshot_dep <- function(deps, goal = "station_snapshot_file") {
+  uses <- names(deps)[vapply(deps, function(d) any(station_functions %in% d), logical(1))]
+  uses[!vapply(uses, reaches, logical(1), deps = deps, goal = goal)]
+}
+
+test_that("the dependency check can fail (positive control)", {
+  fake <- list(
+    station_snapshot_file = character(),
+    good = c("get_station_info", "station_snapshot_file"),
+    bad = c("get_station_info"),
+    downstream = c("good", "analyze_station_pairs")
+  )
+  expect_equal(stations_without_snapshot_dep(fake), "bad")
+})
+
+test_that("every station-using target depends on the snapshot file", {
+  root <- testthat::test_path("..", "..")
+  plans <- file.path(root, "R", "tar_plans", c(
+    "plan_joint_analysis.R", "plan_storm_alert.R", "plan_dashboard_vignette.R",
+    "plan_wave_analysis.R", "plan_spatial_extreme_values.R", "plan_data_validation.R",
+    "plan_dashboard.R", "plan_email_report.R", "plan_wave_vignette.R"
+  ))
+  skip_if_not(all(file.exists(plans)), "source tree not available")
+  deps <- target_deps(load_plan_targets(plans))
+  expect_true("station_snapshot_file" %in% names(deps))
+  tgt <- load_plan_targets(plans)
+  file_target <- tgt[[which(names(deps) == "station_snapshot_file")]]
+  expect_equal(file_target$settings$format, "file")
+  expect_equal(file_target$command$expr[[1]], "inst/extdata/station_snapshot.csv")
+  expect_equal(stations_without_snapshot_dep(deps), character())
+})
+
+test_that("the pipeline's snapshot file is the file the functions read", {
+  root <- testthat::test_path("..", "..")
+  skip_if_not(file.exists(file.path(root, "DESCRIPTION")), "source tree not available")
+  skip_if_not(dir.exists(file.path(root, "inst", "extdata")), "source tree not available")
+  expect_equal(
+    normalizePath(station_snapshot_path()),
+    normalizePath(file.path(root, "inst", "extdata", "station_snapshot.csv"))
+  )
+})
+
+# ---- README station list stays one list -------------------------------------
+
+# Lines of the "Available Stations" block that are not list items (blank lines
+# and the heading itself aside): a stray sentence splits the list.
+readme_stray_lines <- function(lines) {
+  start <- grep("^### Available Stations", lines)
+  if (length(start) != 1L) return(NA_character_)
+  rest <- lines[-seq_len(start)]
+  stop_at <- grep("^#", rest)
+  block <- if (length(stop_at) > 0) rest[seq_len(stop_at[1] - 1L)] else rest
+  block <- block[nzchar(trimws(block))]
+  block[!grepl("^- ", block)]
+}
+
+test_that("the README stray-line check can fail (positive control)", {
+  split_list <- c("### Available Stations", "", "- **M2**: a", "- **M3**: b", "",
+                  "Exact positions, depths and their sources: `get_station_reference()`.",
+                  "- **M1**: Historical data", "", "### Measured Parameters")
+  expect_equal(readme_stray_lines(split_list),
+               "Exact positions, depths and their sources: `get_station_reference()`.")
+  expect_length(readme_stray_lines(c("### Available Stations", "- a", "- b", "### Next")), 0L)
+})
+
+test_that("the README station list is one unbroken list", {
+  root <- testthat::test_path("..", "..")
+  for (f in c("README.qmd", "README.md")) {
+    path <- file.path(root, f)
+    skip_if_not(file.exists(path), "source tree not available")
+    expect_equal(readme_stray_lines(readLines(path, warn = FALSE)), character(), label = f)
+  }
 })

@@ -1,16 +1,21 @@
 #!/usr/bin/env Rscript
 # Rebuild inst/extdata/station_snapshot.csv: the one home for the positions,
-# water depths and location names of buoys M2-M6.
+# water depths and place names of buoys M2-M6.
 #
 #   * positions: live ERDDAP (the Marine Institute's own server), distinct()
-#   * depths and location descriptors: the NDBC station pages for the same
-#     call signs (owned by the Irish Department of Transport, maintained by the
-#     Marine Institute); the page also gives a position, which is compared with
-#     the ERDDAP one and stored as depth_source_offset_km
+#   * depth_m: the EMODnet Bathymetry digital terrain model (depth_sample
+#     service) read at the ERDDAP position. A modelled seabed depth in metres
+#     below Lowest Astronomical Tide, not a measurement by the buoy. The URL
+#     of each query is stored in depth_source.
+#   * cross-check: the NDBC station page for the same call sign (owned by the
+#     Irish Department of Transport, maintained by the Marine Institute) gives
+#     its own depth, position and place name. They are stored beside the
+#     EMODnet depth (depth_ndbc_m, ndbc_lat, ndbc_lon, location_ndbc); the
+#     offset between the two positions and the depth status are derived when
+#     the snapshot is read.
 #
 # Nothing is typed by hand: coordinates and depths are written by this script,
-# with the fetch date and source URLs on every row. A depth the source does not
-# publish is written as empty with depth_status "not_published".
+# with the fetch date and source URLs on every row.
 #
 # Run from the repository root:
 #   Rscript inst/scripts/build_station_snapshot.R

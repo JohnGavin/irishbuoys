@@ -19,10 +19,14 @@ NULL
 #' network, so storm alerts work during an ERDDAP outage.
 #'
 #' @return Data frame with columns: station_id, location, lat, lon, depth_m,
-#'   distance_km. `depth_m` is `NA` where no depth is published. `distance_km`
-#'   (distance from shore) is always `NA`: no published source gives it, and
-#'   the values it held before were unsourced. Use [station_depth_category()]
-#'   for depth classes.
+#'   distance_km. `location` is the compass area of the ERDDAP position from
+#'   [station_area()], for example `"North-west of Ireland"`; the source's own
+#'   place names are in [get_station_reference()]. `depth_m` is the EMODnet
+#'   modelled seabed depth at the ERDDAP position (metres below Lowest
+#'   Astronomical Tide), not a buoy measurement: see [station_depth_caveat()].
+#'   `distance_km` (distance from shore) is always `NA`: no published source
+#'   gives it, and the values it held before were unsourced. Use
+#'   [station_depth_category()] for depth classes.
 #' @export
 #' @examples
 #' get_station_info()
@@ -107,6 +111,67 @@ station_distance_matrix <- function(station_info = NULL) {
   }
 
   round(dist_matrix, 1)
+}
+
+#' Deep-Water Group Velocity of Swell
+#'
+#' The speed at which swell energy travels in deep water: `g * T / (4 * pi)`
+#' for a wave of period `T`. (The phase speed, `g * T / (2 * pi)`, is twice it.)
+#'
+#' @param period_s Wave period in seconds.
+#' @return Velocity in metres per second.
+#' @noRd
+swell_group_velocity <- function(period_s) {
+  9.80665 * period_s / (4 * pi)
+}
+
+#' Expected Travel Time of Swell From One Station to the Others
+#'
+#' @description
+#' For each other station, the distance from `from` (taken from the distance
+#' matrix) and the time swell of each period takes to cover it at its deep-water
+#' group velocity (`swell_group_velocity()`). Rows run from the nearest station to
+#' the farthest, so the order and the lags both follow from the distances; nothing
+#' in a document needs typing.
+#'
+#' @param dist_matrix Matrix from [station_distance_matrix()].
+#' @param from Station the swell starts at (default `"M6"`).
+#' @param periods_s Swell periods in seconds.
+#' @return Data frame with `Target`, `Distance (km)` and one `Lag (T=<period> s, h)`
+#'   column per period.
+#' @noRd
+expected_lag_table <- function(dist_matrix, from = "M6", periods_s = c(10, 15)) {
+  if (!from %in% rownames(dist_matrix)) {
+    cli::cli_abort(c("x" = "Station {.val {from}} is not in the distance matrix."))
+  }
+  dist <- dist_matrix[from, setdiff(colnames(dist_matrix), from)]
+  dist <- sort(dist)
+  out <- data.frame(
+    Target = names(dist),
+    `Distance (km)` = round(unname(dist), 0),
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+  for (period in periods_s) {
+    out[[sprintf("Lag (T=%g s, h)", period)]] <-
+      round(unname(dist) / (swell_group_velocity(period) * 3.6), 1)
+  }
+  out
+}
+
+#' Sentence Stating the Group Velocities Used in the Expected-Lag Table
+#'
+#' @param periods_s Swell periods in seconds.
+#' @return Character string, built from `swell_group_velocity()`.
+#' @noRd
+expected_lag_note <- function(periods_s = c(10, 15)) {
+  v <- swell_group_velocity(periods_s)
+  paste0(
+    "Deep-water group velocity g*T/(4*pi): ",
+    paste0("T = ", periods_s, " s: ", sprintf("%.1f", v), " m/s (",
+           sprintf("%.1f", v * 3.6), " km/h)", collapse = "; "),
+    "."
+  )
 }
 
 #' Calculate Cross-Correlation Between Two Stations

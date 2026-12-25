@@ -7,20 +7,28 @@
 get_station_reference()
 }
 \value{
-Data frame with columns \code{station_id}, \code{location}, \code{lat}, \code{lon},
-\code{depth_m}, \code{depth_status}, \code{depth_source_offset_km}, \code{position_source},
-\code{depth_source}, \code{location_source}, \code{fetched}.
+Data frame with columns \code{station_id}, \code{location}, \code{location_ndbc},
+\code{lat}, \code{lon}, \code{depth_m}, \code{depth_ndbc_m}, \code{depth_status},
+\code{ndbc_position_offset_km}, \code{ndbc_lat}, \code{ndbc_lon}, \code{position_source},
+\code{depth_source}, \code{depth_ndbc_source}, \code{location_source}, \code{fetched}.
 }
 \description{
-Returns the committed snapshot of the five real-time stations, including the
-status of each depth and the source URLs and fetch date of every value.
-Offline: reads a file shipped with the package.
+Returns the committed snapshot of the five real-time stations, with the
+source URLs and fetch date of every value. Offline: reads a file shipped with
+the package.
 
-\code{depth_status} is \code{"published"} (a source gives the depth at a position
-within 10 km of the ERDDAP position), \code{"published_position_differs"} (a
-source gives a depth, but for a position more than 10 km from the ERDDAP
-one, so treat it with care) or \code{"not_published"} (no depth; \code{depth_m} is
-\code{NA}).
+\code{depth_m} is the EMODnet Bathymetry depth at the ERDDAP position: a modelled
+seabed depth in metres below Lowest Astronomical Tide, not a measurement by
+the buoy. \code{depth_ndbc_m}, \code{ndbc_lat}, \code{ndbc_lon} and \code{location_ndbc} are what
+the NDBC station page gives, kept as a cross-check. \code{location} is the
+compass area from \code{\link[=station_area]{station_area()}} for the ERDDAP position.
+
+\code{depth_status} compares the two depths and positions: \code{"consistent"},
+\code{"ndbc_depth_conflicts"} (the depths differ by more than the larger of 10 m
+and 10\% of the EMODnet depth), \code{"ndbc_position_differs"} (the NDBC position is
+more than 10 km from the ERDDAP one), both of these as
+\code{"ndbc_depth_conflicts_and_position_differs"}, \code{"ndbc_position_unknown"},
+\code{"ndbc_depth_not_published"} or \code{"depth_not_available"}.
 }
 \examples{
 get_station_reference()[, c("station_id", "lat", "lon", "depth_m", "depth_status")]

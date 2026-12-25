@@ -33,6 +33,19 @@ peaks <- storm |>
     .groups = "drop"
   ) |>
   arrange(desc(peak_hmax))
+
+# Hours from M6's peak to each other station's peak (negative: before M6)
+peak_lag_h <- with(peaks, stats::setNames(
+  as.numeric(difftime(peak_time, peak_time[station_id == "M6"], units = "hours")),
+  station_id
+))
+peak_lag_h <- peak_lag_h[order(names(peak_lag_h))]
+peak_lag_h <- peak_lag_h[names(peak_lag_h) != "M6"]
+peak_lag_text <- paste0(
+  names(peak_lag_h), " ", abs(round(peak_lag_h)), " hours ",
+  ifelse(peak_lag_h >= 0, "after", "before"),
+  collapse = ", "
+)
 ```
 
 :::{.cr-section}
@@ -124,9 +137,8 @@ the highest in the network's history.
 
 The wave was roughly the height of a 10-storey building.
 
-Stations M3 and M4 recorded their peaks 6-12 hours later as the storm
-tracked eastward, consistent with the spatial propagation pattern
-identified by the H3 rogue wave analysis.
+Measured from M6's peak, the other stations peaked at these times:
+`r peak_lag_text`.
 
 @cr-peak-table
 
@@ -160,9 +172,8 @@ pressure climbed back above 1000 hPa. The storm had affected all reporting
 stations across `r length(unique(storm$station_id))` buoys over
 `r as.integer(difftime(max(storm$time), min(storm$time), units = "hours"))` hours.
 
-The event demonstrates why Ireland's offshore buoy network is critical:
-M6's early detection gave `r round(as.numeric(difftime(peaks$peak_time[peaks$station_id == "M3"], peaks$peak_time[peaks$station_id == "M6"], units = "hours")), 0)` hours
-of lead time before the storm reached the coastal stations.
+The event shows why a network of buoys matters: the peak reached each
+station at a different time. Measured from M6's peak: `r peak_lag_text`.
 
 @cr-pressure
 

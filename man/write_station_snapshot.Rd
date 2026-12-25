@@ -15,9 +15,9 @@ write_station_snapshot(
 The snapshot data frame, invisibly.
 }
 \description{
-Fetches M2-M6 positions from ERDDAP and each station's depth and location
-descriptor from its NDBC station page, then writes
-\code{inst/extdata/station_snapshot.csv}. Used by
+Fetches M2-M6 positions from ERDDAP, the EMODnet depth at each position, and
+each station's depth, position and place name from its NDBC station page,
+then writes \code{inst/extdata/station_snapshot.csv}. Used by
 \code{inst/scripts/build_station_snapshot.R}; run it from a source checkout.
 }
 \examples{
