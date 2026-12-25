@@ -77,9 +77,9 @@
     Code
       sort(names(result$current_week))
     Output
-      [1] "avg_air_temp"    "avg_sea_temp"    "avg_wave_height" "avg_wind_speed" 
-      [5] "max_wave_height" "max_wind_speed"  "n_observations"  "station_id"     
-      [9] "status"         
+       [1] "avg_air_temp"    "avg_sea_temp"    "avg_wave_height" "avg_wind_speed" 
+       [5] "max_hmax"        "max_wave_height" "max_wind_speed"  "n_observations" 
+       [9] "station_id"      "status"         
 
 ---
 

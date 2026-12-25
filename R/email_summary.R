@@ -404,7 +404,10 @@ generate_weekly_summary <- function(
     dplyr::group_by(.data$station_id) |>
     dplyr::summarise(
       avg_wave_height = mean(.data$wave_height, na.rm = TRUE),
+      # Peak of the hourly significant wave height (Hs), NOT the highest
+      # single wave; that is `max_hmax` below.
       max_wave_height = max(.data$wave_height, na.rm = TRUE),
+      max_hmax = max(.data$hmax, na.rm = TRUE),
       avg_wind_speed = mean(.data$wind_speed, na.rm = TRUE),
       max_wind_speed = max(.data$wind_speed, na.rm = TRUE),
       avg_air_temp = mean(.data$air_temperature, na.rm = TRUE),
@@ -709,7 +712,8 @@ create_email_summary <- function(summary) {
       "<ul>",
       missing_li,
       "<li>Observations: ", n_obs, "</li>",
-      "<li>Maximum Wave Height: ", fmt(row["max_wave_height"]), " m</li>",
+      "<li>Peak significant wave height (Hs): ", fmt(row["max_wave_height"]), " m</li>",
+      "<li>Highest single wave (Hmax): ", fmt(row["max_hmax"]), " m</li>",
       "<li>Average Wave Height: ", fmt(row["avg_wave_height"]), " m</li>",
       "<li>Average Wind Speed: ", fmt(row["avg_wind_speed"], 1), " knots</li>",
       "<li>Air Temperature: ", fmt(row["avg_air_temp"], 1), " C</li>",

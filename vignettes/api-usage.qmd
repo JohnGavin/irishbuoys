@@ -114,7 +114,9 @@ safe_tar_read("api_vignette_example_response")
 ## Summary Statistics {#stats}
 
 The `stats.json` endpoint provides per-station summary statistics including
-record counts, mean/max wave height, and mean/max wind speed.
+record counts, mean/max significant wave height (Hs, the mean height of the
+highest third of waves; not the highest single wave, Hmax), and mean/max wind
+speed.
 
 ```{r stats-table}
 safe_tar_read("api_vignette_stats_dt")
@@ -306,7 +308,8 @@ record counts, date ranges, and summary statistics.
 
 **Fields:** `n_stations`, `total_records`, `date_range`, `stations[]`
 (each with `station_id`, `n_records`, `first_date`, `last_date`,
-`mean_wave_height`, `max_wave_height`, `mean_wind_speed`, `max_wind_speed`)
+`mean_wave_height`, `max_wave_height`, `mean_wind_speed`, `max_wind_speed`;
+the two wave fields are significant wave height, Hs, in metres)
 
 ## Trends {#trends}
 
