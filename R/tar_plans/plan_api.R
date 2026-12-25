@@ -38,7 +38,7 @@
 #'
 #' Bulk data targets:
 #' - api_bulk_parquet              : Parquet export of full dataset
-#' - api_bulk_validate             : Validates parquet row/column counts
+#' - api_bulk_validate             : Validates parquet row/column counts; newest time
 #'
 #' Vignette display targets:
 #' - api_vignette_endpoints_dt     : DT::datatable of endpoints (clickable URLs)
@@ -290,10 +290,15 @@ plan_api <- list(
     generate_api_sources(update_frequency = api_update_schedule)
   ),
 
-  # Per-station operational status (reuses dashboard_stats)
+  # Per-station operational status (reuses dashboard_stats). Also publishes the
+  # newest observation inside the bulk Parquet (data.parquet_newest), which the
+  # freshness monitor reads instead of the file's deploy time.
   targets::tar_target(
     api_status,
-    generate_api_status(dashboard_stats)
+    generate_api_status(
+      dashboard_stats,
+      parquet_newest = api_bulk_validate$newest_time
+    )
   ),
 
   # Mann-Kendall per station/variable (intermediate target for api_trends)
@@ -500,27 +505,10 @@ plan_api <- list(
     format = "file"
   ),
 
-  # Validate exported Parquet
+  # Validate exported Parquet; its newest observation goes into status.json
   targets::tar_target(
     api_bulk_validate,
-    {
-      df <- arrow::read_parquet(api_bulk_parquet)
-      required_cols <- c("station_id", "time", "wave_height", "wind_speed")
-      missing_cols <- setdiff(required_cols, names(df))
-      if (length(missing_cols) > 0) {
-        cli::cli_abort("Parquet missing required columns: {missing_cols}")
-      }
-      if (nrow(df) == 0) {
-        cli::cli_abort("Parquet file has zero rows")
-      }
-      list(
-        n_rows = nrow(df),
-        n_stations = dplyr::n_distinct(df$station_id),
-        n_cols = ncol(df),
-        size_kb = round(file.info(api_bulk_parquet)$size / 1024, 1),
-        validated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-      )
-    }
+    validate_bulk_parquet(api_bulk_parquet)
   ),
 
   # ==========================================================================

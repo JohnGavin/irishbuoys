@@ -27,6 +27,57 @@ api_file_summary <- function(paths) {
   )
 }
 
+#' Newest observation time in a table, as ISO 8601 UTC text
+#'
+#' The one definition of "how new is this Parquet": the maximum of its `time`
+#' column, never the file's modification time (a deploy changes that without
+#' changing the data).
+#'
+#' @param df A data frame (for example a read Parquet) with a `time` column.
+#' @return Text such as `"2026-06-22T12:00:00Z"`, or `NA_character_` when there
+#'   is no `time` column or no non-missing time.
+#' @noRd
+parquet_newest_time <- function(df) {
+  if (!is.data.frame(df) || !"time" %in% names(df)) {
+    return(NA_character_)
+  }
+  times <- df$time[!is.na(df$time)]
+  if (length(times) == 0L) {
+    return(NA_character_)
+  }
+  format(as.POSIXct(max(times), tz = "UTC"), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+}
+
+#' Validate the exported bulk Parquet
+#'
+#' Stops when required columns are missing or the file has no rows; otherwise
+#' describes the file, including its newest observation (`newest_time`), which
+#' `status.json` publishes as `data.parquet_newest` for the freshness monitor.
+#'
+#' @param path Path to the Parquet file.
+#' @return A list: `n_rows`, `n_stations`, `n_cols`, `size_kb`, `newest_time`
+#'   and `validated_at`.
+#' @noRd
+validate_bulk_parquet <- function(path) {
+  df <- arrow::read_parquet(path)
+  required_cols <- c("station_id", "time", "wave_height", "wind_speed")
+  missing_cols <- setdiff(required_cols, names(df))
+  if (length(missing_cols) > 0) {
+    cli::cli_abort("Parquet missing required columns: {missing_cols}")
+  }
+  if (nrow(df) == 0) {
+    cli::cli_abort("Parquet file has zero rows")
+  }
+  list(
+    n_rows = nrow(df),
+    n_stations = dplyr::n_distinct(df$station_id),
+    n_cols = ncol(df),
+    size_kb = round(file.info(path)$size / 1024, 1),
+    newest_time = parquet_newest_time(df),
+    validated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  )
+}
+
 # ISO 8601 text from the JSON writer ("2026-12-01T06:00:00", optional "Z")
 .parse_api_time <- function(x) {
   as.POSIXct(sub("Z$", "", x), format = "%Y-%m-%dT%H:%M:%S", tz = "UTC")

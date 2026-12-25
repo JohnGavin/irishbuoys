@@ -60,7 +60,7 @@
     Code
       args(irishbuoys:::generate_api_status)
     Output
-      function (dashboard_stats) 
+      function (dashboard_stats, parquet_newest = NA_character_) 
       NULL
 
 # snap3: args(generate_api_trends)
