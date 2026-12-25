@@ -21,7 +21,7 @@ side_effect_pattern <- paste(
   c(
     "git (push|commit)", "actions/deploy-pages", "upload-pages-artifact",
     "configure-pages", "huggingface\\.co", "gh (issue|pr) ", "gh api",
-    "smtp", "secrets\\.GMAIL"
+    "smtp", "secrets\\.GMAIL", "email_alert\\.sh"
   ),
   collapse = "|"
 )
@@ -304,7 +304,7 @@ test_that("write permissions sit only on the jobs that need them", {
   expect_equal(holders("contents"), "update-data")
   expect_equal(holders("pages"), "deploy-pages")
   expect_equal(holders("id-token"), "deploy-pages")
-  expect_equal(holders("issues"), c("push-huggingface", "update-skipped"))
+  expect_equal(holders("issues"), c("email-alert", "push-huggingface", "update-skipped"))
   # mode and the probe never write anything
   for (job in c("mode", "probe-erddap")) {
     expect_false(any(unlist(perms[[job]]) == "write"), info = job)

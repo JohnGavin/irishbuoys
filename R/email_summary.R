@@ -315,6 +315,93 @@ compute_data_coverage <- function(con, start_date, end_date) {
   list(coverage = coverage, gaps = gaps)
 }
 
+#' How Stale Is the Weekly Email's Data?
+#'
+#' The one rule for "too stale to send": more than half of the stations are
+#' stale. [validate_email_freshness()] refuses on it, and data-update.yml logs it
+#' (`scripts/check_email_freshness.R`).
+#'
+#' @inheritParams validate_email_freshness
+#' @return List: `verdict` (`"fresh"`, `"some_stale"`, `"most_stale"`,
+#'   `"all_stale"` or `"no_data"`), `refused` (would the email be refused?),
+#'   `text` (one line for a log), `age_hours`, `is_stale`, `no_obs`, `n_stale`,
+#'   `n_total` and `stale_ids`.
+#' @noRd
+email_freshness <- function(ingestion_stats, max_stale_hours = 96) {
+  if (is.null(ingestion_stats) || nrow(ingestion_stats) == 0) {
+    return(list(
+      verdict = "no_data", refused = TRUE, n_stale = 0L, n_total = 0L,
+      text = "no ingestion statistics: the age of the data is unknown"
+    ))
+  }
+  age_hours <- as.numeric(difftime(Sys.time(), ingestion_stats$latest, units = "hours"))
+  no_obs <- is.na(age_hours)
+  is_stale <- no_obs | age_hours > max_stale_hours
+  n_stale <- sum(is_stale)
+  n_total <- nrow(ingestion_stats)
+  stale_ids <- ingestion_stats$station_id[is_stale]
+  verdict <- if (n_stale == 0) {
+    "fresh"
+  } else if (n_stale == n_total) {
+    "all_stale"
+  } else if (n_stale > n_total / 2) {
+    "most_stale"
+  } else {
+    "some_stale"
+  }
+  text <- if (n_stale == 0) {
+    paste0("all ", n_total, " stations have data from the last ", max_stale_hours, " hours")
+  } else {
+    paste0(
+      if (n_stale == n_total) paste("all", n_total) else paste(n_stale, "of", n_total),
+      " stations have no data from the last ", max_stale_hours, " hours (",
+      paste(stale_ids, collapse = ", "), ")"
+    )
+  }
+  list(
+    verdict = verdict, refused = verdict %in% c("most_stale", "all_stale"), text = text,
+    age_hours = age_hours, is_stale = is_stale, no_obs = no_obs,
+    n_stale = n_stale, n_total = n_total, stale_ids = stale_ids
+  )
+}
+
+#' Was the Weekly Email Sent in This Run?
+#'
+#' Reads the value of the pipeline target `email_sent`. The result goes into a
+#' public issue, so the mail server's own message, which can name the account,
+#' is not repeated.
+#'
+#' @param result Value of `email_sent`, or anything else if it could not be read.
+#' @param now Current time.
+#' @return List with `status` and `reason` (one line). `"sent"` is the only good
+#'   status. The others are `"blocked_stale"`, `"error"` (the send failed),
+#'   `"preview"` (no credentials), `"not_run"` (the result is more than a day
+#'   old, so from an earlier run) and `"unknown"`.
+#' @noRd
+email_delivery_status <- function(result, now = Sys.time()) {
+  known <- c("sent", "blocked_stale", "error", "preview")
+  status <- if (is.list(result)) result$status
+  if (!is.character(status) || length(status) != 1L || !status %in% known) {
+    return(list(status = "unknown", reason = "the email status could not be read"))
+  }
+  time <- result$time
+  this_run <- inherits(time, "POSIXct") && length(time) == 1L && !is.na(time) &&
+    difftime(now, time, units = "hours") < 24
+  if (status == "sent" && !this_run) {
+    status <- "not_run"
+  }
+  reason <- switch(
+    status,
+    sent = "sent",
+    blocked_stale = as.character(result$reason),
+    error = "the mail server refused the message or could not be reached; the run log has the error",
+    preview = "no mail credentials were available, so only a preview was saved",
+    not_run = "the last recorded send is from an earlier run"
+  )
+  reason <- trimws(gsub("[[:space:]]+", " ", paste(cli::ansi_strip(reason), collapse = " ")))
+  list(status = status, reason = reason)
+}
+
 #' Validate Email Data Freshness
 #'
 #' Checks that the newest observation of each station is recent enough to
@@ -340,20 +427,19 @@ compute_data_coverage <- function(con, start_date, end_date) {
 #' validate_email_freshness(stats)
 #' @export
 validate_email_freshness <- function(ingestion_stats, max_stale_hours = 96) {
-  if (is.null(ingestion_stats) || nrow(ingestion_stats) == 0) {
+  fresh <- email_freshness(ingestion_stats, max_stale_hours)
+  if (fresh$verdict == "no_data") {
     cli::cli_abort(c(
       "x" = "No ingestion statistics available.",
       "i" = "The database may be empty or the lookback window too narrow."
     ))
   }
 
-  now <- Sys.time()
-  age_hours <- as.numeric(difftime(now, ingestion_stats$latest, units = "hours"))
-  no_obs <- is.na(age_hours)
-  is_stale <- no_obs | age_hours > max_stale_hours
-  n_stale <- sum(is_stale)
-  n_total <- nrow(ingestion_stats)
-  stale_ids <- ingestion_stats$station_id[is_stale]
+  age_hours <- fresh$age_hours
+  no_obs <- fresh$no_obs
+  n_stale <- fresh$n_stale
+  n_total <- fresh$n_total
+  stale_ids <- fresh$stale_ids
   detail <- c(
     "i" = "Stale stations: {paste(stale_ids, collapse = ', ')}",
     if (any(no_obs)) {
@@ -361,8 +447,8 @@ validate_email_freshness <- function(ingestion_stats, max_stale_hours = 96) {
     }
   )
 
-  if (n_stale > n_total / 2) {
-    headline <- if (n_stale == n_total) {
+  if (fresh$refused) {
+    headline <- if (fresh$verdict == "all_stale") {
       "ALL stations have stale data (> {max_stale_hours}h old, or no observation)."
     } else {
       "{n_stale} of {n_total} stations have stale data (> {max_stale_hours}h old, or no observation): more than half."

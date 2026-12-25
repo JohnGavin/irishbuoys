@@ -107,6 +107,9 @@ jobs:
     timeout-minutes: 120  # runs routinely take 79-89 min; 90 was too tight (#89)
     permissions:
       contents: write # the commit step below; held in a dry run too (the step is gated)
+    outputs:
+      email_status: ${{ steps.email.outputs.status }}
+      email_reason: ${{ steps.email.outputs.reason }}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       # Read by R/dry_run.R. Anything but exactly 'false' is a dry run.
@@ -265,43 +268,20 @@ jobs:
           echo "::notice::Update trigger: ${{ github.event_name }}"
           nix-shell default.nix -A shell --run "Rscript scripts/tar_make_pipeline.R"
 
-      # ── Verify Data Freshness ─────────────────────────────────
-      # Fail-fast: abort before committing or deploying if data is stale.
-      # With 6-hourly runs, data older than 24h indicates a problem
-      # (ERDDAP outage, fetch failure, or pipeline cache issue).
+      # ── Weekly email: was it sent, and was its data fresh? ────
+      # `email` publishes the status of the email as an output of this job; the
+      # email-alert job reports a refused or failed email. Neither step stops the
+      # run: a refused email must not keep the site from deploying.
 
+      - name: Read the weekly email status
+        id: email
+        continue-on-error: true # no output counts as "unknown", which is reported
+        run: nix-shell default.nix -A shell --run "Rscript scripts/email_status.R"
+
+      # Same rule as the guard in the pipeline: the share of stale stations, so
+      # one silent station gives no warning and old data at most stations does.
       - name: Verify email data freshness
-        run: |
-          nix-shell default.nix -A shell --run "Rscript -e '
-            pkgload::load_all(quiet = TRUE)
-            summary <- targets::tar_read(email_summary_data)
-            stats <- summary\$ingestion_stats
-            if (is.null(stats) || nrow(stats) == 0) {
-              stop(\"No ingestion stats in email_summary_data\")
-            }
-            # Filter to reporting stations only (offline stations have latest=NA)
-            reporting <- stats[!is.na(stats\$latest), ]
-            if (nrow(reporting) == 0) {
-              stop(\"All stations offline — no recent data at all\")
-            }
-            n_offline <- nrow(stats) - nrow(reporting)
-            if (n_offline > 0) {
-              offline_ids <- stats\$station_id[is.na(stats\$latest)]
-              cat(\"Offline stations:\", paste(offline_ids, collapse = \", \"), \"\\n\")
-            }
-            max_age <- max(as.numeric(difftime(Sys.time(), reporting\$latest, units = \"hours\")))
-            cat(\"Max data age (reporting stations):\", round(max_age, 1), \"hours\\n\")
-            cat(\"Stations reporting:\", nrow(reporting), \"/\", nrow(stats), \"\\n\")
-            # ERDDAP delayed mode has ~10h lag; with 6-hourly runs max expected ~16h.
-            # Warn at 36h, but do NOT abort — allow pipeline to recover from outages.
-            if (max_age > 36) {
-              warning(\"STALE EMAIL DATA: \", round(max_age), \"h old (threshold: 36h). Continuing to allow recovery.\")
-            }
-            if (max_age > 18) {
-              warning(\"Email data is \", round(max_age), \"h old (> 18h, possible ERDDAP delay)\")
-            }
-            cat(\"Email freshness check PASSED\\n\")
-          '"
+        run: nix-shell default.nix -A shell --run "Rscript scripts/check_email_freshness.R"
 
       - name: Verify dashboard data freshness
         run: |
@@ -658,3 +638,26 @@ jobs:
             echo "- **Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           } > "$RUNNER_TEMP/ran_body.md"
           bash scripts/gh_issue_for_label.sh --resolve update-skipped "$RUNNER_TEMP/ran_body.md"
+
+  # ── A weekly email that was not sent is reported ──────────────────────────
+  # Runs after update-data in a live run only, also when a later step of that
+  # job failed. Its own job, so that issues: write is held here and not where
+  # the pipeline runs. Skipped with update-data when ERDDAP is down (the
+  # update-skipped job reports that). deploy-pages does not wait for it.
+  email-alert:
+    needs: [mode, update-data]
+    if: always() && needs.mode.outputs.dry_run == 'false' && (needs.update-data.result == 'success' || needs.update-data.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # to check out scripts/
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Report an email that was not sent, or close the earlier report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EMAIL_STATUS: ${{ needs.update-data.outputs.email_status }}
+          EMAIL_REASON: ${{ needs.update-data.outputs.email_reason }}
+        run: bash scripts/email_alert.sh

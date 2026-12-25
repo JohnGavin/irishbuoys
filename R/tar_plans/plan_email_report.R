@@ -39,17 +39,12 @@ plan_email_report <- list(
     {
       # Gate: refuse to send stale emails. The gate blocks the email only: a
       # refusal becomes a status here, so the rest of the pipeline and the
-      # site still build (irishbuoys#113).
+      # site still build (irishbuoys#113). scripts/email_status.R passes the
+      # status to the workflow, which reports anything other than "sent".
       stats <- email_summary_data$ingestion_stats
       gate <- tryCatch(
         {
-          if (is.null(stats) || nrow(stats) == 0) {
-            cli::cli_abort(c(
-              "x" = "Refusing to send email: no ingestion data available.",
-              "i" = "The data_update target may have failed or returned cached stale data."
-            ))
-          }
-          validate_email_freshness(stats, max_stale_hours = 96)
+          validate_email_freshness(stats)
           NULL
         },
         error = function(e) conditionMessage(e)
