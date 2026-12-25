@@ -25,7 +25,8 @@
 #' - api_gust_factors   : Gust factor analysis (gust-factors.json)
 #' - api_methods        : Statistical methods docs (methods.json)
 #' - api_index          : Endpoint catalogue (index.json)
-#' - save_api_files     : Writes all JSON to docs/api/v1/
+#' - save_api_files     : Writes all JSON to docs/api/v1/ (format = "file")
+#' - api_files_summary  : File, path and size of each written file
 #'
 #' Intermediate targets:
 #' - mk_per_station     : Mann-Kendall tests per station/variable
@@ -37,7 +38,7 @@
 #'
 #' Bulk data targets:
 #' - api_bulk_parquet              : Parquet export of full dataset
-#' - api_bulk_validate             : Validates parquet row/column counts
+#' - api_bulk_validate             : Validates parquet row/column counts; newest time
 #'
 #' Vignette display targets:
 #' - api_vignette_endpoints_dt     : DT::datatable of endpoints (clickable URLs)
@@ -65,7 +66,9 @@ plan_api <- list(
       stations <- stations[!grepl("^String$|^degrees", stations$station_id), ]
       .api_wrap(stations, "stations",
         "All buoy station metadata (ID, call sign, coordinates)")
-    }
+    },
+    # Outside source (ERDDAP): asked again on every run, never kept for ever.
+    cue = targets::tar_cue(mode = "always")
   ),
 
   # Summary statistics (reuses dashboard_stats target)
@@ -236,6 +239,7 @@ plan_api <- list(
   targets::tar_target(
     api_latest,
     {
+      force(data_version) # rebuild when the database content changes
       latest <- generate_api_latest(n = 1L)
       .api_wrap(
         list(
@@ -287,10 +291,15 @@ plan_api <- list(
     generate_api_sources(update_frequency = api_update_schedule)
   ),
 
-  # Per-station operational status (reuses dashboard_stats)
+  # Per-station operational status (reuses dashboard_stats). Also publishes the
+  # newest observation inside the bulk Parquet (data.parquet_newest), which the
+  # freshness monitor reads instead of the file's deploy time.
   targets::tar_target(
     api_status,
-    generate_api_status(dashboard_stats)
+    generate_api_status(
+      dashboard_stats,
+      parquet_newest = api_bulk_validate$newest_time
+    )
   ),
 
   # Mann-Kendall per station/variable (intermediate target for api_trends)
@@ -385,6 +394,10 @@ plan_api <- list(
   # WRITE ALL JSON FILES TO docs/api/v1/
   # ==========================================================================
 
+  # format = "file": targets records the files themselves (their hashes), so a
+  # missing or hand-edited file makes the target out of date, and the target's
+  # value is the vector of paths. A table describing the files is built by
+  # api_files_summary below.
   targets::tar_target(
     save_api_files,
     {
@@ -412,8 +425,18 @@ plan_api <- list(
         "methods.json" = api_methods
       )
 
+      # The list above and the index must agree (api_expected_files() is the
+      # list the pre-upload check uses)
+      if (!setequal(names(api_files), api_expected_files())) {
+        cli::cli_abort(c(
+          "x" = "The files written differ from the endpoints the API index advertises.",
+          "i" = "Only written: {setdiff(names(api_files), api_expected_files())}",
+          "i" = "Only advertised: {setdiff(api_expected_files(), names(api_files))}"
+        ))
+      }
+
       # Write each file
-      results <- lapply(names(api_files), function(filename) {
+      paths <- vapply(names(api_files), function(filename) {
         path <- file.path(api_dir, filename)
         json <- jsonlite::toJSON(
           api_files[[filename]],
@@ -424,24 +447,22 @@ plan_api <- list(
           na = "null"
         )
         writeLines(json, path)
+        cli::cli_alert_success("{filename}: {round(file.info(path)$size / 1024, 1)} KB")
+        path
+      }, character(1))
 
-        size <- file.info(path)$size
-        cli::cli_alert_success("{filename}: {round(size / 1024, 1)} KB")
-
-        tibble::tibble(
-          file = filename,
-          path = path,
-          size_bytes = size,
-          size_kb = round(size / 1024, 1)
-        )
-      })
-
-      result <- dplyr::bind_rows(results)
       cli::cli_alert_success(
-        "Wrote {nrow(result)} API files to {api_dir} ({round(sum(result$size_kb), 1)} KB total)"
+        "Wrote {length(paths)} API files to {api_dir} ({round(sum(file.info(paths)$size) / 1024, 1)} KB total)"
       )
-      result
-    }
+      unname(paths)
+    },
+    format = "file"
+  ),
+
+  # File, path and size of each written API file (for the vignette)
+  targets::tar_target(
+    api_files_summary,
+    api_file_summary(save_api_files)
   ),
 
   # ==========================================================================
@@ -452,6 +473,7 @@ plan_api <- list(
   targets::tar_target(
     api_bulk_parquet,
     {
+      force(data_version) # rebuild when the database content changes
       parquet_dir <- "docs/vignettes/data"
       dir.create(parquet_dir, recursive = TRUE, showWarnings = FALSE)
       parquet_path <- file.path(parquet_dir, "buoy_data.parquet")
@@ -460,7 +482,7 @@ plan_api <- list(
       on.exit(DBI::dbDisconnect(con), add = TRUE)
 
       df <- buoy_tbl(con) |>
-        dplyr::filter(.data$qc_flag %in% c(0L, 1L)) |>
+        qc_filter_usable() |>
         dplyr::collect()
 
       arrow::write_parquet(df, parquet_path)
@@ -472,27 +494,10 @@ plan_api <- list(
     format = "file"
   ),
 
-  # Validate exported Parquet
+  # Validate exported Parquet; its newest observation goes into status.json
   targets::tar_target(
     api_bulk_validate,
-    {
-      df <- arrow::read_parquet(api_bulk_parquet)
-      required_cols <- c("station_id", "time", "wave_height", "wind_speed")
-      missing_cols <- setdiff(required_cols, names(df))
-      if (length(missing_cols) > 0) {
-        cli::cli_abort("Parquet missing required columns: {missing_cols}")
-      }
-      if (nrow(df) == 0) {
-        cli::cli_abort("Parquet file has zero rows")
-      }
-      list(
-        n_rows = nrow(df),
-        n_stations = dplyr::n_distinct(df$station_id),
-        n_cols = ncol(df),
-        size_kb = round(file.info(api_bulk_parquet)$size / 1024, 1),
-        validated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-      )
-    }
+    validate_bulk_parquet(api_bulk_parquet)
   ),
 
   # ==========================================================================

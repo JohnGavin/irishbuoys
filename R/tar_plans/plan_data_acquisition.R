@@ -12,7 +12,10 @@ plan_data_acquisition <- list(
   # Get current database statistics
   targets::tar_target(
     current_db_stats,
-    get_database_stats()
+    {
+      force(data_version) # explicit: reads the database
+      get_database_stats()
+    }
   ),
 
   # Single source of truth for data updates.
@@ -27,6 +30,24 @@ plan_data_acquisition <- list(
         db_path = "inst/extdata/irish_buoys.duckdb",
         lookback_hours = lookback
       )
+    },
+    cue = targets::tar_cue(mode = "always")
+  ),
+
+  # What the database now holds (rows and newest time per station).
+  #
+  # Targets that read the database inside their body have no dependency on the
+  # data, so targets would build them once and then skip them for ever (the
+  # public API and Parquet stayed at 2026-06-22 for that reason). Every target
+  # that reads the database calls force(data_version). This target always
+  # runs, after data_update, but its VALUE only changes when data change, so
+  # the readers rebuild when rows arrive and not otherwise.
+  # tests/testthat/test-pipeline-data-version.R fails for a reader without it.
+  targets::tar_target(
+    data_version,
+    {
+      force(data_update) # order only: read the database after it was updated
+      compute_data_version("inst/extdata/irish_buoys.duckdb")
     },
     cue = targets::tar_cue(mode = "always")
   ),

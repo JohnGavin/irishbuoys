@@ -51,6 +51,87 @@ create_telemetry_dt <- function(data, caption = NULL, pageLength = 10) {
   )
 }
 
+#' Issue, pull-request and workflow-run activity of one GitHub repository
+#'
+#' Counts come from the search API's `total_count`. The old code asked for one
+#' item per page and took `length()` of the reply, so every count was 0 or 1.
+#' Issues and pull requests are searched separately (the issues endpoint lists
+#' pull requests too).
+#'
+#' An error does not stop the pipeline (telemetry must not block a data
+#' update), but it is never passed off as a result: `ok` is `FALSE`, the counts
+#' are `NA`, `error` holds the message, and a warning is raised so the CI log
+#' shows it. The target that calls this has `cue = always`, so the next run
+#' tries again.
+#'
+#' @param owner,repo Repository.
+#' @param gh_fun Function with the signature of `gh::gh()` (replaceable in tests).
+#' @return A list: `ok`, the four counts, `recent_workflows`, `fetched_at`, and
+#'   `error` when `ok` is `FALSE`.
+#' @noRd
+fetch_github_activity <- function(owner, repo, gh_fun = gh::gh) {
+  accept <- "application/vnd.github.v3+json"
+
+  count_items <- function(kind, state) {
+    reply <- gh_fun(
+      "GET /search/issues",
+      q = sprintf("repo:%s/%s is:%s is:%s", owner, repo, kind, state),
+      per_page = 1, .accept = accept
+    )
+    total <- reply$total_count
+    if (is.null(total) || length(total) != 1L || !is.numeric(total)) {
+      cli::cli_abort("The GitHub search reply has no {.field total_count}.")
+    }
+    as.integer(total)
+  }
+
+  tryCatch(
+    {
+      counts <- list(
+        issues_open = count_items("issue", "open"),
+        issues_closed = count_items("issue", "closed"),
+        prs_open = count_items("pr", "open"),
+        prs_closed = count_items("pr", "closed")
+      )
+      runs <- gh_fun(
+        "GET /repos/{owner}/{repo}/actions/runs",
+        owner = owner, repo = repo, per_page = 5, .accept = accept
+      )
+      workflow_runs <- if (length(runs$workflow_runs) > 0) {
+        dplyr::bind_rows(lapply(runs$workflow_runs, function(r) {
+          tibble::tibble(
+            name = r$name %||% "unknown",
+            status = r$conclusion %||% r$status %||% "unknown",
+            created = r$created_at %||% NA_character_
+          )
+        }))
+      } else {
+        tibble::tibble(name = character(), status = character(), created = character())
+      }
+      c(
+        list(ok = TRUE), counts,
+        list(recent_workflows = workflow_runs, fetched_at = Sys.time())
+      )
+    },
+    error = function(e) {
+      cli::cli_warn(c(
+        "!" = "GitHub activity could not be fetched: {conditionMessage(e)}",
+        "i" = "The counts are NA; the next run asks again."
+      ))
+      list(
+        ok = FALSE,
+        issues_open = NA_integer_, issues_closed = NA_integer_,
+        prs_open = NA_integer_, prs_closed = NA_integer_,
+        recent_workflows = tibble::tibble(
+          name = character(), status = character(), created = character()
+        ),
+        fetched_at = Sys.time(),
+        error = conditionMessage(e)
+      )
+    }
+  )
+}
+
 # ============================================================================
 # TELEMETRY TARGETS PLAN
 # ============================================================================
@@ -65,6 +146,7 @@ plan_telemetry <- list(
   targets::tar_target(
     telemetry_download_stats,
     {
+      force(data_version) # rebuild when the database content changes
       # Get database connection
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con), add = TRUE)
@@ -106,6 +188,7 @@ plan_telemetry <- list(
   targets::tar_target(
     telemetry_db_info,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con), add = TRUE)
 
@@ -133,6 +216,7 @@ plan_telemetry <- list(
   targets::tar_target(
     telemetry_db_file_size,
     {
+      force(data_version) # rebuild when the database content changes
       db_path <- "inst/extdata/irish_buoys.duckdb"
       if (file.exists(db_path)) {
         size_bytes <- file.info(db_path)$size
@@ -161,6 +245,7 @@ plan_telemetry <- list(
   targets::tar_target(
     telemetry_station_coverage,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con), add = TRUE)
 
@@ -173,7 +258,10 @@ plan_telemetry <- list(
             latest_observation = max(time, na.rm = TRUE),
             total_observations = dplyr::n(),
             days_with_data = dplyr::n_distinct(as.Date(time)),
-            pct_qc_good = round(100.0 * sum(dplyr::if_else(qc_flag == 1L, 1L, 0L), na.rm = TRUE) / dplyr::n(), 1),
+            # good (1), not checked (0) and missing (9), reported separately
+            pct_qc_good = round(100.0 * sum(dplyr::if_else(qc_flag == !!qc_good_flag, 1L, 0L), na.rm = TRUE) / dplyr::n(), 1),
+            pct_qc_not_checked = round(100.0 * sum(dplyr::if_else(qc_flag == !!qc_not_checked_flag, 1L, 0L), na.rm = TRUE) / dplyr::n(), 1),
+            pct_qc_missing = round(100.0 * sum(dplyr::if_else(qc_flag == !!qc_missing_flag, 1L, 0L), na.rm = TRUE) / dplyr::n(), 1),
             .groups = "drop"
           ) |>
           dplyr::arrange(station_id) |>
@@ -185,7 +273,9 @@ plan_telemetry <- list(
           latest_observation = as.POSIXct(character()),
           total_observations = integer(),
           days_with_data = integer(),
-          pct_qc_good = numeric()
+          pct_qc_good = numeric(),
+          pct_qc_not_checked = numeric(),
+          pct_qc_missing = numeric()
         )
       }
     }
@@ -195,6 +285,7 @@ plan_telemetry <- list(
   targets::tar_target(
     telemetry_data_freshness,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con), add = TRUE)
 
@@ -285,6 +376,7 @@ plan_telemetry <- list(
   targets::tar_target(
     telemetry_qc_trends,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con), add = TRUE)
 
@@ -323,13 +415,14 @@ plan_telemetry <- list(
   targets::tar_target(
     telemetry_rogue_frequency,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con), add = TRUE)
 
       if (DBI::dbExistsTable(con, "buoy_data")) {
         # Use dplyr/dbplyr - filter and collect, then aggregate in R
         rogue <- dplyr::tbl(con, "buoy_data") |>
-          dplyr::filter(qc_flag == 1L) |>
+          qc_filter_usable() |>
           dplyr::collect() |>
           mask_faulty_hmax() |>  # sensor-fault episodes: Hmax left out
           dplyr::mutate(
@@ -631,12 +724,7 @@ plan_telemetry <- list(
         dplyr::group_by(month, season, qc_flag) |>
         dplyr::summarise(n_observations = sum(n_observations), .groups = "drop") |>
         dplyr::mutate(
-          qc_label = dplyr::case_when(
-            qc_flag == 0 ~ "Unknown",
-            qc_flag == 1 ~ "Good",
-            qc_flag == 9 ~ "Missing",
-            TRUE ~ as.character(qc_flag)
-          ),
+          qc_label = as.character(qc_status(qc_flag)),
           # Ensure season is ordered correctly
           season = factor(season, levels = c("Winter", "Spring", "Summer", "Autumn"))
         )
@@ -645,7 +733,7 @@ plan_telemetry <- list(
         ggplot2::ggplot(ggplot2::aes(x = month, y = n_observations, fill = qc_label)) +
         ggplot2::geom_col() +
         ggplot2::scale_fill_manual(
-          values = c("Good" = "#2ecc71", "Unknown" = "#f39c12", "Missing" = "#e74c3c")
+          values = c("good" = "#2ecc71", "not checked" = "#f39c12", "missing" = "#e74c3c")
         ) +
         ggplot2::facet_wrap(~season, ncol = 2, scales = "free_x") +
         ggplot2::labs(
@@ -1268,79 +1356,12 @@ plan_telemetry <- list(
   # GITHUB ACTIVITY (issues, PRs, workflows)
   # ==========================================================================
 
+  # Outside source (GitHub API): asked again on every run (cue = always), so a
+  # failed call is retried next time instead of being kept for ever.
   targets::tar_target(
     telemetry_github_activity,
-    {
-      tryCatch({
-        owner <- "JohnGavin"
-        repo <- "irishbuoys"
-
-        open_issues <- gh::gh(
-          "GET /repos/{owner}/{repo}/issues",
-          owner = owner, repo = repo,
-          state = "open", per_page = 1,
-          .accept = "application/vnd.github.v3+json"
-        )
-        closed_issues <- gh::gh(
-          "GET /repos/{owner}/{repo}/issues",
-          owner = owner, repo = repo,
-          state = "closed", per_page = 1,
-          .accept = "application/vnd.github.v3+json"
-        )
-        open_prs <- gh::gh(
-          "GET /repos/{owner}/{repo}/pulls",
-          owner = owner, repo = repo,
-          state = "open", per_page = 1,
-          .accept = "application/vnd.github.v3+json"
-        )
-        closed_prs <- gh::gh(
-          "GET /repos/{owner}/{repo}/pulls",
-          owner = owner, repo = repo,
-          state = "closed", per_page = 1,
-          .accept = "application/vnd.github.v3+json"
-        )
-
-        # Get workflow runs (last 5)
-        runs <- gh::gh(
-          "GET /repos/{owner}/{repo}/actions/runs",
-          owner = owner, repo = repo,
-          per_page = 5,
-          .accept = "application/vnd.github.v3+json"
-        )
-        workflow_runs <- if (length(runs$workflow_runs) > 0) {
-          lapply(runs$workflow_runs, function(r) {
-            tibble::tibble(
-              name = r$name %||% "unknown",
-              status = r$conclusion %||% r$status %||% "unknown",
-              created = r$created_at %||% NA_character_
-            )
-          }) |> dplyr::bind_rows()
-        } else {
-          tibble::tibble(name = character(), status = character(), created = character())
-        }
-
-        list(
-          issues_open = length(open_issues),
-          issues_closed = length(closed_issues),
-          prs_open = length(open_prs),
-          prs_closed = length(closed_prs),
-          recent_workflows = workflow_runs,
-          fetched_at = Sys.time()
-        )
-      }, error = function(e) {
-        list(
-          issues_open = NA_integer_,
-          issues_closed = NA_integer_,
-          prs_open = NA_integer_,
-          prs_closed = NA_integer_,
-          recent_workflows = tibble::tibble(
-            name = character(), status = character(), created = character()
-          ),
-          fetched_at = Sys.time(),
-          error = conditionMessage(e)
-        )
-      })
-    }
+    fetch_github_activity("JohnGavin", "irishbuoys"),
+    cue = targets::tar_cue(mode = "always")
   ),
 
   targets::tar_target(

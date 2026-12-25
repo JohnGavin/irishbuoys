@@ -263,7 +263,11 @@ get_database_stats <- function(db_path = "inst/extdata/irish_buoys.duckdb") {
       n_records = dplyr::n(),
       first_observation = min(.data$time, na.rm = TRUE),
       last_observation = max(.data$time, na.rm = TRUE),
-      pct_good_quality = mean(dplyr::if_else(.data$qc_flag == 1L, 1, 0), na.rm = TRUE),
+      # good (flag 1), not checked (flag 0) and missing (flag 9) are reported
+      # separately: with flag 0 on every row, "good" is 0, not 1
+      pct_good_quality = mean(dplyr::if_else(.data$qc_flag == !!qc_good_flag, 1, 0), na.rm = TRUE),
+      pct_not_checked = mean(dplyr::if_else(.data$qc_flag == !!qc_not_checked_flag, 1, 0), na.rm = TRUE),
+      pct_missing = mean(dplyr::if_else(.data$qc_flag == !!qc_missing_flag, 1, 0), na.rm = TRUE),
       .groups = "drop"
     ) |>
     dplyr::arrange(.data$station_id) |>

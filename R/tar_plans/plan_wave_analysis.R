@@ -43,7 +43,7 @@ plan_wave_analysis <- list(
     targets::tar_target(
       analysis_per_station,
       {
-        data_update
+        force(data_version) # rebuild when the database content changes (runs after data_update)
         con <- connect_duckdb()
         on.exit(DBI::dbDisconnect(con))
         data <- buoy_tbl(con) |>
@@ -79,7 +79,7 @@ plan_wave_analysis <- list(
         analysis_per_station_M5,
         analysis_per_station_M6
       )
-      cli::cli_alert_success("Loaded {nrow(data)} QC-passed observations")
+      cli::cli_alert_success("Loaded {nrow(data)} observations that carry a quality flag")
       # Hmax of rows in sensor-fault episodes is set to NA (raw value kept in
       # hmax_raw, flag in wave_fault) so rogue-wave counts, return levels and
       # records leave them out. No row is removed. See R/wave_faults.R.
@@ -124,6 +124,7 @@ plan_wave_analysis <- list(
   targets::tar_target(
     rogue_wave_events,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -137,6 +138,7 @@ plan_wave_analysis <- list(
   targets::tar_target(
     rogue_wave_statistics,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 

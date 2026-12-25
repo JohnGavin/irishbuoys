@@ -5,15 +5,25 @@ llm_instructions: This is an LLM-optimized API specification for the R package '
 kind: package
 schema_version: '1.1'
 name: irishbuoys
-version: 0.4.0
+version: 0.3.0
 language: R
 description: Analyze Irish Weather Buoy Network Data
+---
+kind: function
+name: check_api_outputs
+exported: true
+signature: check_api_outputs(api_dir = "docs/api/v1",parquet_path = "docs/vignettes/data/buoy_data.parquet",db_path = "inst/extdata/irish_buoys.duckdb")
+arguments:
+  api_dir: Folder with the JSON files.
+  db_path: DuckDB database (opened read-only; never created).
+  parquet_path: Bulk Parquet file.
+returns: A list with status, problems (character), reason (why the answer is "indeterminate", else NA) and newest, the newest observation time found in the database, latest_json and parquet.
 ---
 kind: function
 name: get_station_info
 exported: true
 signature: get_station_info()
-returns: 'Data frame with columns: station_id, location, lat, lon, depth_m, distance_km.'
+returns: 'Data frame with columns: station_id, location, lat, lon, depth_m, distance_km'
 ---
 kind: function
 name: haversine_distance
@@ -35,14 +45,13 @@ returns: Named matrix of distances in km
 kind: function
 name: cross_correlation_stations
 exported: true
-signature: cross_correlation_stations(data,station1,station2,variable = "wave_height",max_lag = 48,min_pairs = lag_min_pairs)
+signature: cross_correlation_stations(data,station1,station2,variable = "wave_height",max_lag = 48)
 arguments:
   data: 'Data frame with columns: time, station_id, and the variable'
   max_lag: 'Maximum lag in hours to test (default: 48)'
-  min_pairs: 'Fewest hour pairs a lag needs (default: 720, 30 days of hourly readings)'
   station1, station2: Station IDs to compare
   variable: 'Variable to analyze (default: "wave_height")'
-returns: 'List with: ccf: correlation at each lag, NA for a refused lag lag_hours: the lags (hours) n_pairs: hour pairs behind each lag optimal_lag: lag (hours) with the largest absolute correlation max_correlation: correlation at optimal lag n_pairs_optimal: hour pairs at the optimal lag n_obs: hours in which both stations have a reading If every lag is refused, optimal_lag and max_correlation are NA and there is an error element.'
+returns: 'List with: ccf: cross-correlation values at each lag optimal_lag: lag (hours) with maximum...'
 ---
 kind: function
 name: analyze_station_pairs
@@ -60,11 +69,11 @@ exported: true
 signature: predict_station_lagged(data,predictor_station,target_station,variable = "wave_height",lag_hours = NULL)
 arguments:
   data: 'Data frame with columns: time, station_id, and the variable'
-  lag_hours: Lag in hours, positive when the predictor leads (see \link[=cross_correlation_stations]{cross_correlation_stations()}).
+  lag_hours: Lag in hours (positive = predictor leads target)
   predictor_station: Station to use as predictor (e.g., "M6")
   target_station: Station to predict (e.g., "M2")
   variable: 'Variable to predict (default: "wave_height")'
-returns: 'List with: model: lm object r_squared: in-sample R-squared rmse: in-sample root mean squared error lag_hours, n_obs: the lag used and the number of hour pairs predictions: data frame with actual and predicted values With too little data, error is set, lag_hours, r_squared and rmse are NA, and there is no model.'
+returns: 'List with: model: lm object r_squared: R-squared of prediction rmse: Root mean squared error...'
 ---
 kind: function
 name: fit_bivariate_copula
@@ -438,9 +447,9 @@ name: validate_email_freshness
 exported: true
 signature: validate_email_freshness(ingestion_stats, max_stale_hours = 96)
 arguments:
-  ingestion_stats: Tibble with station_id and latest columns, where latest is the newest observation of the station...
+  ingestion_stats: Tibble with station_id and latest columns
   max_stale_hours: 'Maximum acceptable age of data in hours (default: 96)'
-returns: ingestion_stats (invisibly), or aborts if more than half of the stations are stale
+returns: ingestion_stats (invisibly), or aborts if ALL stations are stale
 ---
 kind: function
 name: generate_weekly_summary
@@ -449,7 +458,7 @@ signature: generate_weekly_summary(db_path = "inst/extdata/irish_buoys.duckdb",l
 arguments:
   db_path: Path to DuckDB database
   lookback_days: 'Number of days to analyze (default: 7)'
-  qc_filter: 'QC flag filter: 1 = good only, 0 = include unverified, NULL = no filter'
+  qc_filter: 'QC flag filter: 1 = flag 1 (good) only, 0 = flag 0 (not checked) only, NULL (default) = usable rows, i.e.'
   update_result: Optional result from incremental_update() containing ingestion stats
 returns: List containing summary statistics and comparisons
 ---
@@ -468,6 +477,38 @@ signature: generate_and_send_summary(recipient = Sys.getenv("GMAIL_USERNAME"),se
 arguments:
   recipient: Email recipient (default from GMAIL_USERNAME env var)
   sender: Email sender (default from GMAIL_USERNAME env var)
+---
+kind: function
+name: qc_is_usable
+exported: true
+signature: qc_is_usable(x)
+arguments:
+  x: Integer vector of qc_flag values.
+returns: 'Logical vector: TRUE for flag 0 (not checked) or 1 (good); FALSE for 9 (missing), NA and any other code.'
+---
+kind: function
+name: qc_filter_usable
+exported: true
+signature: qc_filter_usable(data)
+arguments:
+  data: A data frame or lazy dplyr table with a qc_flag column.
+returns: data restricted to rows where \link[=qc_is_usable]{qc_is_usable()} holds.
+---
+kind: function
+name: qc_status
+exported: true
+signature: qc_status(x)
+arguments:
+  x: Integer vector of qc_flag values.
+returns: A factor with levels good (1), not checked (0), missing (9), other (any other code) and no flag (NA), always in that order.
+---
+kind: function
+name: qc_summary
+exported: true
+signature: qc_summary(data)
+arguments:
+  data: A data frame or lazy dplyr table with a qc_flag column.
+returns: A data frame with one row per group of \link[=qc_status]{qc_status()} (always all five), and columns status, n (integer) and share (of all rows; NA when there are no rows).
 ---
 kind: function
 name: ib_palette_names
@@ -529,7 +570,7 @@ arguments:
   start_date: Optional start date filter
   stations: Optional vector of station IDs to filter
   threshold: 'Hmax/WaveHeight ratio threshold (default: 2.0)'
-returns: Data frame of rogue wave events with associated conditions.
+returns: Data frame of rogue wave events with associated conditions
 ---
 kind: function
 name: analyze_rogue_statistics
@@ -539,7 +580,7 @@ arguments:
   con: DBI connection to DuckDB database
   min_wave_height: 'Minimum significant wave height (default: 2m)'
   threshold: 'Hmax/WaveHeight ratio threshold (default: 2.0)'
-returns: List containing rogue wave statistics by station and overall.
+returns: List containing rogue wave statistics by station and overall
 ---
 kind: function
 name: calculate_wave_steepness
@@ -581,53 +622,6 @@ arguments:
   station_info: Optional data frame from \link[=get_station_info]{get_station_info()}.
   station_pairs: Optional list of character vectors, each of length 2, specifying directed pairs c(source, receiver).
 returns: 'List with: Data frame with columns: station1, station2, distance_km, theoretical_lag_hrs, n_rogue_s1, n_rogue_s2, co_occurrence_count, co_occurrence_rate, marginal_rate, perm_mean_rate, p_value, h3_significant (logical), h3_verdict.'
----
-kind: function
-name: station_area
-exported: true
-signature: station_area(lat, lon)
-arguments:
-  lat, lon: Decimal degrees (west negative).
-returns: Character vector such as "North-west of Ireland".
----
-kind: function
-name: get_station_reference
-exported: true
-signature: get_station_reference()
-returns: Data frame with columns station_id, location, location_ndbc, lat, lon, depth_m, depth_ndbc_m, depth_status, ndbc_position_offset_km, ndbc_lat, ndbc_lon, position_source, depth_source, depth_ndbc_source, location_source, fetched.
----
-kind: function
-name: station_depth_category
-exported: true
-signature: station_depth_category(depth_m)
-arguments:
-  depth_m: Numeric vector of water depths in metres.
-returns: Character vector of category labels.
----
-kind: function
-name: write_station_snapshot
-exported: true
-signature: write_station_snapshot(path = file.path("inst", "extdata", "station_snapshot.csv"))
-arguments:
-  path: Output CSV path.
-returns: The snapshot data frame, invisibly.
----
-kind: function
-name: check_station_drift
-exported: true
-signature: check_station_drift(fetch = fetch_erddap_station_positions,tolerance_km = 1)
-arguments:
-  fetch: 'Function returning a data frame with station_id, lat, lon (default: live ERDDAP).'
-  tolerance_km: Largest difference still counted as a match (default 1).
-returns: List with overall (one of the three outcomes) and stations, a data frame of station_id, status, difference_km.
----
-kind: function
-name: station_depth_caveat
-exported: true
-signature: station_depth_caveat(ref = get_station_reference())
-arguments:
-  ref: Data frame from \link[=get_station_reference]{get_station_reference()}.
-returns: Character string.
 ---
 kind: function
 name: run_api
@@ -763,10 +757,10 @@ name: calculate_annual_trends
 exported: true
 signature: calculate_annual_trends(data,variable = "wave_height",time_col = "time")
 arguments:
-  data: Data frame with hourly time and value columns, and station_id when there is more than one station
+  data: Data frame with time and value columns
   time_col: 'Name of the time column (default: "time")'
   variable: 'Name of the variable (default: "wave_height")'
-returns: 'List with: annual_stats: mean, max, etc.'
+returns: 'List with: annual_stats: annual mean, max, etc.'
 ---
 kind: function
 name: detect_anomalies
@@ -794,10 +788,10 @@ name: mann_kendall_test
 exported: true
 signature: mann_kendall_test(data, variable = "wave_height", time_col = "time")
 arguments:
-  data: Data frame with hourly time and value columns, and station_id when there is more than one station
+  data: Data frame with time and value columns
   time_col: 'Name of the time column (default: "time")'
   variable: 'Name of the variable (default: "wave_height")'
-returns: 'List with tau, p_value, n_years and trend_direction: "increasing" or "decreasing" only when there are at least 10 whole years and p < 0.05, "insufficient data" (with NA tau and p) below 3 whole years, otherwise "not established", which does not mean that there is no trend.'
+returns: List with tau, p_value, and trend_direction ("increasing", "decreasing", or "no trend").
 ---
 kind: function
 name: compute_acf_summary
@@ -825,13 +819,7 @@ exported: true
 signature: knots_to_beaufort(wind_speed_kn)
 arguments:
   wind_speed_kn: Numeric vector of wind speeds in knots.
-returns: Integer vector of Beaufort numbers (0-12); NA where the speed is missing.
----
-kind: function
-name: beaufort_scale_table
-exported: true
-signature: beaufort_scale_table()
-returns: Data frame with columns Beaufort, Description, Wind speed (kn) and Sea state.
+returns: Integer vector of Beaufort numbers (0-12).
 ---
 kind: function
 name: beaufort_to_description
@@ -914,8 +902,8 @@ exported: true
 signature: detect_storm_events(forecasts, threshold_knots = NULL,use_gusts = FALSE)
 arguments:
   forecasts: Tibble from \link[=fetch_all_forecasts]{fetch_all_forecasts()} or \link[=fetch_open_meteo_forecast]{fetch_open_meteo_forecast()}.
-  threshold_knots: Numeric threshold in knots (default NULL, uses the env var or the package default, 48).
-  use_gusts: Logical; if TRUE, also flag rows where gusts reach the threshold.
+  threshold_knots: Numeric threshold in knots (default NULL, uses env var or 41).
+  use_gusts: Logical; if TRUE, also flag rows where gusts exceed threshold.
 returns: 'Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn, beaufort, description, is_gust_driven.'
 ---
 kind: function
@@ -929,13 +917,13 @@ returns: Character vector of warning lines, or NULL if unavailable.
 kind: function
 name: create_storm_alert_email
 exported: true
-signature: create_storm_alert_email(storm_events,station_info = get_station_info(),all_forecasts = NULL,threshold_knots = NULL,met_warnings = NULL,forecast_rogue_summary = NULL)
+signature: create_storm_alert_email(storm_events,station_info = get_station_info(),all_forecasts = NULL,threshold_knots = 41,met_warnings = NULL,forecast_rogue_summary = NULL)
 arguments:
   all_forecasts: Full forecast tibble from \link[=fetch_all_forecasts]{fetch_all_forecasts()} for all stations (used to show context for calm stations).
   met_warnings: Character vector from \link[=fetch_met_eireann_warnings]{fetch_met_eireann_warnings()}, or NULL.
   station_info: Data frame from \link[=get_station_info]{get_station_info()} (default).
   storm_events: Tibble from \link[=detect_storm_events]{detect_storm_events()} (above-threshold events).
-  threshold_knots: 'Numeric threshold used for triggering (default NULL: the same resolution as \link[=detect_storm_events]{detect_storm_events()}).'
+  threshold_knots: Numeric threshold used for triggering (default 41).
 returns: A blastula email object.
 ---
 kind: function
@@ -946,7 +934,7 @@ arguments:
   dry_run: Logical; if TRUE, saves HTML preview to tempdir instead of sending.
   recipient: Email recipient (default from GMAIL_USERNAME env var).
   sender: Email sender (default from GMAIL_USERNAME env var).
-  threshold_knots: Numeric threshold in knots (default NULL, uses the env var or the package default, 48).
+  threshold_knots: Numeric threshold in knots (default NULL, uses env var or 41).
 returns: 'List with: status ("sent", "no_storms", "preview", "error"), n_storms, stations_affected, preview_file (if dry_run), error (if failed).'
 ---
 kind: function
@@ -1063,7 +1051,7 @@ signature: query_buoy_data(con,stations = NULL,start_date = NULL,end_date = NULL
 arguments:
   con: DBI connection object
   end_date: End date for query
-  qc_filter: 'Logical, filter for good quality data only (default: TRUE)'
+  qc_filter: 'Logical, keep only usable observations (default: TRUE): quality flag 0 (not checked) or 1 (good); flag 9 (missing) and NA are dropped.'
   start_date: Start date for query
   stations: 'Character vector of station IDs (default: all)'
   variables: Character vector of variables to return
@@ -1082,6 +1070,14 @@ signature: get_variable_docs(variable = NULL)
 arguments:
   variable: Character string specifying the variable name
 returns: List containing detailed documentation
+---
+kind: function
+name: compute_data_version
+exported: true
+signature: compute_data_version(db_path = "inst/extdata/irish_buoys.duckdb")
+arguments:
+  db_path: Path to the DuckDB database file.
+returns: A data frame with one row per station and columns station_id, n_rows (integer) and newest (newest observation time as an ISO 8601 UTC string, NA when a station has no time).
 ---
 kind: function
 name: prepare_wave_features
@@ -1148,30 +1144,6 @@ signature: compute_calibration(predictions)
 arguments:
   predictions: Tibble from read_predictions()
 returns: 'List with: brier_score, accuracy, calibration_by_bucket, rolling_brier, n_total, n_resolved'
----
-kind: function
-name: flag_wave_faults
-exported: true
-signature: flag_wave_faults(data)
-arguments:
-  data: Data frame with time (POSIXct), station_id, wave_height (Hs, m) and hmax (m).
-returns: 'data with two columns added, in the original row order: wave_fault (logical, TRUE for a row in an episode) and wave_fault_reason (the first test a row fails, one of "ratio", "hmax_zero", "hmax_below_hs", "hs_stuck", or "episode" for a row that is only between or next to symptom rows; NA when not flagged).'
----
-kind: function
-name: mask_faulty_hmax
-exported: true
-signature: mask_faulty_hmax(data)
-arguments:
-  data: Data frame with time (POSIXct), station_id, wave_height (Hs, m) and hmax (m).
-returns: data with wave_fault, wave_fault_reason and hmax_raw added and hmax set to NA where wave_fault is TRUE.
----
-kind: function
-name: summarise_wave_faults
-exported: true
-signature: summarise_wave_faults(flagged)
-arguments:
-  flagged: Output of \link[=flag_wave_faults]{flag_wave_faults()} or \link[=mask_faulty_hmax]{mask_faulty_hmax()}.
-returns: Data frame with station_id, n_rows, n_fault (rows in an episode), n_episode_only (rows flagged only for lying between or next to symptom rows) and share_fault.
 ---
 kind: function
 name: incremental_update
@@ -1263,7 +1235,7 @@ exported: true
 signature: analyze_gust_factor(data, min_wind_speed = 5)
 arguments:
   data: Data frame with gust and wind_speed columns
-  min_wind_speed: 'Minimum sustained wind speed to consider in knots, the unit of the buoy wind speed (default: 5 kn)'
+  min_wind_speed: 'Minimum sustained wind speed to consider (default: 5 m/s)'
 returns: 'List with: summary: summary statistics of gust factor extreme_gusts: observations with high gust...'
 ---
 kind: function
@@ -1342,9 +1314,10 @@ returns: A list with _meta and data fields suitable for jsonlite::toJSON().
 kind: function
 name: generate_api_status
 exported: true
-signature: generate_api_status(dashboard_stats)
+signature: generate_api_status(dashboard_stats, parquet_newest = NA_character_)
 arguments:
   dashboard_stats: List, output from the dashboard_stats target containing station (tibble) and overall (list) elements.
+  parquet_newest: Newest observation time inside the bulk Parquet, as ISO 8601 UTC text ("2026-12-23T12:00:00Z"), published as data.parquet_newest.
 returns: A list with _meta and data fields.
 ---
 kind: function
@@ -1352,8 +1325,9 @@ name: generate_api_trends
 exported: true
 signature: generate_api_trends(mann_kendall_per_station,annual_trends_wave,annual_trends_wind)
 arguments:
-  annual_trends_wave, annual_trends_wind: Lists from \link[=calculate_annual_trends]{calculate_annual_trends()}.
-  mann_kendall_per_station: Named list of per-station results of \link[=mann_kendall_test]{mann_kendall_test()}.
+  annual_trends_wave: List with annual_stats, trend_per_decade, p_value, r_squared.
+  annual_trends_wind: Same structure as annual_trends_wave.
+  mann_kendall_per_station: Named list of per-station Mann-Kendall results.
 returns: A list with _meta and data fields.
 ---
 kind: function

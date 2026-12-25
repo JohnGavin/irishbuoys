@@ -345,7 +345,10 @@ log_update <- function(con, start_date, end_date, records_added, stations, notes
 #' @param start_date Start date for query
 #' @param end_date End date for query
 #' @param variables Character vector of variables to return
-#' @param qc_filter Logical, filter for good quality data only (default: TRUE)
+#' @param qc_filter Logical, keep only usable observations (default: TRUE):
+#'   quality flag 0 (not checked) or 1 (good); flag 9 (missing) and `NA` are
+#'   dropped. See [qc_is_usable()]. The provider delivers flag 0 on every row,
+#'   so requiring flag 1 would return nothing.
 #'
 #' @return Data frame with query results
 #'
@@ -387,7 +390,7 @@ query_buoy_data <- function(
   }
 
   if (qc_filter) {
-    tbl_ref <- tbl_ref |> dplyr::filter(.data$qc_flag == 1L)
+    tbl_ref <- qc_filter_usable(tbl_ref)
   }
 
   # Select specific variables if requested

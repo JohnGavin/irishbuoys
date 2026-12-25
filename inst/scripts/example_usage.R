@@ -49,7 +49,7 @@ wave_stats <- query_buoy_data(
       MAX(wave_height) as max_wave_height,
       AVG(wave_period) as avg_wave_period
     FROM buoy_data
-    WHERE qc_flag = 1
+    WHERE qc_flag IN (0, 1)
       AND time >= CURRENT_DATE - INTERVAL '7 days'
     GROUP BY station_id
     ORDER BY station_id
@@ -71,7 +71,7 @@ rogue_waves <- query_buoy_data(
     FROM buoy_data
     WHERE hmax > 2 * wave_height
       AND wave_height > 2
-      AND qc_flag = 1
+      AND qc_flag IN (0, 1)
       AND time >= CURRENT_DATE - INTERVAL '30 days'
     ORDER BY height_ratio DESC
     LIMIT 10

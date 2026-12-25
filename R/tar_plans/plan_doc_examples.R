@@ -181,7 +181,7 @@ plan_doc_examples <- list(
       force(src_database)
       c(
         "# Check QC flag distribution by station FIRST",
-        "# qc_flag: 0=unknown, 1=good, 9=missing",
+        "# qc_flag: 0=unknown (not checked), 1=good, 9=missing; usable rows are 0 or 1",
         'qc_tally <- tbl(con, "buoy_data") |>',
         "  group_by(station_id, qc_flag) |>",
         '  summarise(n = n(), .groups = "drop") |>',
@@ -198,13 +198,13 @@ plan_doc_examples <- list(
     {
       force(src_database)
       c(
-        "# Query wave data (qc_filter=FALSE returns all data; TRUE filters for qc_flag==1)",
+        "# Query wave data (qc_filter = FALSE returns all rows; TRUE keeps usable rows: flag 0 or 1)",
         "wave_data <- query_buoy_data(",
         "  con,",
         '  stations = c("M3", "M4"),',
         '  variables = c("time", "station_id", "wave_height", "wave_period"),',
         '  start_date = "2024-01-01",',
-        "  qc_filter = FALSE  # Set TRUE to filter for qc_flag==1 only",
+        "  qc_filter = FALSE  # TRUE drops flag 9 (missing) and NA",
         ")"
       )
     }
@@ -225,7 +225,7 @@ plan_doc_examples <- list(
         "    FROM buoy_data",
         "    WHERE hmax > 2 * wave_height",
         "      AND wave_height > 0",
-        "      AND qc_flag = 1",
+        "      AND qc_flag IN (0, 1)  -- usable: not checked or good",
         "    ORDER BY hmax DESC",
         "    LIMIT 10",
         '  "',
@@ -252,9 +252,9 @@ plan_doc_examples <- list(
         'extreme_waves_tidy <- tbl(con, "buoy_data") |>',
         "  filter(",
         "    hmax > 2 * wave_height,",
-        "    wave_height > 0,",
-        "    qc_flag == 1",
+        "    wave_height > 0",
         "  ) |>",
+        "  qc_filter_usable() |>  # flag 0 (not checked) or 1 (good); drops 9 and NA",
         "  select(station_id, time, wave_height, hmax) |>",
         "  arrange(desc(hmax)) |>",
         "  head(10) |>",

@@ -16,7 +16,8 @@ generate_weekly_summary(
 
 \item{lookback_days}{Number of days to analyze (default: 7)}
 
-\item{qc_filter}{QC flag filter: 1 = good only, 0 = include unverified, NULL = no filter}
+\item{qc_filter}{QC flag filter: \code{1} = flag 1 (good) only, \code{0} = flag 0 (not
+checked) only, \code{NULL} (default) = usable rows, i.e. flag 0 or 1 (\code{\link[=qc_is_usable]{qc_is_usable()}}).}
 
 \item{update_result}{Optional result from incremental_update() containing ingestion stats}
 }

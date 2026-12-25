@@ -16,6 +16,7 @@ plan_dashboard <- list(
   targets::tar_target(
     dashboard_buoy_data,
     {
+      force(data_version) # rebuild when the database content changes
       # Reference data_update to create targets DAG dependency
       data_update
 

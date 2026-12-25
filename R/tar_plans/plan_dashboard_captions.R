@@ -9,6 +9,7 @@ plan_dashboard_captions <- list(
   targets::tar_target(
     caption_wave_stats,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -35,6 +36,7 @@ plan_dashboard_captions <- list(
   targets::tar_target(
     caption_max_wave_ts,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -59,6 +61,7 @@ plan_dashboard_captions <- list(
   targets::tar_target(
     caption_signif_wave_ts,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -82,6 +85,7 @@ plan_dashboard_captions <- list(
   targets::tar_target(
     caption_wind_ts,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -150,6 +154,7 @@ plan_dashboard_captions <- list(
   targets::tar_target(
     dataset_date_range,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 

@@ -197,9 +197,9 @@ generate_api_latest <- function(
 
 
   # Use window function (row_number) which DuckDB translates natively
-  # Include qc_flag 0 (unchecked) and 1 (good) — ERDDAP data arrives as flag 0
+  # Usable = qc_flag 0 (not checked) or 1 (good): ERDDAP data arrives as flag 0
   result <- buoy_tbl(con) |>
-    dplyr::filter(.data$qc_flag %in% c(0L, 1L)) |>
+    qc_filter_usable() |>
     dplyr::group_by(.data$station_id) |>
     dplyr::arrange(dplyr::desc(.data$time), .by_group = TRUE) |>
     dplyr::mutate(rn = dplyr::row_number()) |>
@@ -274,12 +274,16 @@ generate_api_sources <- function(update_frequency = NULL) {
 #'
 #' @param dashboard_stats List, output from the `dashboard_stats` target
 #'   containing `station` (tibble) and `overall` (list) elements.
+#' @param parquet_newest Newest observation time inside the bulk Parquet, as
+#'   ISO 8601 UTC text (`"2026-12-23T12:00:00Z"`), published as
+#'   `data.parquet_newest`. `NA` (written as `null`) when it is not known; a
+#'   reader must then treat the Parquet's age as unknown, never as fresh.
 #'
 #' @return A list with `_meta` and `data` fields.
 #'
 #' @family api
 #' @export
-generate_api_status <- function(dashboard_stats) {
+generate_api_status <- function(dashboard_stats, parquet_newest = NA_character_) {
   station_df <- dashboard_stats$station
   overall <- dashboard_stats$overall
 
@@ -302,6 +306,7 @@ generate_api_status <- function(dashboard_stats) {
       n_stations = nrow(station_df),
       total_records = overall$total_records,
       date_range = as.character(overall$date_range),
+      parquet_newest = parquet_newest,
       stations = stations_list
     ),
     endpoint = "status",

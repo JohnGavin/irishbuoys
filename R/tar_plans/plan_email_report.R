@@ -9,6 +9,7 @@ plan_email_report <- list(
     email_summary_data,
     {
       station_snapshot_file  # the station list comes from this file
+      force(data_version) # explicit: this target reads the database
       generate_weekly_summary(
         db_path = "inst/extdata/irish_buoys.duckdb",
         lookback_days = 7,
@@ -58,8 +59,8 @@ plan_email_report <- list(
         return(list(status = "blocked_stale", reason = gate, time = Sys.time()))
       }
 
-      gmail_user <- Sys.getenv("GMAIL_USERNAME")
-      gmail_pass <- Sys.getenv("GMAIL_APP_PASSWORD")
+      gmail_user <- ib_gmail_user() # "" in a dry run, so only a preview is saved
+      gmail_pass <- ib_gmail_pass()
 
       subject <- paste0(
         "Irish Buoy Network Weekly Report - ",

@@ -241,14 +241,16 @@ test_that("query_buoy_data qc_filter=FALSE returns all records", {
     time = as.POSIXct(c("2024-01-01 00:00", "2024-01-01 01:00", "2024-01-01 02:00")),
     station_id = c("M2", "M2", "M2"),
     wave_height = c(2.5, 3.0, 1.0),
-    qc_flag = c(1L, 0L, 1L),
+    qc_flag = c(1L, 9L, 0L),
     stringsAsFactors = FALSE
   )
   load_to_duckdb(data, con, update_metadata = FALSE)
 
-  # With qc_filter (default TRUE) - should exclude qc_flag=0
+  # With qc_filter (default TRUE): usable = flag 0 (not checked) or 1 (good);
+  # flag 9 (missing) is dropped
   filtered <- query_buoy_data(con, qc_filter = TRUE)
   expect_equal(nrow(filtered), 2)
+  expect_setequal(filtered$qc_flag, c(1L, 0L))
 
   # Without qc_filter - should return all 3
   all_data <- query_buoy_data(con, qc_filter = FALSE)

@@ -1,0 +1,52 @@
+name: R tests
+
+# Runs the package test suite (devtools::test()) on every pull request.
+# Before this file existed no workflow ran the R tests, so a PR could change
+# the pipeline or the helpers without any test being run.
+#
+# Deliberately minimal:
+#   - read-only token (contents: read), and no secrets are read anywhere in
+#     this file (the binary cache is used read-only, with no authToken);
+#   - pull_request, never pull_request_target, so code from a fork runs
+#     without access to this repository's secrets;
+#   - same Nix and Cachix setup, pinned the same way, as the other workflows.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  r-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+        with:
+          logger: pretty
+          log-directives: nix_installer=trace
+          backtrace: full
+
+      - name: Setup Cachix (rstats-on-nix + johngavin)
+        uses: cachix/cachix-action@v15
+        with:
+          name: rstats-on-nix
+          extraPullNames: johngavin
+
+      - name: Build development environment
+        run: nix-build default.nix -A shell --no-out-link
+
+      - name: Run R tests
+        run: |
+          nix-shell default.nix -A shell --run "Rscript -e '
+            devtools::test(stop_on_failure = TRUE)
+          '"
