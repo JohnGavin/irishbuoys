@@ -23,6 +23,11 @@ on:
   schedule:
     - cron: '0 6 */2 * *'  # Every 2nd day (odd days of month) at 06:00 UTC
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run: build everything (the site is kept as an artifact) but send no email, commit and push nothing, and deploy nothing. Always on when the ref is not main.'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -30,6 +35,37 @@ permissions:
   id-token: write
 
 jobs:
+  # ── Dry-run switch (the ONE place it is computed) ────────
+  # dry_run is "true" whenever the ref is not main OR the input asks for it.
+  # Every step with an outside effect (email, git commit/push, Hugging Face,
+  # Pages deploy) runs only when this value is exactly 'false', so an empty or
+  # unknown value, or a failed job, is a dry run (fail safe).
+  mode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      dry_run: ${{ steps.mode.outputs.dry_run }}
+    steps:
+      - name: Decide dry run
+        id: mode
+        env:
+          REF: ${{ github.ref }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+        run: |
+          dry=true
+          if [ "${REF:-}" = "refs/heads/main" ]; then
+            case "${DRY_RUN_INPUT:-}" in
+              "" | false) dry=false ;;  # scheduled run, or dispatch without the box ticked
+              *) dry=true ;;            # true, or a value nobody planned for
+            esac
+          fi
+          echo "dry_run=$dry" >> "$GITHUB_OUTPUT"
+          echo "ref=${REF:-<empty>} input=${DRY_RUN_INPUT:-<empty>} => dry_run=$dry"
+          if [ "$dry" = "true" ]; then
+            echo "### Dry run" >> "$GITHUB_STEP_SUMMARY"
+            echo "No email, no commit or push, no Hugging Face upload, no deploy. The built site is kept as the 'site' artifact." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   # ── Upstream Probe ───────────────────────────────────────
   # Distinguishes an ERDDAP outage (upstream, not our bug) from a real
   # pipeline failure. Probes with bounded retry (3 attempts, 30s/60s backoff,
@@ -68,12 +104,14 @@ jobs:
   # Runs on: 6-hourly schedule, storm-alert dispatch, or manual trigger.
   # Skipped (not failed) when probe-erddap reports an upstream outage.
   update-data:
-    needs: probe-erddap
+    needs: [probe-erddap, mode]
     if: needs.probe-erddap.outputs.erddap_up == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120  # runs routinely take 79-89 min; 90 was too tight (#89)
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      # Read by R/dry_run.R. Anything but exactly 'false' is a dry run.
+      IRISHBUOYS_DRY_RUN: ${{ needs.mode.outputs.dry_run == 'false' && 'false' || 'true' }}
 
     steps:
       # ── Checkout & Environment ──────────────────────────────
@@ -200,29 +238,27 @@ jobs:
             cat(\"tar_validate() PASSED\\n\")
           '"
 
-      - name: Run pipeline (data update + analysis)
+      # Two steps run the same script (scripts/tar_make_pipeline.R). The dry-run
+      # step never references a secret; only the live step gets the Gmail ones.
+      - name: Run pipeline (dry run, no secrets)
+        if: needs.mode.outputs.dry_run != 'false'
         env:
+          IRISHBUOYS_DRY_RUN: 'true'
+          LOOKBACK_HOURS: '168'
+        run: |
+          echo "::notice::Update trigger: ${{ github.event_name }} (dry run: no email can be sent)"
+          nix-shell default.nix -A shell --run "Rscript scripts/tar_make_pipeline.R"
+
+      - name: Run pipeline (live)
+        if: needs.mode.outputs.dry_run == 'false'
+        env:
+          IRISHBUOYS_DRY_RUN: 'false'
           GMAIL_USERNAME: ${{ secrets.GMAIL_USERNAME }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           LOOKBACK_HOURS: '168'
         run: |
           echo "::notice::Update trigger: ${{ github.event_name }}"
-          nix-shell default.nix -A shell --run "Rscript -e '
-            targets::tar_config_set(store = \"_targets\")
-            # Exclude slow/dev-only targets from data pipeline:
-            # - vignette_*: rendered separately below
-            # - qa_*: covr takes 50+ min; QA runs in R-CMD-check
-            # - pkgctx_*: builds Rust tool from source (~20 min); dev-only
-            # - pkgdown_*: pkgdown::build_site() calls quarto render on all
-            #   vignettes internally, which fails in CI. Vignettes are rendered
-            #   explicitly in the next step instead.
-            targets::tar_make(
-              names = !tidyselect::starts_with(\"vignette_\") &
-                      !tidyselect::starts_with(\"qa_\") &
-                      !tidyselect::starts_with(\"pkgctx_\") &
-                      !tidyselect::starts_with(\"pkgdown_\")
-            )
-          '"
+          nix-shell default.nix -A shell --run "Rscript scripts/tar_make_pipeline.R"
 
       # ── Verify Data Freshness ─────────────────────────────────
       # Fail-fast: abort before committing or deploying if data is stale.
@@ -393,6 +429,7 @@ jobs:
       # ── Commit Rendered Outputs to main ─────────────────────
 
       - name: Commit rendered outputs to main
+        if: needs.mode.outputs.dry_run == 'false'
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
@@ -409,7 +446,7 @@ jobs:
       # Uses git clone + git-lfs push (NOT REST API)
 
       - name: Push Parquet to HuggingFace
-        if: env.HF_TOKEN != ''
+        if: needs.mode.outputs.dry_run == 'false' && env.HF_TOKEN != ''
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
@@ -479,8 +516,8 @@ jobs:
   # so we deploy pages directly from this workflow instead of relying on
   # deploy-dashboard.yml to detect the docs/ push.
   deploy-pages:
-    needs: update-data
-    if: success()
+    needs: [update-data, mode]
+    if: success() && needs.mode.outputs.dry_run == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment:

@@ -61,8 +61,8 @@ plan_storm_alert <- list(
         forecast_rogue_summary = forecast_rogue_summary
       )
 
-      gmail_user <- Sys.getenv("GMAIL_USERNAME")
-      gmail_pass <- Sys.getenv("GMAIL_APP_PASSWORD")
+      gmail_user <- ib_gmail_user() # "" in a dry run, so only a preview is saved
+      gmail_pass <- ib_gmail_pass()
 
       subject <- paste0(
         "STORM ALERT: Beaufort ", max(storm_events$beaufort),
