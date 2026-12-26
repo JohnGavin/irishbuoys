@@ -3,7 +3,7 @@
 #   email-alert   a small job with issues: write runs scripts/email_alert.sh
 # The script runs here for real, with a fake `gh` first on PATH.
 
-run_email_alert <- function(status, reason = "r", open_issue = FALSE) {
+run_email_alert <- function(status, reason = "r", open_issue = FALSE, recorded = "true") {
   skip_on_os("windows")
   if (!nzchar(Sys.which("jq"))) skip("jq is not installed")
   script <- testthat::test_path("..", "..", "scripts", "email_alert.sh")
@@ -34,7 +34,7 @@ run_email_alert <- function(status, reason = "r", open_issue = FALSE) {
     PATH = paste0(bin, ":", Sys.getenv("PATH")), RUNNER_TEMP = bin,
     GITHUB_REPOSITORY = "o/r", GITHUB_SERVER_URL = "https://example.org", GITHUB_RUN_ID = "1",
     GITHUB_STEP_SUMMARY = file.path(bin, "summary.md"),
-    EMAIL_STATUS = status, EMAIL_REASON = reason
+    EMAIL_STATUS = status, EMAIL_REASON = reason, EMAIL_RECORDED = recorded
   ), suppressWarnings(system2("bash", shQuote(normalizePath(script)), stdout = TRUE, stderr = TRUE)))
   list(
     exit = attr(out, "status") %||% 0L, out = out,
@@ -44,7 +44,7 @@ run_email_alert <- function(status, reason = "r", open_issue = FALSE) {
 }
 
 test_that("a refused, failed, missing or unknown email raises an error and an issue", {
-  for (status in c("blocked_stale", "error", "preview", "not_run", "unknown", "", "banana")) {
+  for (status in c("held_unknown", "blocked_stale", "error", "preview", "not_run", "unknown", "", "banana")) {
     res <- run_email_alert(status)
     expect_equal(res$exit, 0L, info = status)
     expect_true(any(grepl("^::error", res$out)), info = status)
@@ -66,6 +66,28 @@ test_that("a sent email closes the open issue and raises nothing", {
   expect_true(any(grepl("^issue close 7", res$calls)))
   expect_false(any(grepl("::error", res$out, fixed = TRUE)))
   expect_false(any(grepl("^issue create", run_email_alert("sent")$calls)))
+})
+
+test_that("a week without an email neither opens nor closes the issue", {
+  for (open in c(TRUE, FALSE)) {
+    res <- run_email_alert("not_due", "the last one was sent on 2026-12-20", open_issue = open)
+    expect_equal(res$exit, 0L)
+    expect_equal(res$calls, character()) # gh is not called at all
+    expect_false(any(grepl("::error", res$out, fixed = TRUE)))
+    expect_true(any(grepl("^::notice.*not due.*2026-12-20", res$out)))
+  }
+})
+
+test_that("a sent email that could not be recorded is reported and does not close the issue", {
+  for (recorded in c("false", "")) {
+    res <- run_email_alert("sent", recorded = recorded, open_issue = TRUE)
+    expect_equal(res$exit, 0L)
+    expect_false(any(grepl("^issue close", res$calls)))
+    expect_true(any(grepl("^issue comment 7", res$calls)))
+    expect_true(any(grepl("second", res$body, fixed = TRUE)))
+  }
+  created <- grep("^issue create", run_email_alert("sent", recorded = "false")$calls, value = TRUE)
+  expect_match(created, "sent but not recorded", fixed = TRUE)
 })
 
 # ---- the wiring ----

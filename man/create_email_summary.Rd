@@ -13,5 +13,6 @@ create_email_summary(summary)
 blastula email object
 }
 \description{
-Formats the weekly summary as an HTML email using blastula.
+Formats the weekly summary as an HTML email using blastula. The email is
+sent at most once every 7 days, by the first data update after it is due, and covers the 7 days before the day it is sent.
 }

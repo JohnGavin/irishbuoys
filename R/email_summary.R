@@ -365,41 +365,57 @@ email_freshness <- function(ingestion_stats, max_stale_hours = 96) {
   )
 }
 
-#' Was the Weekly Email Sent in This Run?
+#' What Happened to the Weekly Email in This Run?
 #'
 #' Reads the value of the pipeline target `email_sent`. The result goes into a
 #' public issue, so the mail server's own message, which can name the account,
 #' is not repeated.
 #'
 #' @param result Value of `email_sent`, or anything else if it could not be read.
-#' @param now Current time.
-#' @return List with `status` and `reason` (one line). `"sent"` is the only good
-#'   status. The others are `"blocked_stale"`, `"error"` (the send failed),
-#'   `"preview"` (no credentials), `"not_run"` (the result is more than a day
-#'   old, so from an earlier run) and `"unknown"`.
+#' @return List with `status`, `reason` (one line) and `sent_on` (the UTC day of
+#'   the send, to be recorded; empty unless the status is `"sent"`). Two statuses
+#'   are good: `"sent"`, and `"not_due"` (the last email is less than a week
+#'   old), which is also given when the pipeline did not get as far as the email
+#'   in such a week. The others are `"held_unknown"` (the day of the last email
+#'   could not be read), `"blocked_stale"`, `"error"` (the send failed),
+#'   `"preview"` (no credentials), `"not_run"` (the result is from an earlier
+#'   run) and `"unknown"`.
 #' @noRd
-email_delivery_status <- function(result, now = Sys.time()) {
-  known <- c("sent", "blocked_stale", "error", "preview")
+email_delivery_status <- function(result) {
+  known <- c("sent", "not_due", "held_unknown", "blocked_stale", "error", "preview")
   status <- if (is.list(result)) result$status
   if (!is.character(status) || length(status) != 1L || !status %in% known) {
-    return(list(status = "unknown", reason = "the email status could not be read"))
-  }
-  time <- result$time
-  this_run <- inherits(time, "POSIXct") && length(time) == 1L && !is.na(time) &&
-    difftime(now, time, units = "hours") < 24
-  if (status == "sent" && !this_run) {
+    status <- "unknown"
+  } else if (!identical(result$run, weekly_email_run_id())) {
     status <- "not_run"
+  }
+  sent_on <- ""
+  if (status == "sent") {
+    time <- result$time
+    if (inherits(time, "POSIXct") && length(time) == 1L && !is.na(time)) {
+      sent_on <- format(time, "%Y-%m-%d", tz = "UTC")
+    } else {
+      status <- "unknown"
+    }
+  }
+  # No result of this run: if no email was due, none was missed
+  due <- weekly_email_due()
+  if (status %in% c("not_run", "unknown") && due$verdict == "not_due") {
+    return(list(status = "not_due", reason = due$reason, sent_on = ""))
   }
   reason <- switch(
     status,
     sent = "sent",
+    not_due = ,
+    held_unknown = ,
     blocked_stale = as.character(result$reason),
     error = "the mail server refused the message or could not be reached; the run log has the error",
     preview = "no mail credentials were available, so only a preview was saved",
-    not_run = "the last recorded send is from an earlier run"
+    not_run = "the pipeline did not get as far as the email in this run",
+    unknown = "the email status could not be read"
   )
   reason <- trimws(gsub("[[:space:]]+", " ", paste(cli::ansi_strip(reason), collapse = " ")))
-  list(status = status, reason = reason)
+  list(status = status, reason = reason, sent_on = sent_on)
 }
 
 #' Validate Email Data Freshness
@@ -796,7 +812,8 @@ generate_weekly_summary <- function(
 #' Create HTML Email Summary
 #'
 #' @description
-#' Formats the weekly summary as an HTML email using blastula.
+#' Formats the weekly summary as an HTML email using blastula. The email is
+#' `r weekly_email_rule_text()`.
 #'
 #' @param summary Summary object from generate_weekly_summary()
 #'
@@ -1072,6 +1089,7 @@ create_email_summary <- function(summary) {
     "<h1>Irish Weather Buoy Network - Weekly Summary</h1>",
     "<p><strong>Report Period:</strong> ",
     summary$period$start, " to ", summary$period$end, "</p>",
+    "<p><small>This email is ", weekly_email_rule_text(), ".</small></p>",
 
     "<details open>",
     "<summary style='cursor:pointer;font-size:1.3em;font-weight:bold;'>", email_link("Data Ingestion This Week", "ingestion"), "</summary>",
@@ -1161,7 +1179,8 @@ create_email_summary <- function(summary) {
 #' Main function to generate summary and send via email.
 #' Requires GMAIL_USERNAME and GMAIL_APP_PASSWORD environment variables.
 #' Stops with an error, and sends nothing, when the data is too old
-#' (see [validate_email_freshness()]).
+#' (see [validate_email_freshness()]). It sends at every call: the limit of one
+#' email a week is applied by the pipeline (`data-update.yml`), not here.
 #'
 #' @param recipient Email recipient (default from GMAIL_USERNAME env var)
 #' @param sender Email sender (default from GMAIL_USERNAME env var)

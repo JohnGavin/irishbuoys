@@ -2,7 +2,9 @@
 # The real `email_sent` target runs here with a recorder in place of the mail
 # server; the scripts of data-update.yml run on a real targets store.
 
-run_email_target <- function(ages) {
+# `last` is the date of the last weekly email, as data-update.yml reads it
+run_email_target <- function(ages, last = "none") {
+  withr::local_envvar(WEEKLY_EMAIL_LAST_SENT = last)
   suppressWarnings(suppressMessages(eval_target(
     "plan_email_report.R", "plan_email_report", "email_sent",
     list(
@@ -44,6 +46,30 @@ test_that("a mail server that refuses gives the status error, not a failed pipel
   expect_equal(sends(), 1L)
 })
 
+test_that("an email that is not due, or whose last date is unknown, is not sent", {
+  sends <- local_mail_recorder()
+  today <- format(Sys.time(), "%Y-%m-%d", tz = "UTC")
+  res <- run_email_target(rep(10, 5), last = today)
+  expect_equal(res$status, "not_due")
+  # stale data in a week without an email is not a refused email
+  expect_equal(run_email_target(rep(500, 5), last = today)$status, "not_due")
+  for (last in c("unknown", "", "2099-01-01")) {
+    res <- run_email_target(rep(10, 5), last = last)
+    expect_equal(res$status, "held_unknown", info = last)
+    expect_true(nzchar(res$reason))
+  }
+  expect_equal(sends(), 0L)
+})
+
+test_that("a dry run renders the preview whatever the record says, and sends nothing", {
+  sends <- local_mail_recorder()
+  withr::local_envvar(IRISHBUOYS_DRY_RUN = "true")
+  for (last in c("none", "unknown", format(Sys.time(), "%Y-%m-%d", tz = "UTC"))) {
+    expect_equal(run_email_target(rep(10, 5), last = last)$status, "preview", info = last)
+  }
+  expect_equal(sends(), 0L)
+})
+
 # ---- one rule for "stale" ----
 
 test_that("the freshness verdict separates healthy, one silent, most stale and all stale", {
@@ -71,25 +97,40 @@ test_that("the guard refuses exactly when the verdict says so", {
 
 # ---- the status that leaves the pipeline ----
 
-test_that("only an email that was sent in this run counts as sent", {
-  now <- Sys.time()
-  status <- function(x) email_delivery_status(x, now = now)$status
-  expect_equal(status(list(status = "sent", time = now - 600)), "sent")
-  # the target was not run again: an old result is not a new email
-  expect_equal(status(list(status = "sent", time = now - 10 * 86400)), "not_run")
-  expect_equal(status(list(status = "sent")), "not_run")
-  expect_equal(status(list(status = "blocked_stale", reason = "r", time = now)), "blocked_stale")
-  expect_equal(status(list(status = "error", error = "x", time = now)), "error")
-  expect_equal(status(list(status = "preview", time = now)), "preview")
-  for (odd in list(NULL, "sent", list(), list(status = NA), list(status = "banana", time = now))) {
-    expect_equal(status(odd), "unknown")
+test_that("only a result of this run counts, whatever it says", {
+  withr::local_envvar(c(GITHUB_RUN_ID = "77", GITHUB_RUN_ATTEMPT = "2", WEEKLY_EMAIL_LAST_SENT = "none"))
+  now <- as.POSIXct("2026-12-26 23:59:30", tz = "UTC")
+  got <- function(...) email_delivery_status(list(..., reason = "r", time = now, run = "77-2"))
+  expect_equal(got(status = "sent")[c("status", "sent_on")], list(status = "sent", sent_on = "2026-12-26"))
+  for (s in c("not_due", "held_unknown", "blocked_stale", "error", "preview")) {
+    expect_equal(got(status = s)[c("status", "sent_on")], list(status = s, sent_on = ""), info = s)
+    # left in the cache by an earlier run, or by an earlier attempt
+    for (run in list("76-1", "77-1", NULL)) {
+      old <- list(status = s, reason = "r", time = now, run = run)
+      expect_equal(email_delivery_status(old)$status, "not_run", info = s)
+    }
   }
+  expect_equal(email_delivery_status(list(status = "sent", time = now, run = "76-1"))$status, "not_run")
+  # sent, but the day is lost: it cannot be recorded, so it is not called sent
+  expect_equal(email_delivery_status(list(status = "sent", run = "77-2"))$status, "unknown")
+  for (odd in list(NULL, "sent", list(), list(status = NA), list(status = "banana", run = "77-2"))) {
+    expect_equal(email_delivery_status(odd)$status, "unknown")
+  }
+})
+
+test_that("a run that failed before the email in a week without one is 'not_due', not a failure", {
+  withr::local_envvar(c(GITHUB_RUN_ID = "77", WEEKLY_EMAIL_LAST_SENT = format(Sys.time(), "%Y-%m-%d", tz = "UTC")))
+  expect_equal(email_delivery_status(NULL)$status, "not_due")
+  expect_equal(email_delivery_status(list(status = "sent", time = Sys.time(), run = "1-1"))$status, "not_due")
+  withr::local_envvar(WEEKLY_EMAIL_LAST_SENT = "unknown")
+  expect_equal(email_delivery_status(NULL)$status, "unknown")
 })
 
 test_that("the reason is one line and never repeats the mail server's words", {
   now <- Sys.time()
   err <- email_delivery_status(
-    list(status = "error", error = "535 refused for someone@example.org\nline 2", time = now), now
+    list(status = "error", error = "535 refused for someone@example.org\nline 2", time = now,
+         run = weekly_email_run_id())
   )
   expect_no_match(err$reason, "example.org", fixed = TRUE) # goes into a public issue
   local_mail_recorder()
@@ -117,6 +158,7 @@ email_store <- function(sent, stats, env = parent.frame()) {
 }
 
 run_email_script <- function(script, store) {
+  withr::local_envvar(WEEKLY_EMAIL_LAST_SENT = "none")
   path <- testthat::test_path("..", "..", "scripts", script)
   skip_if_not(dir.exists(dirname(path)), "scripts/ is not in this checkout")
   out <- withr::local_tempfile(.local_envir = parent.frame())
@@ -138,16 +180,19 @@ test_that("email_status.R hands the status and reason to the workflow", {
   skip_if_not_installed("targets")
   now <- Sys.time()
   blocked <- run_email_script("email_status.R", email_store(
-    list(status = "blocked_stale", reason = "ALL stations\nhave stale data", time = now),
+    list(status = "blocked_stale", reason = "ALL stations\nhave stale data", time = now,
+         run = weekly_email_run_id()),
     ages_stats(rep(500, 5))
   ))
   expect_equal(blocked$exit, 0L)
-  expect_equal(blocked$outputs, c("status=blocked_stale", "reason=ALL stations have stale data"))
+  expect_equal(blocked$outputs, c("status=blocked_stale", "reason=ALL stations have stale data", "sent_on="))
 
   sent <- run_email_script("email_status.R", email_store(
-    list(status = "sent", to = "someone@example.org", time = now), ages_stats(rep(5, 5))
+    list(status = "sent", to = "someone@example.org", time = now, run = weekly_email_run_id()),
+    ages_stats(rep(5, 5))
   ))
-  expect_equal(sent$outputs[1], "status=sent")
+  expect_equal(sent$outputs[c(1, 3)],
+               c("status=sent", paste0("sent_on=", format(now, "%Y-%m-%d", tz = "UTC"))))
   expect_no_match(paste(c(sent$log, sent$outputs), collapse = " "), "example.org", fixed = TRUE)
 
   none <- run_email_script("email_status.R", withr::local_tempdir())

@@ -1,10 +1,12 @@
 # plan_email_report.R - Weekly email report pipeline
-# Generates and optionally sends weekly summary email via Gmail.
+# Generates the weekly summary email and sends it via Gmail when it is due: at
+# most once in 7 days, whatever the number of runs (R/weekly_email_rule.R).
 # Requires GMAIL_USERNAME and GMAIL_APP_PASSWORD secrets in CI.
 
 plan_email_report <- list(
   # Generate weekly summary data
-  # data_update dependency ensures fresh data before email generation
+  # data_update dependency ensures fresh data before email generation.
+  # Always rebuilt: its period ends yesterday, also when no reading was added.
   targets::tar_target(
     email_summary_data,
     {
@@ -12,10 +14,11 @@ plan_email_report <- list(
       force(data_version) # explicit: this target reads the database
       generate_weekly_summary(
         db_path = "inst/extdata/irish_buoys.duckdb",
-        lookback_days = 7,
+        lookback_days = .weekly_email_days,
         update_result = data_update
       )
-    }
+    },
+    cue = targets::tar_cue(mode = "always")
   ),
 
   # Create HTML email from summary
@@ -30,17 +33,30 @@ plan_email_report <- list(
     )
   ),
 
-  # Send email or save preview
-  # Freshness check HERE (not in email_summary_data) because this target
-
-  # always runs even when email_summary_data is cached from targets-runs.
+  # Send email or save preview.
+  # Always run: whether it is due depends on the day and on the record of the last
+  # email, and a "sent" kept in the cache from an earlier run is not this run's.
   targets::tar_target(
     email_sent,
     {
+      run_id <- weekly_email_run_id()
+
+      # Due? Asked in a live run only: a dry run always renders the preview.
+      if (!ib_dry_run()) {
+        due <- weekly_email_due()
+        if (due$verdict != "due") {
+          cli::cli_alert_info("Weekly email not sent: {due$reason}")
+          return(list(
+            status = if (due$verdict == "not_due") "not_due" else "held_unknown",
+            reason = due$reason, time = Sys.time(), run = run_id
+          ))
+        }
+      }
+
       # Gate: refuse to send stale emails. The gate blocks the email only: a
       # refusal becomes a status here, so the rest of the pipeline and the
       # site still build (irishbuoys#113). scripts/email_status.R passes the
-      # status to the workflow, which reports anything other than "sent".
+      # status to the workflow, which reports it; the email stays due.
       stats <- email_summary_data$ingestion_stats
       gate <- tryCatch(
         {
@@ -51,7 +67,7 @@ plan_email_report <- list(
       )
       if (!is.null(gate)) {
         cli::cli_alert_danger("Email not sent: {gate}")
-        return(list(status = "blocked_stale", reason = gate, time = Sys.time()))
+        return(list(status = "blocked_stale", reason = gate, time = Sys.time(), run = run_id))
       }
 
       gmail_user <- ib_gmail_user() # "" in a dry run, so only a preview is saved
@@ -82,20 +98,24 @@ plan_email_report <- list(
             credentials = creds
           )
           cli::cli_alert_success("Email sent successfully")
-          list(status = "sent", to = gmail_user, time = Sys.time())
+          list(status = "sent", to = gmail_user, time = Sys.time(), run = run_id)
         }, error = function(e) {
           cli::cli_alert_danger("Failed to send email: {e$message}")
           preview_file <- file.path(tempdir(), paste0("email_preview_", Sys.Date(), ".html"))
           writeLines(as.character(email_html), preview_file)
-          list(status = "error", error = e$message, preview = preview_file, time = Sys.time())
+          list(
+            status = "error", error = e$message, preview = preview_file,
+            time = Sys.time(), run = run_id
+          )
         })
       } else {
         cli::cli_alert_info("No Gmail credentials - saving preview")
         preview_file <- file.path(tempdir(), paste0("email_preview_", Sys.Date(), ".html"))
         writeLines(as.character(email_html), preview_file)
         cli::cli_alert_success("Preview saved to {preview_file}")
-        list(status = "preview", preview = preview_file, time = Sys.time())
+        list(status = "preview", preview = preview_file, time = Sys.time(), run = run_id)
       }
-    }
+    },
+    cue = targets::tar_cue(mode = "always")
   )
 )

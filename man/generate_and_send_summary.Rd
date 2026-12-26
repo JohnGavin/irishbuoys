@@ -18,5 +18,6 @@ generate_and_send_summary(
 Main function to generate summary and send via email.
 Requires GMAIL_USERNAME and GMAIL_APP_PASSWORD environment variables.
 Stops with an error, and sends nothing, when the data is too old
-(see \code{\link[=validate_email_freshness]{validate_email_freshness()}}).
+(see \code{\link[=validate_email_freshness]{validate_email_freshness()}}). It sends at every call: the limit of one
+email a week is applied by the pipeline (\code{data-update.yml}), not here.
 }

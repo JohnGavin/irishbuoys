@@ -16,6 +16,7 @@ name: Data Update
 #   - Runs every 2nd day keep the dashboard within ~54h of real-time (30h when daily); gap is 48h, or 24h across a month end (31st -> 1st); it is never longer (29th -> 1st in a 30-day month is 48h, since the 30th is not an odd day)
 #   - Also triggered by storm-alert.yml when storms are detected
 #   - Can always be triggered manually via workflow_dispatch
+#   - The weekly email goes out in at most one live run per 7 days (R/weekly_email_rule.R)
 #
 # See: https://github.com/JohnGavin/irishbuoys/issues/56
 
@@ -105,11 +106,17 @@ jobs:
     if: needs.probe-erddap.outputs.erddap_up == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120  # runs routinely take 79-89 min; 90 was too tight (#89)
+    # Live runs wait for each other, so that a second one sees the weekly email of
+    # the first. A dry run waits for nothing.
+    concurrency:
+      group: update-data-${{ needs.mode.outputs.dry_run == 'false' && 'live' || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: write # the commit step below; held in a dry run too (the step is gated)
     outputs:
       email_status: ${{ steps.email.outputs.status }}
       email_reason: ${{ steps.email.outputs.reason }}
+      email_recorded: ${{ steps.email_record.outputs.recorded }}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       # Read by R/dry_run.R. Anything but exactly 'false' is a dry run.
@@ -119,6 +126,12 @@ jobs:
       # ── Checkout & Environment ──────────────────────────────
 
       - uses: actions/checkout@v6
+
+      - name: When was the last weekly email sent?
+        id: last_email
+        if: needs.mode.outputs.dry_run == 'false'
+        continue-on-error: true # no answer holds the email back, not the site
+        run: bash scripts/weekly_email_record.sh read
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
@@ -261,6 +274,7 @@ jobs:
         if: needs.mode.outputs.dry_run == 'false'
         env:
           IRISHBUOYS_DRY_RUN: 'false'
+          WEEKLY_EMAIL_LAST_SENT: ${{ steps.last_email.outputs.last_sent }}
           GMAIL_USERNAME: ${{ secrets.GMAIL_USERNAME }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           LOOKBACK_HOURS: '168'
@@ -270,13 +284,26 @@ jobs:
 
       # ── Weekly email: was it sent, and was its data fresh? ────
       # `email` publishes the status of the email as an output of this job; the
-      # email-alert job reports a refused or failed email. Neither step stops the
-      # run: a refused email must not keep the site from deploying.
+      # email-alert job reports a refused or failed email. `email_record` tags the
+      # day of an email that was sent. Both run also when the pipeline failed after
+      # the send. No step here stops the run: a refused email must not keep the
+      # site from deploying.
 
       - name: Read the weekly email status
         id: email
+        if: always()
         continue-on-error: true # no output counts as "unknown", which is reported
+        env:
+          WEEKLY_EMAIL_LAST_SENT: ${{ steps.last_email.outputs.last_sent }}
         run: nix-shell default.nix -A shell --run "Rscript scripts/email_status.R"
+
+      - name: Record the weekly email that was sent
+        id: email_record
+        if: always() && needs.mode.outputs.dry_run == 'false' && steps.email.outputs.status == 'sent'
+        continue-on-error: true # email-alert reports an email that was not recorded
+        env:
+          SENT_ON: ${{ steps.email.outputs.sent_on }}
+        run: bash scripts/weekly_email_record.sh record "$SENT_ON"
 
       # Same rule as the guard in the pipeline: the share of stale stations, so
       # one silent station gives no warning and old data at most stations does.
@@ -616,7 +643,7 @@ jobs:
           {
             echo "- **What:** the scheduled data update did not run, because ERDDAP could not be reached."
             echo "- **Reason:** ${REASON}"
-            echo "- **Effect:** the public site keeps its previous content; nothing was deployed. No weekly email was sent by this run either."
+            echo "- **Effect:** the public site keeps its previous content; nothing was deployed. No weekly email was sent by this run either; one that is due goes out at the next update that runs."
             echo "- **Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo ""
             echo "<details>"
@@ -660,4 +687,5 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EMAIL_STATUS: ${{ needs.update-data.outputs.email_status }}
           EMAIL_REASON: ${{ needs.update-data.outputs.email_reason }}
+          EMAIL_RECORDED: ${{ needs.update-data.outputs.email_recorded }}
         run: bash scripts/email_alert.sh

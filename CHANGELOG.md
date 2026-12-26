@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-26 (0.5.0: storm gusts, one weekly email)
+
+### Completed
+- Storm alert: triggered by sustained wind of 48 knots or more (Beaufort 10) or gusts of 64 knots or more; either one alone is enough. Before, only the sustained wind counted. The gust limit has one home beside the other (`.storm_alert_default_gust_threshold_kn`), its own argument (`gust_threshold_knots`) and environment variable (`STORM_ALERT_GUST_THRESHOLD_KNOTS`). `detect_storm_events(use_gusts = TRUE)` is now the default and compares gusts with their own limit, not with that of the sustained wind.
+- The storm email says per station whether the sustained wind, the gusts or both reached a limit, the first hour, and the hours at each limit. When only gusts did, neither the heading nor the subject claims storm-force wind. The rule is worded once (`storm_alert_rule_text()`), and `test-storm-gusts.R` fails when the README or a help page has other numbers.
+- How often, in the buoy record (January 2019 to June 2026, 300,387 hours at five stations with a usable quality flag; an episode ends after more than 24 hours below the limits, stations taken together): 5 episodes with the old rule, 10 with the new one. With 48 knots for gusts too it would have been 176. These are buoy readings; the alert reads forecasts for 10 m above the sea, which were not kept, so the number of emails was not measured.
+- A station counts as checked only when both its sustained wind and its gusts were forecast; otherwise the email names it and a check without a storm is `incomplete`. One hour that Open-Meteo sends as null no longer loses the whole station.
+- Weekly email: sent at most once every 7 days, by the first data update after it is due. It went out with every live run, every second day and more often in storms. The rule is in `R/weekly_email_rule.R`. The record of the last email is a git tag on GitHub, `weekly-email-sent/YYYY-MM-DD`, written by `scripts/weekly_email_record.sh` only after the mail server accepted the email, so a skipped run or a refused or failed email leaves it due. The targets cache is not used as a record: `email_sent` runs every time and its result carries the id of the run.
+- New statuses: `not_due` (no issue is opened or closed) and `held_unknown` (the record could not be read: nothing is sent, an issue is opened, the next run asks again). An email that was sent but not recorded is reported too. Live data updates wait for each other. No workflow permission was added.
+- `test-email-wave-faults.R` no longer fails between about 09:39 and 09:45 UTC, when the age of the data printed as "21.7h" matched the false wave height of 21.7 m.
+
+### Known Limitations
+- Data updates run on odd days, so the weekly email usually goes out every 8 days and covers 7: about one day in eight is in no email.
+- An email is sent twice when the mail server accepts it and the runner is lost before the tag is pushed, or when the push fails three times (this one opens an issue).
+- The tag push and the waiting of live runs were tested with a local git remote and by reading the workflow, not on GitHub.
+
 ## 2026-12-26 (published numbers)
 
 Figures are for the committed data (January 2019 to June 2026) unless a date is given.
@@ -46,7 +62,7 @@ Figures are for the committed data (January 2019 to June 2026) unless a date is 
 - Not changed: `decompose_stl()`, `compute_acf_summary()` and `prepare_wave_features()` still count rows, so gaps shift their daily cycle and lags.
 - The fault limits are conventions of this package, chosen from the record, not published limits. A few repeated records can be chance.
 - `rogue_waves` in the quality report is a list of the newest 100 events, not a count.
-- A changed `STORM_ALERT_THRESHOLD_KNOTS` does not by itself rebuild `storm_events`.
+- A changed `STORM_ALERT_THRESHOLD_KNOTS` does not by itself rebuild `storm_events` (nor does `STORM_ALERT_GUST_THRESHOLD_KNOTS`).
 
 ## 2026-12-25 (station positions)
 
