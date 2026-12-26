@@ -8,7 +8,8 @@
 #' @return A data frame containing the complete data dictionary with columns:
 #' \itemize{
 #'   \item variable: Variable name as used in the dataset
-#'   \item category: Category (dimension, meteorological, oceanographic, quality)
+#'   \item category: Category (dimension, meteorological, oceanographic, quality;
+#'     derived = computed by this package, in the published Parquet file only)
 #'   \item units: Measurement units
 #'   \item data_type: R data type
 #'   \item description: Detailed description of the variable
@@ -50,13 +51,19 @@ get_data_dictionary <- function() {
       "SprTp",
 
       # Quality Control
-      "QC_Flag"
+      "QC_Flag",
+
+      # Added by this package to the published Parquet file
+      "wave_fault",
+      "wave_fault_reason",
+      "wave_stuck"
     ),
     category = c(
       rep("dimension", 5),
       rep("meteorological", 7),
       rep("oceanographic", 9),
-      "quality"
+      "quality",
+      rep("derived", 3)
     ),
     units = c(
       # Dimension
@@ -71,7 +78,7 @@ get_data_dictionary <- function() {
       "meters", "seconds", "degrees_true", "degrees",
 
       # QC
-      NA
+      NA, NA, NA, NA
     ),
     data_type = c(
       # Dimension
@@ -84,7 +91,7 @@ get_data_dictionary <- function() {
       rep("numeric", 9),
 
       # QC
-      "integer"
+      "integer", "logical", "character", "logical"
     ),
     description = c(
       # Dimension Variables
@@ -115,7 +122,23 @@ get_data_dictionary <- function() {
       "Directional spreading at spectral peak - wave direction variability",
 
       # Quality Control
-      "Data quality indicator: 0=unknown, 1=good, 9=missing"
+      "Data quality indicator: 0=unknown, 1=good, 9=missing",
+      paste0(
+        "TRUE when the wave reading is in a suspected sensor-fault episode (",
+        wave_fault_rule_text(), "). Computed by this package, not by the data ",
+        "provider. The recorded Hmax and WaveHeight are kept: filter on this ",
+        "column to leave them out"
+      ),
+      paste0(
+        "Why the reading is suspect: ratio, hmax_zero, hmax_below_hs, hs_stuck, ",
+        "or episode (an hour between or next to such readings). hmax_floor marks ",
+        "an Hmax of 0 in calm sea (Hs below ", .wave_fault_rules$hmax_floor_hs,
+        " m): not a fault, but treat that Hmax as missing"
+      ),
+      paste0(
+        "TRUE when the whole wave record is an unchanged repeat of the hour ",
+        "before or after, so that WaveHeight is not a new measurement either"
+      )
     ),
     typical_range = c(
       # Dimension
@@ -146,7 +169,10 @@ get_data_dictionary <- function() {
       "0-180",
 
       # QC
-      "0, 1, 9"
+      "0, 1, 9",
+      "TRUE, FALSE",
+      "ratio, hmax_zero, hmax_below_hs, hs_stuck, episode, hmax_floor, NA",
+      "TRUE, FALSE"
     ),
   )
 }
@@ -178,7 +204,7 @@ get_variable_docs <- function(variable = NULL) {
       definition = "Highest individual wave height observed during measurement period",
       calculation = "Direct measurement of largest wave from crest to preceding trough",
       importance = "Critical for structural design and extreme event analysis",
-      rogue_wave_threshold = "Hmax > 2 * WaveHeight indicates potential rogue wave"
+      rogue_wave_threshold = paste0("Rogue wave: ", rogue_wave_rule_text())
     ),
 
     WindSpeed = list(

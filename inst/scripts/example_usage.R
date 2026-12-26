@@ -70,7 +70,7 @@ rogue_waves <- query_buoy_data(
       ROUND(hmax / NULLIF(wave_height, 0), 2) as height_ratio
     FROM buoy_data
     WHERE hmax > 2 * wave_height
-      AND wave_height > 2
+      AND wave_height >= 2
       AND qc_flag IN (0, 1)
       AND time >= CURRENT_DATE - INTERVAL '30 days'
     ORDER BY height_ratio DESC

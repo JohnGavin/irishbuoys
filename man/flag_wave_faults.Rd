@@ -8,15 +8,24 @@ flag_wave_faults(data)
 }
 \arguments{
 \item{data}{Data frame with \code{time} (POSIXct), \code{station_id}, \code{wave_height}
-(Hs, m) and \code{hmax} (m). \code{wave_period} (s) is used when present, for the
-stuck-value test. Rows may be in any order.}
+(Hs, m) and \code{hmax} (m). For the stuck-record test, \code{wave_period} (s) is
+needed (without it the test is skipped), and \code{tp}, \code{mean_wave_direction},
+\code{thtp} and \code{sprtp} are used when present. Pass them: without them only a
+run of 24 or more rows can be called stuck. Rows may be in any order.}
 }
 \value{
-\code{data} with two columns added, in the original row order:
-\code{wave_fault} (logical, \code{TRUE} for a row in an episode) and
-\code{wave_fault_reason} (the first test a row fails, one of \code{"ratio"},
-\code{"hmax_zero"}, \code{"hmax_below_hs"}, \code{"hs_stuck"}, or \code{"episode"} for a row
-that is only between or next to symptom rows; \code{NA} when not flagged).
+\code{data} with three columns added, in the original row order:
+\describe{
+\item{\code{wave_fault}}{Logical, \code{TRUE} for a row in an episode.}
+\item{\code{wave_fault_reason}}{The first test a row fails, one of \code{"ratio"},
+\code{"hmax_zero"}, \code{"hmax_below_hs"}, \code{"hs_stuck"}, or \code{"episode"} for a
+row that is only between or next to symptom rows. \code{"hmax_floor"} marks
+an \code{Hmax} of 0 in calm sea, with \code{wave_fault} \code{FALSE}. \code{NA}
+otherwise.}
+\item{\code{wave_stuck}}{Logical, \code{TRUE} for a row of a stuck record,
+whatever its \code{wave_fault_reason}: its \code{Hs} is not a new measurement
+either.}
+}
 }
 \description{
 Marks the rows of a wave record that belong to a sensor-fault episode
@@ -34,6 +43,7 @@ flag_wave_faults(d)
 \seealso{
 Other rogue-waves: 
 \code{\link{mask_faulty_hmax}()},
+\code{\link{rogue_wave_rule}()},
 \code{\link{summarise_wave_faults}()},
 \code{\link{test_rogue_propagation}()}
 }

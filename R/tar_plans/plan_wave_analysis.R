@@ -46,16 +46,20 @@ plan_wave_analysis <- list(
         force(data_version) # rebuild when the database content changes (runs after data_update)
         con <- connect_duckdb()
         on.exit(DBI::dbDisconnect(con))
+        # An hour stays in when any variable was read: each analysis drops
+        # only the hours that lack its own variable. (Asking for a wave height
+        # here removed wind readings from the wind results.)
         data <- buoy_tbl(con) |>
           dplyr::filter(
             .data$station_id == station,
-            !is.na(.data$wave_height),
             !is.na(.data$qc_flag)
           ) |>
           dplyr::select(
             "station_id", "time", "wave_height", "hmax", "wave_period", "tp",
             "wind_speed", "wind_direction", "gust", "atmospheric_pressure",
-            "sea_temperature", "qc_flag"
+            "sea_temperature", "qc_flag",
+            # for the stuck-record test of flag_wave_faults()
+            "mean_wave_direction", "thtp", "sprtp"
           ) |>
           dplyr::arrange(.data$time) |>
           dplyr::collect()
@@ -80,12 +84,16 @@ plan_wave_analysis <- list(
         analysis_per_station_M6
       )
       cli::cli_alert_success("Loaded {nrow(data)} observations that carry a quality flag")
-      # Hmax of rows in sensor-fault episodes is set to NA (raw value kept in
-      # hmax_raw, flag in wave_fault) so rogue-wave counts, return levels and
-      # records leave them out. No row is removed. See R/wave_faults.R.
-      data <- mask_faulty_hmax(data)
+      # Hmax of rows in sensor-fault episodes, and Hs of stuck records, are set
+      # to NA (raw values kept in hmax_raw and wave_height_raw) so rogue-wave
+      # counts, return levels, lags, trends and records leave them out. No row
+      # is removed. See R/wave_faults.R.
+      data <- mask_wave_faults(data)
       cli::cli_alert_info(
         "{sum(data$wave_fault)} row{?s} in suspected sensor-fault episodes: Hmax left out"
+      )
+      cli::cli_alert_info(
+        "{sum(data$wave_stuck)} of them repeat the record of the hour before: Hs left out"
       )
       validate_buoy_data(data, "analysis_data", min_rows = 100)
     }
@@ -128,7 +136,7 @@ plan_wave_analysis <- list(
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
-      events <- detect_rogue_waves(con, threshold = 2.0, min_wave_height = 2.0)
+      events <- detect_rogue_waves(con)  # limits: rogue_wave_rule()
       # Validate rogue wave events with pointblank
       validate_rogue_events(events, "rogue_wave_events", min_rows = 1)
     }
@@ -142,7 +150,7 @@ plan_wave_analysis <- list(
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
-      analyze_rogue_statistics(con, threshold = 2.0, min_wave_height = 2.0)
+      analyze_rogue_statistics(con)  # limits: rogue_wave_rule()
     }
   ),
 

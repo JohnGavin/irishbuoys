@@ -6,6 +6,11 @@
 #'
 #' @details
 #' Targets:
+#' - wave_vignette_fault_note        : How many readings are left out, and why
+#' - rogue_rule_text                 : The rogue-wave definition in words
+#' - rogue_share_text                : Share of rogue waves and gusts, in words
+#' - typical_ratio_text              : Usual wave and gust ratios of the record
+#' - thin_years_text                 : Years that rest on few stations
 #' - wave_vignette_missing_summary   : Missing data availability by station
 #' - wave_vignette_rogue_table       : Rogue events table with gust_ratio
 #' - wave_vignette_rl_wide           : Return levels in wide format for display
@@ -37,14 +42,38 @@ plan_wave_vignette <- list(
     }
   ),
 
-  # Sentence stating how many readings sensor-fault episodes took out of the
-  # Hmax-based figures (empty when none)
+  # The one statement of how many readings are left out, and why. Both
+  # wave_analysis.qmd and dashboard_static.qmd show this target.
   targets::tar_target(
     wave_vignette_fault_note,
-    wave_fault_note(
-      sum(wave_fault_summary$n_fault),
-      "the rogue-wave events, Hmax return levels and records"
-    )
+    wave_left_out_note(wave_fault_summary)
+  ),
+
+  # The rogue-wave definition in words, shown wherever a page gives a count
+  targets::tar_target(
+    rogue_rule_text,
+    rogue_wave_rule_text()
+  ),
+
+  # How often waves and gusts pass their rogue limits, in words
+  targets::tar_target(
+    rogue_share_text,
+    rogue_share_note(analysis_data)
+  ),
+
+  # The usual Hmax/Hs and gust/wind ratios (middle 80% of readings)
+  targets::tar_target(
+    typical_ratio_text,
+    typical_ratios(analysis_data)
+  ),
+
+  # Which early years rest on few stations
+  targets::tar_target(
+    thin_years_text,
+    {
+      notes <- c(thin_years_note(annual_trends_wave), thin_years_note(annual_trends_wind))
+      notes[nzchar(notes)]
+    }
   ),
 
   # Rogue wave events table with gust_ratio column

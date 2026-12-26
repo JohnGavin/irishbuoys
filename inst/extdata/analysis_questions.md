@@ -33,9 +33,9 @@
 
 ### Q5: What is the definition of rogue wave? Can we calculate it from this data?
 **Answer:** Rogue wave definitions and detection:
-- **Standard Definition:** Hmax > 2.0 * WaveHeight (significant wave height)
+- **Definition used here:** Hmax > 2.0 * WaveHeight (significant wave height), WaveHeight at least 2 m, suspected sensor faults left out (`rogue_wave_rule()`)
 - **Extreme Definition:** Hmax > 2.2 * WaveHeight
-- **Detection Formula:** `rogue_wave = Hmax > 2 * WaveHeight`
+- **Detection:** `is_rogue_wave(hmax, wave_height, wave_fault)`
 - **Yes, calculable** from the data using Hmax and WaveHeight columns
 - Typical occurrence: 1 in 3,000 waves statistically
 
@@ -44,7 +44,7 @@
 - 0 = Unknown/unverified data
 - 1 = Good data (passed quality checks)
 - 9 = Missing value
-- **Highly relevant:** Always filter for QC_Flag == 1 for reliable analysis
+- **Highly relevant:** Keep flags 0 and 1 (`qc_filter_usable()`); no row in the record has flag 1, so flag 1 alone returns nothing
 - Exclude QC_Flag == 9 to avoid missing data issues
 
 ## Meteorological Model Questions

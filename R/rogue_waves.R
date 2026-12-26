@@ -1,11 +1,75 @@
-#' Rogue Wave Detection and Analysis
+# Rogue Wave Detection and Analysis
+#
+# Functions for detecting and analyzing rogue waves from buoy data.
+# The definition is in one place, [rogue_wave_rule()].
+
+# The one definition of a rogue wave. Everything that counts, lists or tests
+# rogue waves reads it from here (through rogue_wave_rule(), is_rogue_wave()
+# or rogue_wave_rule_text()).
+.rogue_wave_rule <- list(
+  ratio = 2,          # Hmax / Hs above this
+  min_hs = 2,         # Hs at least this, in metres
+  extreme_ratio = 2.2 # stricter ratio some authors use; drawn as a second line
+)
+
+#' The Definition of a Rogue Wave
 #'
 #' @description
-#' Functions for detecting and analyzing rogue waves from buoy data.
-#' Rogue waves are defined as waves where Hmax > threshold * WaveHeight.
+#' A reading is a rogue wave when all of these hold:
+#' \itemize{
+#'   \item `Hmax / Hs` is above 2;
+#'   \item `Hs` is at least 2 m. In a small sea the ratio passes 2 easily and
+#'     says little, because both heights come in coarse steps;
+#'   \item the reading is not a suspected sensor fault ([flag_wave_faults()]).
+#' }
+#' `rogue_wave_rule()` returns the numbers, `is_rogue_wave()` applies them, and
+#' `rogue_wave_rule_text()` puts them in words for a page or caption.
 #'
-#' Standard definition: Hmax > 2.0 * significant wave height
-#' Extreme definition: Hmax > 2.2 * significant wave height
+#' The lower limit includes 2 m itself. No reading of exactly 2 m in the
+#' 2019-2026 record has a ratio above 2, so "above" would give the same counts.
+#'
+#' @return `rogue_wave_rule()`: list with `ratio`, `min_hs` (m) and
+#'   `extreme_ratio`.
+#' @export
+#' @family rogue-waves
+#' @examples
+#' rogue_wave_rule()
+#' is_rogue_wave(hmax = c(9, 9, 3), wave_height = c(4, 5, 1.2))
+#' is_rogue_wave(hmax = 21.7, wave_height = 2.7, wave_fault = TRUE)
+#' rogue_wave_rule_text()
+rogue_wave_rule <- function() {
+  .rogue_wave_rule
+}
+
+#' @rdname rogue_wave_rule
+#' @param hmax,wave_height Numeric vectors, in metres.
+#' @param wave_fault Optional logical vector, `TRUE` for a suspect reading.
+#'   Leave it out only when suspect readings were already masked, or to count
+#'   how many of them would have qualified.
+#' @param ratio,min_hs The rule's two limits.
+#' @return `is_rogue_wave()`: logical vector, `FALSE` where a height is missing.
+#' @export
+is_rogue_wave <- function(hmax, wave_height, wave_fault = NULL,
+                          ratio = rogue_wave_rule()$ratio,
+                          min_hs = rogue_wave_rule()$min_hs) {
+  out <- !is.na(hmax) & !is.na(wave_height) &
+    wave_height >= min_hs & hmax > ratio * wave_height
+  if (!is.null(wave_fault)) {
+    out <- out & !wave_fault
+  }
+  out
+}
+
+#' @rdname rogue_wave_rule
+#' @return `rogue_wave_rule_text()`: a single string without a final stop.
+#' @export
+rogue_wave_rule_text <- function() {
+  r <- rogue_wave_rule()
+  paste0(
+    "Hmax above ", r$ratio, " times Hs, Hs at least ", r$min_hs,
+    " m, suspected sensor faults left out"
+  )
+}
 
 #' Detect Rogue Waves in Buoy Data
 #'
@@ -15,8 +79,9 @@
 #' Uses dplyr verbs translated to SQL for efficient DuckDB execution.
 #'
 #' @param con DBI connection to DuckDB database
-#' @param threshold Hmax/WaveHeight ratio threshold (default: 2.0)
-#' @param min_wave_height Minimum significant wave height to consider (default: 2m)
+#' @param threshold Hmax/WaveHeight ratio threshold (default: [rogue_wave_rule()])
+#' @param min_wave_height Minimum significant wave height to consider, in metres
+#'   (default: [rogue_wave_rule()])
 #' @param start_date Optional start date filter
 #' @param end_date Optional end date filter
 #' @param stations Optional vector of station IDs to filter
@@ -34,8 +99,8 @@
 #' }
 detect_rogue_waves <- function(
     con,
-    threshold = 2.0,
-    min_wave_height = 2.0,
+    threshold = rogue_wave_rule()$ratio,
+    min_wave_height = rogue_wave_rule()$min_hs,
     start_date = NULL,
     end_date = NULL,
     stations = NULL
@@ -86,7 +151,9 @@ detect_rogue_waves <- function(
     dplyr::select(
       "station_id", "time", "wave_height", "hmax",
       "wave_period", "tp", "wind_speed", "wind_direction",
-      "gust", "atmospheric_pressure", "sea_temperature"
+      "gust", "atmospheric_pressure", "sea_temperature",
+      # the stuck-record test needs these
+      "mean_wave_direction", "thtp", "sprtp"
     ) |>
     dplyr::collect()
   all_rows$time <- as.POSIXct(all_rows$time, tz = "UTC")
@@ -95,9 +162,9 @@ detect_rogue_waves <- function(
   in_window <- rep(TRUE, nrow(all_rows))
   if (!is.null(lo)) in_window <- in_window & all_rows$time >= lo
   if (!is.null(hi)) in_window <- in_window & all_rows$time <= hi
-  meets_rule <- in_window & !is.na(all_rows$hmax) & !is.na(all_rows$wave_height) &
-    all_rows$wave_height >= min_wave_height &
-    all_rows$hmax > threshold * all_rows$wave_height
+  meets_rule <- in_window & is_rogue_wave(
+    all_rows$hmax, all_rows$wave_height, ratio = threshold, min_hs = min_wave_height
+  )
   n_suspect_excluded <- sum(meets_rule & all_rows$wave_fault)
 
   rogues <- all_rows[meets_rule & !all_rows$wave_fault, , drop = FALSE] |>
@@ -134,8 +201,9 @@ detect_rogue_waves <- function(
 #' Computes statistics on rogue wave occurrence rates and associated conditions.
 #'
 #' @param con DBI connection to DuckDB database
-#' @param threshold Hmax/WaveHeight ratio threshold (default: 2.0)
-#' @param min_wave_height Minimum significant wave height (default: 2m)
+#' @param threshold Hmax/WaveHeight ratio threshold (default: [rogue_wave_rule()])
+#' @param min_wave_height Minimum significant wave height in metres (default:
+#'   [rogue_wave_rule()])
 #'
 #' @return List containing rogue wave statistics by station and overall.
 #'   Readings in suspected sensor-fault episodes ([flag_wave_faults()]) are
@@ -151,8 +219,8 @@ detect_rogue_waves <- function(
 #' }
 analyze_rogue_statistics <- function(
     con,
-    threshold = 2.0,
-    min_wave_height = 2.0
+    threshold = rogue_wave_rule()$ratio,
+    min_wave_height = rogue_wave_rule()$min_hs
 ) {
 
   cli::cli_h2("Analyzing Rogue Wave Statistics")
@@ -172,7 +240,9 @@ analyze_rogue_statistics <- function(
 
   eligible_data <- eligible_all[!eligible_all$wave_fault, , drop = FALSE] |>
     dplyr::mutate(
-      is_rogue = .data$hmax > !!threshold * .data$wave_height,
+      is_rogue = is_rogue_wave(
+        .data$hmax, .data$wave_height, ratio = !!threshold, min_hs = !!min_wave_height
+      ),
       rogue_ratio = .data$hmax / .data$wave_height
     )
 
@@ -317,7 +387,8 @@ calculate_wave_steepness <- function(wave_height, wave_period) {
 #' Adds calculated wave metrics including rogue wave flag and steepness.
 #'
 #' @param data Data frame with wave_height, hmax, and wave_period columns
-#' @param rogue_threshold Threshold for rogue wave classification (default: 2.0)
+#' @param rogue_threshold Threshold for rogue wave classification (default:
+#'   [rogue_wave_rule()])
 #'
 #' @return Data frame with additional columns: rogue_ratio, is_rogue, steepness, danger_level
 #'
@@ -329,7 +400,7 @@ calculate_wave_steepness <- function(wave_height, wave_period) {
 #' )
 #' add_wave_metrics(data)
 #' @export
-add_wave_metrics <- function(data, rogue_threshold = 2.0) {
+add_wave_metrics <- function(data, rogue_threshold = rogue_wave_rule()$ratio) {
   # Defensive: NULL check
   if (is.null(data)) {
     cli::cli_abort(c(
@@ -367,7 +438,9 @@ add_wave_metrics <- function(data, rogue_threshold = 2.0) {
   }
 
   data$rogue_ratio <- data$hmax / data$wave_height
-  data$is_rogue <- data$rogue_ratio > rogue_threshold & data$wave_height >= 2
+  data$is_rogue <- is_rogue_wave(
+    data$hmax, data$wave_height, data[["wave_fault"]], ratio = rogue_threshold
+  )
 
   data$steepness <- calculate_wave_steepness(data$wave_height, data$wave_period)
 
@@ -399,19 +472,18 @@ rogue_wave_report <- function(con, days = 30) {
   # Get rogue events
   rogues <- detect_rogue_waves(
     con,
-    threshold = 2.0,
     start_date = start_date
   )
 
   # Get statistics
-  stats <- analyze_rogue_statistics(con, threshold = 2.0)
+  stats <- analyze_rogue_statistics(con)
 
   # Build report
   report <- paste0(
     "ROGUE WAVE ANALYSIS REPORT\n",
     "==========================\n",
     "Period: ", start_date, " to ", Sys.Date(), "\n",
-    "Threshold: Hmax > 2.0 x Significant Wave Height\n\n",
+    "Rogue wave: ", rogue_wave_rule_text(), "\n\n",
 
     "SUMMARY\n",
     "-------\n",
@@ -454,9 +526,9 @@ rogue_wave_report <- function(con, days = 30) {
 #' @param data Data frame with columns: `time` (POSIXct), `station_id`
 #'   (character), `wave_height` (numeric), `hmax` (numeric).
 #' @param rogue_threshold Hmax/Hs ratio threshold for rogue classification
-#'   (default: 2.0).
+#'   (default: [rogue_wave_rule()]).
 #' @param min_wave_height Minimum significant wave height in metres for a
-#'   qualifying observation (default: 2.0).
+#'   qualifying observation (default: [rogue_wave_rule()]).
 #' @param station_pairs Optional list of character vectors, each of length 2,
 #'   specifying directed pairs `c(source, receiver)`. If `NULL`, uses default
 #'   focus pairs: M6->M2, M6->M3, M6->M5, M2->M3, M3->M5.
@@ -488,8 +560,8 @@ rogue_wave_report <- function(con, days = 30) {
 #' }
 test_rogue_propagation <- function(
     data,
-    rogue_threshold = 2.0,
-    min_wave_height = 2.0,
+    rogue_threshold = rogue_wave_rule()$ratio,
+    min_wave_height = rogue_wave_rule()$min_hs,
     station_pairs = NULL,
     propagation_speed_kmh = 30,
     n_permutations = 500,
@@ -515,7 +587,10 @@ test_rogue_propagation <- function(
     data$wave_height >= min_wave_height
   rogue_data <- data[valid_idx, ]
   rogue_data$rogue_ratio <- rogue_data$hmax / rogue_data$wave_height
-  rogue_data$is_rogue <- rogue_data$rogue_ratio > rogue_threshold
+  rogue_data$is_rogue <- is_rogue_wave(
+    rogue_data$hmax, rogue_data$wave_height, rogue_data[["wave_fault"]],
+    ratio = rogue_threshold, min_hs = min_wave_height
+  )
 
   rogue_events <- rogue_data[rogue_data$is_rogue, ]
   cli::cli_alert_info(

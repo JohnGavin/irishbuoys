@@ -36,8 +36,6 @@ plan_spatial_extreme_values <- list(
     spatial_rogue_propagation,
     test_rogue_propagation(
       data = analysis_data,
-      rogue_threshold = 2.0,
-      min_wave_height = 2.0,
       n_permutations = 1000,
       station_info = station_info
     ),

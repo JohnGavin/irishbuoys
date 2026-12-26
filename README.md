@@ -183,8 +183,9 @@ Interactive visualization of Irish Weather Buoy Network data.
   station
 - **Time series analysis**: Hourly measurements with interactive plotly
   charts
-- **Extreme event detection**: Rogue wave identification (Max Wave \> 2×
-  Signif Wave)
+- **Extreme event detection**: Rogue wave identification (Max Wave more
+  than 2× Signif Wave, with Signif Wave at least 2 m, suspected sensor
+  faults left out)
 
 ### Analysis
 
@@ -208,7 +209,8 @@ Interactive validation reports via
   Column checks, physical bounds (wave 0-30m, wind 0-100 kn)
 - **[Rogue Wave
   Validation](https://johngavin.github.io/irishbuoys/articles/validation_rogue_events.html)**:
-  Ensures Hmax \> 2 × Hs criterion
+  Ensures every event meets the rule of `rogue_wave_rule()` (Hmax \> 2 ×
+  Hs, Hs at least 2 m)
 
 ### Telemetry
 
@@ -286,15 +288,17 @@ wave_data <- query_buoy_data(
   qc_filter = FALSE  # TRUE drops flag 9 (missing) and NA
 )
 
-# Custom SQL query: Find top 10 most extreme rogue waves
-# Ordered by hmax (highest individual wave) because "extreme" = largest waves
+# Custom SQL query: Find the 10 highest readings that meet the rogue-wave rule
+# (hmax above 2 times wave_height, wave_height at least 2 m; see rogue_wave_rule()).
+# SQL sees the raw table, so sensor faults are still in it: detect_rogue_waves(con)
+# applies the same rule and leaves them out.
 extreme_waves <- query_buoy_data(
   con,
   sql_query = "
     SELECT station_id, time, wave_height, hmax
     FROM buoy_data
     WHERE hmax > 2 * wave_height
-      AND wave_height > 0
+      AND wave_height >= 2
       AND qc_flag IN (0, 1)  -- usable: not checked or good
     ORDER BY hmax DESC
     LIMIT 10
@@ -315,7 +319,7 @@ library(duckplyr)
 extreme_waves_tidy <- tbl(con, "buoy_data") |>
   filter(
     hmax > 2 * wave_height,
-    wave_height > 0
+    wave_height >= 2
   ) |>
   qc_filter_usable() |>  # flag 0 (not checked) or 1 (good); drops 9 and NA
   select(station_id, time, wave_height, hmax) |>
@@ -624,7 +628,7 @@ excluded for clarity.*
 2.  **Incremental Updates**: Smart updating to only download new data
 3.  **Quality Control**: Built-in filtering for data quality
 4.  **Rogue Wave Detection**: Identify extreme wave events (Hmax \> 2 ×
-    Hs)
+    Hs, Hs at least 2 m, suspected sensor faults left out)
 5.  **Comprehensive Documentation**: Full data dictionary with
     scientific definitions
 

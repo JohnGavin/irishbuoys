@@ -191,7 +191,10 @@ support a trend.
 seasonal <- safe_tar_read("api_seasonal")
 d <- if (is.list(seasonal) && "data" %in% names(seasonal)) seasonal$data else seasonal
 if (is.list(d) && "annual_trends" %in% names(d)) {
-  cat(paste0("- ", c(d$annual_trends$wave$note, d$annual_trends$wind$note)), sep = "\n")
+  cat(paste0("- ", c(
+    d$annual_trends$wave$note, d$annual_trends$wind$note,
+    safe_tar_read("thin_years_text")
+  )), sep = "\n")
 }
 ```
 
@@ -281,9 +284,9 @@ safe_tar_read("api_vignette_return_levels_dt")
 
 ## Rogue Waves {#rogue-waves}
 
-The `rogue-waves.json` endpoint lists detected rogue wave events where the
-maximum wave height (Hmax) exceeds twice the significant wave height (Hs).
-Events are sorted by the Hmax/Hs ratio (most extreme first).
+The `rogue-waves.json` endpoint lists the detected rogue waves. A reading counts
+as one when it meets this rule: `r safe_tar_read("rogue_rule_text")`. Hmax is the
+highest single wave of a record and Hs its significant wave height. Events are sorted by the Hmax/Hs ratio (most extreme first).
 
 ```{r rogue-waves-table}
 safe_tar_read("api_vignette_rogue_waves_dt")
@@ -294,7 +297,11 @@ safe_tar_read("api_vignette_rogue_waves_dt")
 rw <- safe_tar_read("api_rogue_waves")
 d <- if (is.list(rw) && "data" %in% names(rw)) rw$data else rw
 if (is.list(d) && "n_events" %in% names(d)) {
-  cat(sprintf("\n**Total rogue wave events detected:** %s\n", format(d$n_events, big.mark = ",")))
+  cat(sprintf(
+    "\n**Total rogue wave events detected:** %s (%s)\n\n%s\n",
+    format(d$n_events, big.mark = ","), safe_tar_read("rogue_rule_text"),
+    safe_tar_read("wave_vignette_fault_note")
+  ))
 }
 ```
 
@@ -348,6 +355,11 @@ too alike to count separately.
 (each with `note`, `trend_supported`, `trend_per_decade`, `p_value`, `r_squared`,
 `estimate_per_decade`, `ci_low`, `ci_high`, `conf_level`, `n_years`, `first_year`,
 `last_year`)
+
+```{r trends-thin-years}
+#| results: asis
+cat(paste(safe_tar_read("thin_years_text"), collapse = "\n\n"))
+```
 
 ## Extremes {#extremes}
 
@@ -510,6 +522,16 @@ curl -O https://johngavin.github.io/irishbuoys/vignettes/data/buoy_data.parquet
 Read in R with [`arrow::read_parquet()`](https://arrow.apache.org/docs/r/){target="_blank"}
 or in Python with `pandas.read_parquet()`.
 
+The file keeps every reading as recorded, sensor faults included. Three columns
+added by this package let you leave suspect readings out, as the published
+figures do (the [data dictionary](#data-dictionary) describes them):
+
+```r
+d <- arrow::read_parquet("buoy_data.parquet")
+d$hmax[d$wave_fault | d$wave_fault_reason %in% "hmax_floor"] <- NA
+d$wave_height[d$wave_stuck] <- NA
+```
+
 ```{r bulk-validate}
 #| results: asis
 bv <- safe_tar_read("api_bulk_validate")
@@ -579,7 +601,7 @@ schedule <- safe_tar_read("api_update_schedule")
 if (is.character(schedule)) {
   cat(sprintf("- **Frequency:** %s\n", schedule))
 } else {
-  cat("- **Frequency:** Every 6 hours (0:00, 6:00, 12:00, 18:00 UTC)\n")
+  cat("- **Frequency:** see the workflow file linked below\n")
 }
 cat("- **Source:** [Marine Institute](https://www.marine.ie/){target=\"_blank\"} [ERDDAP server](https://erddap.marine.ie/erddap/index.html){target=\"_blank\"}\n")
 cat("- **Pipeline:** `targets::tar_make()` with incremental DuckDB updates\n")
@@ -587,7 +609,7 @@ cat("- **CI:** [data-update.yml](https://github.com/JohnGavin/irishbuoys/actions
 ```
 
 Data freshness depends on the ERDDAP server. The pipeline downloads the
-latest 72 hours of observations each run to catch any late-arriving data.
+most recent days of observations again on each run to catch any late-arriving data.
 
 ---
 

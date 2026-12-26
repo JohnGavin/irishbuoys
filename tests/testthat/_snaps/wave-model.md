@@ -11,7 +11,7 @@
     Code
       args(irishbuoys:::add_wave_metrics)
     Output
-      function (data, rogue_threshold = 2) 
+      function (data, rogue_threshold = rogue_wave_rule()$ratio) 
       NULL
 
 # snap3: args(calculate_rms_wave_height)

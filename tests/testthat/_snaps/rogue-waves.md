@@ -3,7 +3,7 @@
     Code
       args(add_wave_metrics)
     Output
-      function (data, rogue_threshold = 2) 
+      function (data, rogue_threshold = rogue_wave_rule()$ratio) 
       NULL
 
 # snapshot: args(analyze_rogue_statistics) signature
@@ -11,7 +11,7 @@
     Code
       args(analyze_rogue_statistics)
     Output
-      function (con, threshold = 2, min_wave_height = 2) 
+      function (con, threshold = rogue_wave_rule()$ratio, min_wave_height = rogue_wave_rule()$min_hs) 
       NULL
 
 # snapshot: args(calculate_wave_steepness) signature
@@ -43,8 +43,8 @@
     Code
       args(detect_rogue_waves)
     Output
-      function (con, threshold = 2, min_wave_height = 2, start_date = NULL, 
-          end_date = NULL, stations = NULL) 
+      function (con, threshold = rogue_wave_rule()$ratio, min_wave_height = rogue_wave_rule()$min_hs, 
+          start_date = NULL, end_date = NULL, stations = NULL) 
       NULL
 
 # snapshot: args(load_to_duckdb) signature
@@ -68,8 +68,9 @@
     Code
       args(test_rogue_propagation)
     Output
-      function (data, rogue_threshold = 2, min_wave_height = 2, station_pairs = NULL, 
-          propagation_speed_kmh = 30, n_permutations = 500, station_info = NULL) 
+      function (data, rogue_threshold = rogue_wave_rule()$ratio, min_wave_height = rogue_wave_rule()$min_hs, 
+          station_pairs = NULL, propagation_speed_kmh = 30, n_permutations = 500, 
+          station_info = NULL) 
       NULL
 
 # snapshot pass2: args(analyze_gust_factor)

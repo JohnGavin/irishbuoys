@@ -10,7 +10,8 @@ get_data_dictionary()
 A data frame containing the complete data dictionary with columns:
 \itemize{
 \item variable: Variable name as used in the dataset
-\item category: Category (dimension, meteorological, oceanographic, quality)
+\item category: Category (dimension, meteorological, oceanographic, quality;
+derived = computed by this package, in the published Parquet file only)
 \item units: Measurement units
 \item data_type: R data type
 \item description: Detailed description of the variable

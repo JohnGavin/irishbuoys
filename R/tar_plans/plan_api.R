@@ -100,7 +100,7 @@ plan_api <- list(
       .api_wrap(
         list(n_events = nrow(events), events = events),
         "rogue-waves",
-        "Detected rogue wave events (Hmax > 2x significant wave height)"
+        paste0("Detected rogue wave events (", rogue_wave_rule_text(), ")")
       )
     }
   ),
@@ -483,7 +483,10 @@ plan_api <- list(
 
       df <- buoy_tbl(con) |>
         qc_filter_usable() |>
-        dplyr::collect()
+        dplyr::collect() |>
+        # adds wave_fault, wave_fault_reason and wave_stuck; every reading is
+        # kept as recorded, so users can filter for themselves
+        flag_wave_faults()
 
       arrow::write_parquet(df, parquet_path)
       cli::cli_alert_success(
@@ -660,7 +663,8 @@ plan_api <- list(
         events,
         caption = paste0(
           "Top Rogue Wave Events (showing 20 of ",
-          api_rogue_waves$data$n_events, " total)"
+          api_rogue_waves$data$n_events, " total). Rogue wave: ",
+          rogue_wave_rule_text(), "."
         ),
         options = list(
           pageLength = 10,
@@ -709,7 +713,7 @@ plan_api <- list(
         "Trend per decade (wind)", "kn/decade",     "Within-station change, whole years only; null when the record is too short", "trends.json",
         "Mann-Kendall tau",        "dimensionless", "Kendall rank correlation of year and year effect (-1 to 1)", "trends.json",
         "Mann-Kendall p-value",    "dimensionless", "Exact p-value, one value per whole year",           "trends.json",
-        "Rogue ratio",             "dimensionless", "Hmax / significant wave height (>2.0 = rogue)",     "rogue-waves.json",
+        "Rogue ratio",             "dimensionless", paste0("Hmax / Hs. Rogue wave: ", rogue_wave_rule_text()), "rogue-waves.json",
         "Gust factor",             "dimensionless", "Gust / mean wind speed",                            "gust-factors.json",
         "Pair correlation",        "dimensionless", "Cross-station correlation (Pearson r, -1 to 1)",    "spatial.json",
         "STL seasonal component",  "same as input", "Seasonal component from STL decomposition",        "decomposition.json",

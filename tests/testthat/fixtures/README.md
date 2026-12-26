@@ -13,7 +13,7 @@ from the package root (project shell).
 - What it shows: a sensor fault. From 2026-10-23 10:00 the Hmax of 0 (rows at
   10:00 and 13:00) and of 12 to 22 m (rows 11:00, 15:00 to 18:00) appear beside
   an Hs that stops moving: Hs 2.695 m and period 4.922 s are repeated every
-  hour from 15:00 on 2026-10-23 until 08:00 on 2026-10-30 (141 rows), with
+  hour from 15:00 on 2026-10-23 until 08:00 on 2026-10-30 (162 rows), with
   Hmax 0 from 19:00. The 14:00 row has Hmax/Hs 2.77, inside the episode but
   below a ratio bound of 3. The provider's own `qc_flag` is 0 (unchecked) for
   every row, so it did not flag any of it.

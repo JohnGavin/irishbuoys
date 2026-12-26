@@ -80,7 +80,7 @@ generate_api_index <- function(
       list(
         endpoint = "rogue-waves.json",
         url = paste0(base_url, "rogue-waves.json"),
-        description = "Detected rogue wave events (Hmax > 2x significant wave height)"
+        description = paste0("Detected rogue wave events (", rogue_wave_rule_text(), ")")
       ),
       list(
         endpoint = "return-levels.json",
@@ -663,8 +663,12 @@ generate_api_methods <- function() {
         )
       ),
       rogue_wave_detection = list(
-        description = "Rogue waves detected where Hmax exceeds 2x significant wave height (Hs).",
-        criterion = "Hmax / Hs > 2.0",
+        description = paste(
+          "Rogue waves are readings whose highest single wave (Hmax) is much",
+          "higher than the significant wave height (Hs) of the same record."
+        ),
+        criterion = rogue_wave_rule_text(),
+        suspected_faults = paste0("Suspected sensor fault: ", wave_fault_rule_text(), "."),
         references = c(
           "Haver, S. (2004). A possible freak wave event measured at the Draupner jacket January 1 1995.",
           "Kharif, C. & Pelinovsky, E. (2003). Physical mechanisms of the rogue wave phenomenon. Eur. J. Mech. B/Fluids, 22, 603-634."

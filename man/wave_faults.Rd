@@ -7,7 +7,7 @@
 A wave buoy that loses its heave signal does not always report missing
 values. The October 2026 fault at M2 shows the other ways it fails: \code{Hmax}
 of 12 to 22 m beside an \code{Hs} that does not move (ratio 8), \code{Hmax} of 0 for
-days, and an \code{Hs} and mean period repeated to the last decimal for 141
+days, and an \code{Hs} and mean period repeated to the last decimal for 162
 hourly rows. A bound on the single-row ratio alone misses part of the
 episode (one row of it has a ratio of 2.77), so the faults are flagged as
 whole episodes.
@@ -24,14 +24,15 @@ A row shows a \strong{symptom} of a fault when, at one station, it has any of:
 \describe{
 \item{\code{ratio}}{\code{Hmax / Hs} above \code{max_hmax_hs_ratio}. Waves in one sea
 state do not reach 3 times \code{Hs} (rogue waves, ratio above 2, stay in).}
-\item{\code{hmax_zero}}{\code{Hmax} of 0 with \code{Hs} above 0.}
+\item{\code{hmax_zero}}{\code{Hmax} of 0 with \code{Hs} at or above
+\code{hmax_floor_hs}.}
 \item{\code{hmax_below_hs}}{\code{Hmax} above 0 but below \code{Hs}. The highest single
 wave cannot be lower than the mean of the highest third.}
-\item{\code{hs_stuck}}{\code{Hs} and mean wave period both identical to the last
-recorded decimal for \code{stuck_min_rows} or more consecutive rows (no gap
-longer than \code{merge_gap_hours}). \code{Hs} alone is not enough: it is
-quantised in steps of about 0.12 m, so calm seas repeat it. Needs the
-\code{wave_period} column; without it this test is skipped.}
+\item{\code{hs_stuck}}{The whole wave record is repeated unchanged from one
+row to the next (no gap longer than \code{merge_gap_hours}): \code{Hs}, mean
+period, and every recorded one of peak period, mean direction, peak
+direction and spread. How many rows in a row count as proof depends on
+how many of those four are recorded (\code{stuck_min_rows}, below).}
 }
 Symptom rows of one station that are at most \code{merge_gap_hours} apart form
 one \strong{episode}. Every row of the station from \code{pad_hours} before the first
@@ -39,9 +40,34 @@ to \code{pad_hours} after the last symptom row of the episode is flagged, so
 the in-between rows (such as the 14:00 row on 2026-10-23, ratio 2.77) go
 with it.
 
-The ratio bound of 3, the 6-row stuck run and the 3-hour merge gap are
-package conventions chosen against the October 2026 fault and the
-2019-2026 record (see \code{tests/testthat/test-wave-faults.R}), not published
-limits.
+\strong{Calm sea is not a fault.} The buoy reports \code{Hmax} in steps of 0.1 to
+0.2 m and gives 0 when the waves are too small for it. In the 2019-2026
+record 2,104 rows have \code{Hs} from 0.08 to 0.35 m and \code{Hmax} 0; no row has
+\code{Hmax} 0 with \code{Hs} between 0.36 and 0.81 m; the zeros above that come from
+faults. \code{hmax_floor_hs} (0.5 m) lies in that empty range, so any limit
+between 0.36 and 0.81 m gives the same result. Such a zero gets the reason
+\code{hmax_floor}: its \code{Hmax} is treated as missing, but the row is not a fault,
+starts no episode and has no hours around it left out.
+
+\strong{How many repeats prove a stuck record.} \code{Hs} and mean period are rounded
+to coarse steps, so in steady sea they repeat by chance; a direction and a
+spread almost never do. The limits were read from the 2019-2026 record by
+hiding columns and counting the runs in which a hidden column still changed
+(so the record was not stuck):
+\itemize{
+\item All four of peak period, both directions and spread recorded, or
+three of them (spread or mean direction missing): 2 rows. By chance,
+two rows agree fewer than 30 times in the 277,057 pairs of hours.
+\item Two recorded: 4 rows. Chance runs reach 3.
+\item One or none recorded (M6 in early 2019, when \code{Hs} came in steps of
+0.1 m and the period in whole seconds): 24 rows. With that rounding,
+chance runs reach 23.
+}
+A run of unchanged \code{Hs} and period in which a direction or the spread still
+changes is never called stuck, however long it is.
+
+The limits are package conventions chosen from the October 2026 fault and
+the 2019-2026 record (see \code{tests/testthat/test-wave-faults.R}), not
+published limits.
 }
 \keyword{internal}

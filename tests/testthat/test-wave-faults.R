@@ -75,23 +75,101 @@ test_that("missing values are not faults", {
   expect_false(any(flag_wave_faults(d)$wave_fault))
 })
 
-test_that("stuck: 6 identical Hs and period rows are flagged, 5 are not", {
-  mk <- function(n) fault_rows(time = at(seq_len(n) - 1), wave_height = 2.695,
-                               hmax = 4, wave_period = 4.922)
-  expect_equal(sum(flag_wave_faults(mk(5))$wave_fault), 0L)
-  expect_equal(sum(flag_wave_faults(mk(6))$wave_fault), 6L)
-  expect_equal(unique(flag_wave_faults(mk(6))$wave_fault_reason), "hs_stuck")
+# A steady wave record of `n` hourly rows, every column repeated.
+repeated <- function(n, ..., start = 0) {
+  fault_rows(time = at(start + seq_len(n) - 1), wave_height = 2.695, hmax = 4 + seq_len(n) / 100,
+             wave_period = 4.922, tp = 8.2, mean_wave_direction = 210,
+             thtp = 215.1, sprtp = 30.4, ...)
+}
+
+test_that("stuck: with directions and spread recorded, two identical records are enough", {
+  one <- flag_wave_faults(repeated(1))
+  expect_false(any(one$wave_fault | one$wave_stuck))
+  two <- flag_wave_faults(repeated(2))
+  expect_equal(two$wave_stuck, c(TRUE, TRUE))
+  expect_equal(two$wave_fault_reason, c("hs_stuck", "hs_stuck"))
 })
 
-test_that("stuck needs the period too, and a gap ends the run", {
-  hs_only <- fault_rows(time = at(0:7), wave_height = 1.2, hmax = 2,
-                        wave_period = c(5, 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7))
-  expect_false(any(flag_wave_faults(hs_only)$wave_fault))
-  no_period <- hs_only[, c("time", "station_id", "wave_height", "hmax")]
-  expect_false(any(flag_wave_faults(no_period)$wave_fault))
-  gap <- fault_rows(time = at(c(0:2, 10:12)), wave_height = 1.2, hmax = 2,
-                    wave_period = 6)
-  expect_false(any(flag_wave_faults(gap)$wave_fault))
+test_that("the real M4 repeat of 2026-01-11 is flagged, with its two former rogue waves", {
+  # recorded rows, 16:00 to 23:00 UTC (committed seed data)
+  m4 <- fault_rows(
+    time = as.POSIXct("2026-01-11 16:00", tz = "UTC") + 3600 * 0:7, station_id = "M4",
+    wave_height = c(3.750, rep(3.164, 4), rep(5.039, 3)),
+    hmax = c(5.781, 5.156, 5.000, 6.719, 6.563, 8.438, 6.875, 7.813),
+    wave_period = c(7.617, rep(6.797, 4), rep(8.086, 3)),
+    tp = c(10.547, rep(9.141, 4), rep(9.961, 3)),
+    mean_wave_direction = c(229, rep(215, 4), rep(246, 3)),
+    thtp = c(241.875, rep(229.219, 4), rep(247.5, 3)),
+    sprtp = c(92.813, rep(143.438, 4), rep(87.188, 3))
+  )
+  f <- flag_wave_faults(m4)
+  expect_equal(f$wave_stuck, c(FALSE, rep(TRUE, 7)))
+  expect_equal(sum(is_rogue_wave(m4$hmax, m4$wave_height)), 2L)
+  expect_equal(sum(is_rogue_wave(m4$hmax, m4$wave_height, f$wave_fault)), 0L)
+})
+
+test_that("a direction or the spread that still changes means the record is not stuck", {
+  for (col in c("tp", "mean_wave_direction", "thtp", "sprtp")) {
+    d <- repeated(30)
+    d[[col]] <- d[[col]] + seq_len(30)
+    f <- flag_wave_faults(d)
+    expect_false(any(f$wave_stuck), info = col)
+    expect_false(any(f$wave_fault), info = col)
+  }
+})
+
+test_that("the rows needed rise as fewer directions are recorded", {
+  stuck_rows <- function(n, missing) {
+    d <- repeated(n)
+    d[missing] <- NA_real_
+    sum(flag_wave_faults(d)$wave_stuck)
+  }
+  # three of four: the spread, or the mean direction, was not recorded
+  expect_equal(stuck_rows(2, "sprtp"), 2L)
+  expect_equal(stuck_rows(2, "mean_wave_direction"), 2L)
+  # two of four
+  expect_equal(stuck_rows(3, c("sprtp", "mean_wave_direction")), 0L)
+  expect_equal(stuck_rows(4, c("sprtp", "mean_wave_direction")), 4L)
+  # none: chance runs reach 23 rows in the record (M6, early 2019)
+  none <- c("tp", "mean_wave_direction", "thtp", "sprtp")
+  expect_equal(stuck_rows(23, none), 0L)
+  expect_equal(stuck_rows(24, none), 24L)
+  # a table without the columns is the same as one in which they are empty
+  d <- repeated(24)
+  expect_equal(sum(flag_wave_faults(d[setdiff(names(d), none)])$wave_stuck), 24L)
+  expect_equal(sum(flag_wave_faults(d[-1, setdiff(names(d), none)])$wave_stuck), 0L)
+})
+
+test_that("stuck needs the period, and a gap ends the run", {
+  d <- repeated(30)
+  expect_false(any(flag_wave_faults(d[setdiff(names(d), "wave_period")])$wave_fault))
+  gap <- rbind(repeated(1), repeated(1, start = 4))
+  expect_false(any(flag_wave_faults(gap)$wave_stuck))
+  near <- rbind(repeated(1), repeated(1, start = 3))
+  expect_true(all(flag_wave_faults(near)$wave_stuck))
+})
+
+test_that("Hmax of 0 in calm sea is a floor, not a fault, and has no margin", {
+  limit <- .wave_fault_rules$hmax_floor_hs
+  d <- fault_rows(time = at(0:4), wave_height = c(0.35, 0.3, 0.234, 0.3, 0.35),
+                  hmax = c(0.6, 0.5, 0, 0.5, 0.6), wave_period = 3:7)
+  f <- flag_wave_faults(d)
+  expect_false(any(f$wave_fault))
+  expect_equal(f$wave_fault_reason, c(NA, NA, "hmax_floor", NA, NA))
+  # its Hmax is missing, its Hs stays, the hours beside it are untouched
+  m <- mask_wave_faults(d)
+  expect_equal(m$hmax, c(0.6, 0.5, NA, 0.5, 0.6))
+  expect_equal(m$wave_height, d$wave_height)
+  # at the limit it is a fault, just below it is not
+  edge <- fault_rows(time = at(c(0, 10)), wave_height = c(limit, limit - 0.001),
+                     hmax = 0, wave_period = 5:6)
+  expect_equal(flag_wave_faults(edge)$wave_fault_reason, c("hmax_zero", "hmax_floor"))
+})
+
+test_that("a calm zero inside a fault episode belongs to the episode", {
+  d <- fault_rows(time = at(0:2), wave_height = c(3, 0.3, 3), hmax = c(12, 0, 12),
+                  wave_period = 5:7)
+  expect_equal(flag_wave_faults(d)$wave_fault_reason, c("ratio", "episode", "ratio"))
 })
 
 test_that("episodes: rows within 3 h of each other merge, further apart do not", {
@@ -140,18 +218,54 @@ test_that("mask_faulty_hmax blanks Hmax only, keeps Hs and the raw value", {
   expect_equal(m$hmax[!m$wave_fault], m2$hmax[!m$wave_fault])
 })
 
-test_that("summarise_wave_faults counts rows per station", {
+test_that("mask_wave_faults also blanks Hs in the stuck record, and only there", {
+  m2 <- read_m2_fault_fixture()
+  m <- mask_wave_faults(m2)
+  expect_equal(sum(m$wave_stuck), 162L)  # 15:00 on the 23rd to 08:00 on the 30th
+  expect_true(all(is.na(m$wave_height[m$wave_stuck])))
+  expect_equal(m$wave_height[!m$wave_stuck], m2$wave_height[!m$wave_stuck])
+  # rows of the episode with a moving Hs keep it
+  expect_gt(sum(m$wave_fault & !is.na(m$wave_height)), 0L)
+  expect_equal(m$wave_height_raw, m2$wave_height)
+  expect_equal(m$hmax, mask_faulty_hmax(m2)$hmax)
+  expect_equal(nrow(m), nrow(m2))
+})
+
+test_that("summarise_wave_faults keeps faults, rogue waves, Hs and calm zeros apart", {
   d <- rbind(
-    fault_rows(time = at(0:3), station_id = "M2", wave_height = 3,
-               hmax = c(12, 5, 5, 5), wave_period = 5:8),
-    fault_rows(time = at(0:1), station_id = "M3", wave_height = 3,
-               hmax = c(5, 5), wave_period = 5:6)
+    fault_rows(time = at(0:4), station_id = "M2", wave_height = c(3, 3, 3, NA, 3),
+               hmax = c(5, 12, 5, NA, 5), wave_period = 5:9),
+    fault_rows(time = at(0:1), station_id = "M3", wave_height = c(0.2, 0.3),
+               hmax = c(0, 0.5), wave_period = 5:6)
   )
+  d$time[4] <- at(2) + 1800          # an hour of the episode without a reading
   s <- summarise_wave_faults(flag_wave_faults(d))
   expect_equal(s$station_id, c("M2", "M3"))
-  expect_equal(s$n_rows, c(4L, 2L))
-  expect_equal(s$n_fault, c(2L, 0L))
-  expect_equal(s$n_episode_only, c(1L, 0L))
+  expect_equal(s$n_rows, c(5L, 2L))
+  expect_equal(s$n_fault, c(3L, 0L))
+  expect_equal(s$n_episode_only, c(2L, 0L))
+  expect_equal(s$n_hmax_left_out, c(3L, 0L))
+  expect_equal(s$n_rogue_left_out, c(1L, 0L))
+  expect_equal(s$n_hs_left_out, c(0L, 0L))
+  expect_equal(s$n_hmax_floor, c(0L, 1L))
+  # an episode hour without an Hmax is a flagged row, but no reading left out
+  d$wave_fault <- NULL
+  gone <- d[c(1, 2, 4), ]
+  gone$time <- at(0:2)
+  s <- summarise_wave_faults(flag_wave_faults(gone))
+  expect_equal(c(s$n_fault, s$n_hmax_left_out), c(3L, 2L))
+  # masking first gives the same counts
+  expect_equal(summarise_wave_faults(mask_wave_faults(gone)), s)
+})
+
+test_that("the published note states each count separately", {
+  s <- data.frame(n_hmax_left_out = c(3000, 182), n_rogue_left_out = c(140, 4),
+                  n_hs_left_out = c(1, 0), n_hmax_floor = c(2000, 135))
+  txt <- wave_left_out_note(s)
+  expect_match(txt, "3,182 Hmax readings", fixed = TRUE)
+  expect_match(txt, "Of these, 144 would have counted as rogue waves", fixed = TRUE)
+  expect_match(txt, "in the 1 hour in which", fixed = TRUE)
+  expect_match(txt, "not as faults: 2,135 Hmax readings of 0 in calm sea", fixed = TRUE)
 })
 
 test_that("bad input aborts with a message", {
@@ -175,20 +289,63 @@ test_that("the ratio bound has one home, shared with the storm summary", {
   expect_match(src, ".wave_fault_rules", fixed = TRUE)
 })
 
-test_that("the seed record: faults stay a small share and kept rogue events stay plausible", {
+# The seed record grows by itself every few hours, and one long fault moves a
+# station's share by itself, so this test holds the flags to their definition
+# and sets no limit on how many there are.
+test_that("the seed record: every flag has its reason, and no symptom is missed", {
   path <- test_path("..", "..", "docs", "vignettes", "data", "buoy_data.parquet")
   skip_if_not(file.exists(path))
   d <- as.data.frame(arrow::read_parquet(path))
+  d <- d[order(d$station_id, d$time), ]
   f <- flag_wave_faults(d)
-  s <- summarise_wave_faults(f)
-  expect_true(all(s$share_fault < 0.06))
-  rogue <- !is.na(f$hmax) & f$wave_height >= 2 & f$hmax > 2 * f$wave_height
-  kept <- rogue & !f$wave_fault
-  expect_gt(sum(kept) / sum(rogue), 0.9)
-  expect_lte(max((f$hmax / f$wave_height)[kept]), .wave_fault_rules$max_hmax_hs_ratio)
-  # every rogue event lost to a ratio test really is above the bound
-  lost_ratio <- rogue & f$wave_fault_reason %in% "ratio"
-  expect_true(all((f$hmax / f$wave_height)[lost_ratio] > .wave_fault_rules$max_hmax_hs_ratio))
+  r <- .wave_fault_rules
+  ratio <- d$hmax / d$wave_height
+  read <- !is.na(d$hmax) & !is.na(d$wave_height) & d$wave_height > 0
+  symptom <- f$wave_stuck |
+    (read & (ratio > r$max_hmax_hs_ratio | (d$hmax > 0 & d$hmax < d$wave_height) |
+               (d$hmax == 0 & d$wave_height >= r$hmax_floor_hs)))
+  # both ways: a symptom is a flag with its own reason, and the other flagged
+  # rows lie within the margin or between two symptoms of one episode
+  expect_true(all(f$wave_fault[symptom]))
+  own_reason <- c("ratio", "hmax_zero", "hmax_below_hs", "hs_stuck")
+  expect_identical(symptom, f$wave_fault_reason %in% own_reason)
+  only <- which(f$wave_fault & !symptom)
+  near <- vapply(only, function(i) {
+    t <- as.numeric(d$time[symptom & d$station_id == d$station_id[i]])
+    before <- t[t <= as.numeric(d$time[i])]
+    after <- t[t >= as.numeric(d$time[i])]
+    to_before <- if (length(before)) as.numeric(d$time[i]) - max(before) else Inf
+    to_after <- if (length(after)) min(after) - as.numeric(d$time[i]) else Inf
+    min(to_before, to_after) <= r$pad_hours * 3600 ||
+      to_before + to_after <= r$merge_gap_hours * 3600
+  }, logical(1))
+  expect_true(all(near))
+  # a stuck row repeats a neighbour: same Hs, period and recorded directions
+  cols <- c("wave_height", "wave_period", r$stuck_extra_columns)
+  n <- nrow(d)
+  same_as_next <- Reduce(`&`, lapply(cols, function(v) {
+    eq <- d[[v]][-1] == d[[v]][-n]
+    is.na(eq) | eq
+  })) & d$station_id[-1] == d$station_id[-n]
+  repeats <- c(FALSE, same_as_next) | c(same_as_next, FALSE)
+  expect_true(all(repeats[f$wave_stuck]))
+  # calm zeros are marked, never flagged
+  calm <- f$wave_fault_reason %in% "hmax_floor"
+  expect_true(all(d$hmax[calm] == 0 & d$wave_height[calm] < r$hmax_floor_hs))
+  expect_false(any(f$wave_fault[calm]))
+  # the test has something to hold on to
+  expect_gt(sum(symptom), 0L)
+  expect_gt(sum(calm), 0L)
+})
+
+test_that("the seed record has no Hmax of 0 near the calm-sea limit, so its place does not matter", {
+  path <- test_path("..", "..", "docs", "vignettes", "data", "buoy_data.parquet")
+  skip_if_not(file.exists(path))
+  d <- as.data.frame(arrow::read_parquet(path))
+  limit <- .wave_fault_rules$hmax_floor_hs
+  hs <- d$wave_height[d$hmax %in% 0 & !is.na(d$wave_height)]
+  expect_equal(sum(hs > limit - 0.1 & hs < limit + 0.1), 0L)
+  expect_gt(sum(hs < limit), 100L)
 })
 
 # ---- rogue-wave detection and statistics on a database ----------------------

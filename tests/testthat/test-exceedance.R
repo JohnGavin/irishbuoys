@@ -128,6 +128,38 @@ test_that("data checks count NA rows, Hmax < Hs and Hmax/Hs > 3", {
   expect_match(prep$caption, "NA")
 })
 
+test_that("masked readings are counted as left out, not as missing", {
+  d <- make_exceedance_data(40)
+  d$hmax[1] <- NA_real_                    # really missing
+  d$hmax[10] <- d$wave_height[10] * 0.9    # Hmax < Hs
+  d$hmax[20] <- d$wave_height[20] * 3.5    # ratio > 3
+  d$wave_height[30] <- 0.3
+  d$hmax[30] <- 0                          # calm sea
+  raw <- irishbuoys:::.ib_exceedance_prep(d)
+  prep <- irishbuoys:::.ib_exceedance_prep(mask_wave_faults(d))
+  # the checks on the recorded values do not change with the masking
+  expect_equal(prep$checks$n_na_dropped, 1L)
+  expect_equal(raw$checks$n_na_dropped, 1L)
+  expect_equal(prep$checks$n_hmax_lt_hs, 2L)   # the zero is below Hs too
+  expect_equal(prep$checks$n_hmax_lt_hs, raw$checks$n_hmax_lt_hs)
+  expect_equal(prep$checks$n_ratio_gt_3, 1L)
+  expect_equal(prep$checks$n_calm_left_out, 1L)
+  # each fault takes the station's reading with it (stations alternate, so the
+  # hours beside it belong to the other station)
+  expect_equal(prep$checks$n_fault_left_out, 2L)
+  # every record is accounted for once
+  k <- prep$checks
+  expect_equal(k$n_input, k$n_na_dropped + k$n_not_computable + k$n_fault_left_out +
+                 k$n_calm_left_out + k$n_plotted)
+  expect_match(prep$caption, "2 are left out as suspected sensor faults and 1 as Hmax 0 in calm sea",
+               fixed = TRUE)
+  expect_match(prep$caption, "2 have Hmax below Hs and 1 have Hmax/Hs above 3", fixed = TRUE)
+  # plotly drops whatever stands between "<" and ">" as if it were a tag
+  expect_no_match(prep$caption, "[<>]")
+  expect_no_match(raw$caption, "[<>]")
+  expect_match(raw$caption, "not looked for", fixed = TRUE)
+})
+
 test_that("Hs = 0 rows are dropped from the model and counted", {
   d <- make_exceedance_data(6)
   d$wave_height[1] <- 0

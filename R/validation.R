@@ -207,17 +207,23 @@ validate_rogue_events <- function(data,
     ))
   }
 
+  rule <- rogue_wave_rule()
   agent <- pointblank::create_agent(
     tbl = data,
     tbl_name = target_name,
     label = paste0("Rogue wave events validation (", nrow(data), " events)")
   ) |>
     pointblank::col_exists(columns = c("station_id", "time", "wave_height", "hmax", "rogue_ratio")) |>
-    # Rogue ratio must be > 2.0 by definition
+    # The definition of a rogue wave: rogue_wave_rule()
     pointblank::col_vals_gt(
       columns = "rogue_ratio",
-      value = 2.0,
-      label = "Rogue ratio > 2.0"
+      value = rule$ratio,
+      label = paste("Rogue ratio >", rule$ratio)
+    ) |>
+    pointblank::col_vals_gte(
+      columns = "wave_height",
+      value = rule$min_hs,
+      label = paste("Hs at least", rule$min_hs, "m")
     ) |>
     # hmax must be greater than wave_height
     pointblank::col_vals_expr(
