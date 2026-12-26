@@ -24,6 +24,7 @@ plan_dashboard <- list(
       on.exit(DBI::dbDisconnect(con))
 
       data <- buoy_tbl(con) |>
+        qc_filter_usable() |>
         dplyr::select(
           "station_id", "time", "wave_height", "hmax", "wave_period",
           "wind_speed", "gust", "wind_direction", "atmospheric_pressure",

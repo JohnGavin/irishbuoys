@@ -47,7 +47,7 @@ plan_quality_control <- list(
       buoy_tbl <- dplyr::tbl(con, "buoy_data") |>
         qc_filter_usable() |>
         dplyr::collect() |>
-        mask_faulty_hmax()  # sensor-fault episodes: Hmax left out, not deleted
+        mask_wave_faults()  # sensor faults: Hmax and repeated Hs left out, not deleted
 
       # Wave height outliers
       wave_outliers <- buoy_tbl |>
@@ -84,11 +84,8 @@ plan_quality_control <- list(
       dplyr::tbl(con, "buoy_data") |>
         qc_filter_usable() |>
         dplyr::collect() |>
-        mask_faulty_hmax() |>
-        dplyr::filter(
-          hmax > 2 * wave_height,
-          wave_height > 0
-        ) |>
+        mask_wave_faults() |>
+        dplyr::filter(is_rogue_wave(hmax, wave_height, wave_fault)) |>
         dplyr::mutate(
           height_ratio = hmax / wave_height
         ) |>

@@ -90,7 +90,9 @@ test_that("each table states its threshold from the shared constants", {
                fixed = TRUE)
   expect_match(html, paste0("above ", rules$storm_winds$threshold, " kn"),
                fixed = TRUE)
-  expect_match(html, paste0("more than ", rules$rogue_wave$ratio, " times"),
+  expect_match(html, paste0("more than ", rogue_wave_rule()$ratio, " times"),
+               fixed = TRUE)
+  expect_match(html, paste0("Hs at least ", rogue_wave_rule()$min_hs, " m"),
                fixed = TRUE)
 })
 

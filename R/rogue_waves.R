@@ -86,8 +86,8 @@ rogue_wave_rule_text <- function() {
 #' @param end_date Optional end date filter
 #' @param stations Optional vector of station IDs to filter
 #'
-#' @return Data frame of rogue wave events with associated conditions. Readings
-#'   in suspected sensor-fault episodes ([flag_wave_faults()]) are left out;
+#' @return Data frame of rogue wave events with associated conditions, from rows
+#'   with a usable quality flag ([qc_filter_usable()]). Readings in suspected sensor-fault episodes ([flag_wave_faults()]) are left out;
 #'   their number is in `attr(x, "n_suspect_excluded")`.
 #'
 #' @export
@@ -133,7 +133,7 @@ detect_rogue_waves <- function(
   # Rows are read first and flagged for sensor-fault episodes (R/wave_faults.R)
   # because an episode needs the rows around a reading, not only the reading.
   # Context hours before `start_date` let an episode that began earlier be seen.
-  tbl_ref <- buoy_tbl(con)
+  tbl_ref <- buoy_tbl(con) |> qc_filter_usable()
   if (!is.null(stations)) {
     tbl_ref <- tbl_ref |> dplyr::filter(.data$station_id %in% !!stations)
   }
@@ -228,7 +228,7 @@ analyze_rogue_statistics <- function(
   # Eligible observations: wave_height >= threshold with valid hmax, outside
   # sensor-fault episodes. All rows are read and flagged first because an
   # episode needs the rows around a reading (R/wave_faults.R).
-  all_rows <- buoy_tbl(con) |> dplyr::collect()
+  all_rows <- buoy_tbl(con) |> qc_filter_usable() |> dplyr::collect()
   all_rows$time <- as.POSIXct(all_rows$time, tz = "UTC")
   all_rows <- flag_wave_faults(all_rows)
   eligible_all <- all_rows[

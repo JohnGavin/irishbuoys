@@ -53,10 +53,8 @@ test_that("validate_rogue_events warns about an event in a sea below the limit",
   expect_warning(validate_rogue_events(small), "issues")
 })
 
-# No page or plan may carry its own rogue-wave comparison. The files named here
-# belong to the weekly email and telemetry work and still have one.
+# No page or plan may carry its own rogue-wave comparison.
 own_rule <- "(hmax|wave_ratio|rogue_ratio|Signif Wave|\\bHs\\b)[^\\n]{0,30}>\\s*\\*{0,2}2(\\.0)?(?![0-9.])|>\\s*2(\\.0)?\\s*(x|\\*|×)"
-elsewhere <- c("plan_quality_control.R", "plan_telemetry.R", "email_summary.R", "telemetry.qmd")
 
 test_that("no second copy of the ratio in code or pages", {
   root <- test_path("..", "..")
@@ -66,7 +64,6 @@ test_that("no second copy of the ratio in code or pages", {
     list.files(file.path(root, "R", "tar_plans"), "\\.R$", full.names = TRUE),
     list.files(file.path(root, "vignettes"), "\\.qmd$", full.names = TRUE)
   )
-  files <- files[!basename(files) %in% elsewhere]
   hits <- unlist(lapply(files, function(f) {
     l <- readLines(f, warn = FALSE)
     # comments are not code; the README query is text for users (tested below)

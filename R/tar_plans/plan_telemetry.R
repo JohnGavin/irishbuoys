@@ -424,16 +424,16 @@ plan_telemetry <- list(
         rogue <- dplyr::tbl(con, "buoy_data") |>
           qc_filter_usable() |>
           dplyr::collect() |>
-          mask_faulty_hmax() |>  # sensor-fault episodes: Hmax left out
+          mask_wave_faults() |>  # suspected sensor faults left out
           dplyr::mutate(
             month = lubridate::floor_date(time, "month"),
-            is_rogue = hmax > 2 * wave_height & wave_height > 0
+            is_rogue = is_rogue_wave(hmax, wave_height, wave_fault)
           ) |>
           dplyr::group_by(month, station_id) |>
           dplyr::summarise(
             total_observations = dplyr::n(),
-            rogue_events = sum(is_rogue, na.rm = TRUE),
-            rogue_pct = round(100.0 * sum(is_rogue, na.rm = TRUE) / dplyr::n(), 2),
+            rogue_events = sum(is_rogue),
+            rogue_pct = round(100.0 * sum(is_rogue) / dplyr::n(), 2),
             .groups = "drop"
           ) |>
           dplyr::arrange(month, station_id)
@@ -783,7 +783,11 @@ plan_telemetry <- list(
         ggplot2::geom_point(size = 2) +
         ggplot2::labs(
           title = "Rogue Wave Event Frequency",
-          subtitle = "Percentage of observations where Max Wave > 2x Signif Wave",
+          subtitle = paste0(
+            format(sum(data$rogue_events), big.mark = ","),
+            " events, as a percentage of all hourly records\n",
+            rogue_wave_rule_text()
+          ),
           x = "Month",
           y = "Rogue Events (%)",
           color = "Station"

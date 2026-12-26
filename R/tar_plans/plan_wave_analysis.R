@@ -50,10 +50,8 @@ plan_wave_analysis <- list(
         # only the hours that lack its own variable. (Asking for a wave height
         # here removed wind readings from the wind results.)
         data <- buoy_tbl(con) |>
-          dplyr::filter(
-            .data$station_id == station,
-            !is.na(.data$qc_flag)
-          ) |>
+          dplyr::filter(.data$station_id == station) |>
+          qc_filter_usable() |>
           dplyr::select(
             "station_id", "time", "wave_height", "hmax", "wave_period", "tp",
             "wind_speed", "wind_direction", "gust", "atmospheric_pressure",
@@ -83,7 +81,7 @@ plan_wave_analysis <- list(
         analysis_per_station_M5,
         analysis_per_station_M6
       )
-      cli::cli_alert_success("Loaded {nrow(data)} observations that carry a quality flag")
+      cli::cli_alert_success("Loaded {nrow(data)} observations with a usable quality flag")
       # Hmax of rows in sensor-fault episodes, and Hs of stuck records, are set
       # to NA (raw values kept in hmax_raw and wave_height_raw) so rogue-wave
       # counts, return levels, lags, trends and records leave them out. No row

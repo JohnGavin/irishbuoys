@@ -3,13 +3,12 @@
 # the event queries in generate_weekly_summary() use the same thresholds.
 
 # Event rules. Units: Hs and Hmax in metres ("m"), wind speed in knots ("kn");
-# these agree with get_data_dictionary() (checked in tests).
+# these agree with get_data_dictionary() (checked in tests). The rogue-wave
+# limits are not here: they come from rogue_wave_rule().
 .email_rules <- list(
   high_waves = list(event_type = "High Waves", threshold = 8, unit = "m"),
   storm_winds = list(event_type = "Storm Winds", threshold = 48, unit = "kn"),
-  rogue_wave = list(
-    event_type = "Rogue Wave", ratio = 2, min_hs = 2, unit = "m"
-  )
+  rogue_wave = list(event_type = "Rogue Wave", unit = "m")
 )
 
 # Maximum events shown per event table (the email says when rows are cut).
@@ -133,8 +132,9 @@ email_event_table <- function(evt, type_key, max_rows = .email_max_events_per_ta
     ),
     rogue_wave = paste0(
       "Rule: maximum wave height (Hmax, the single highest wave in the ",
-      "measurement period) more than ", rule$ratio, " times the Hs, and Hs ",
-      "above ", rule$min_hs, " ", rule$unit, "."
+      "measurement period) more than ", rogue_wave_rule()$ratio,
+      " times the Hs, and Hs at least ", rogue_wave_rule()$min_hs, " ",
+      rule$unit, "."
     )
   )
 
@@ -548,13 +548,30 @@ generate_weekly_summary <- function(
     }
   }
 
-  # Base filtered reference for the current week
-  base_current <- buoy_tbl(con) |>
-    dplyr::filter(
-      .data$time >= !!as.POSIXct(start_date, tz = "UTC"),
-      .data$time < !!as.POSIXct(current_date, tz = "UTC")
+  # All rows up to the end of the week, with suspected sensor faults left out
+  # (R/wave_faults.R): Hmax is NA in a fault episode, Hs is NA in a repeated
+  # record. The whole wave record is read (the periods, directions and spread
+  # too), because without it a repeated record is found only after 24 rows, and
+  # all weeks are flagged together so that an episode is seen from its start.
+  # Rows are only marked, never dropped.
+  start_time <- as.POSIXct(start_date, tz = "UTC")
+  end_time <- as.POSIXct(current_date, tz = "UTC")
+  obs <- buoy_tbl(con) |>
+    dplyr::filter(.data$time < !!end_time) |>
+    apply_qc() |>
+    dplyr::select(
+      "station_id", "time", "wave_height", "wave_period", "hmax", "tp",
+      "mean_wave_direction", "thtp", "sprtp", "wind_speed", "air_temperature",
+      "sea_temperature"
     ) |>
-    apply_qc()
+    dplyr::collect()
+  obs$time <- as.POSIXct(obs$time, tz = "UTC")
+  obs <- mask_wave_faults(obs)
+  week_obs <- dplyr::filter(obs, .data$time >= !!start_time)
+
+  # Mean and highest of the readings there are; NA when there is none
+  avg <- function(x) if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)
+  peak <- function(x) if (all(is.na(x))) NA_real_ else max(x, na.rm = TRUE)
 
   # Current week statistics.
   # MANDATORY: start from canonical station list, left-join data.
@@ -562,22 +579,21 @@ generate_weekly_summary <- function(
   # See rule: never-drop-missing-stations.
   all_stations <- get_station_info()
 
-  current_week_data <- base_current |>
+  current_week_data <- week_obs |>
     dplyr::group_by(.data$station_id) |>
     dplyr::summarise(
-      avg_wave_height = mean(.data$wave_height, na.rm = TRUE),
+      avg_wave_height = avg(.data$wave_height),
       # Peak of the hourly significant wave height (Hs), NOT the highest
-      # single wave; that is `max_hmax`, added below from rows outside
-      # sensor-fault episodes.
-      max_wave_height = max(.data$wave_height, na.rm = TRUE),
-      avg_wind_speed = mean(.data$wind_speed, na.rm = TRUE),
-      max_wind_speed = max(.data$wind_speed, na.rm = TRUE),
-      avg_air_temp = mean(.data$air_temperature, na.rm = TRUE),
-      avg_sea_temp = mean(.data$sea_temperature, na.rm = TRUE),
+      # single wave; that is `max_hmax`.
+      max_wave_height = peak(.data$wave_height),
+      avg_wind_speed = avg(.data$wind_speed),
+      max_wind_speed = peak(.data$wind_speed),
+      avg_air_temp = avg(.data$air_temperature),
+      avg_sea_temp = avg(.data$sea_temperature),
       n_observations = dplyr::n(),
+      max_hmax = peak(.data$hmax),
       .groups = "drop"
-    ) |>
-    dplyr::collect()
+    )
 
   current_week <- all_stations |>
     dplyr::select("station_id") |>
@@ -587,58 +603,26 @@ generate_weekly_summary <- function(
       status = dplyr::if_else(n_observations == 0L, "offline", "reporting")
     )
 
-  # Wave rows of the week plus context, with sensor-fault episodes flagged
-  # (R/wave_faults.R). Context hours before the window let an episode or a
-  # stuck run that began earlier be seen. Rows are only marked, never dropped.
-  wave_context <- buoy_tbl(con) |>
-    dplyr::filter(
-      .data$time >= !!(as.POSIXct(start_date, tz = "UTC") -
-                         .wave_fault_rules$context_hours * 3600),
-      .data$time < !!as.POSIXct(current_date, tz = "UTC")
-    ) |>
-    apply_qc() |>
-    dplyr::select(
-      "station_id", "time", "wave_height", "wave_period", "hmax"
-    ) |>
-    dplyr::collect()
-  wave_context$time <- as.POSIXct(wave_context$time, tz = "UTC")
-  wave_context <- flag_wave_faults(wave_context)
-  wave_week <- wave_context[
-    wave_context$time >= as.POSIXct(start_date, tz = "UTC"), , drop = FALSE
-  ]
-
-  # Highest single wave (Hmax) of the week per station, outside the episodes.
-  current_week$max_hmax <- vapply(current_week$station_id, function(s) {
-    v <- wave_week$hmax[wave_week$station_id == s & !wave_week$wave_fault &
-                          !is.na(wave_week$hmax)]
-    if (length(v) > 0L) max(v) else NA_real_
-  }, numeric(1))
-
   # Previous week comparison
-  prev_week <- buoy_tbl(con) |>
+  prev_week <- obs |>
     dplyr::filter(
       .data$time >= !!as.POSIXct(start_date - 7, tz = "UTC"),
-      .data$time < !!as.POSIXct(start_date, tz = "UTC")
+      .data$time < !!start_time
     ) |>
-    apply_qc() |>
     dplyr::group_by(.data$station_id) |>
     dplyr::summarise(
-      avg_wave_height = mean(.data$wave_height, na.rm = TRUE),
-      max_wave_height = max(.data$wave_height, na.rm = TRUE),
-      avg_wind_speed = mean(.data$wind_speed, na.rm = TRUE),
-      max_wind_speed = max(.data$wind_speed, na.rm = TRUE),
-      avg_air_temp = mean(.data$air_temperature, na.rm = TRUE),
+      avg_wave_height = avg(.data$wave_height),
+      max_wave_height = peak(.data$wave_height),
+      avg_wind_speed = avg(.data$wind_speed),
+      max_wind_speed = peak(.data$wind_speed),
+      avg_air_temp = avg(.data$air_temperature),
       .groups = "drop"
-    ) |>
-    dplyr::collect()
+    )
 
   # Historical averages for this time of year
-  # Collect historical data, then filter by ISO week in R
   current_week_num <- as.integer(format(current_date, "%W"))
-  historical <- buoy_tbl(con) |>
-    dplyr::filter(.data$time < !!as.POSIXct(start_date, tz = "UTC")) |>
-    apply_qc() |>
-    dplyr::collect() |>
+  historical <- obs |>
+    dplyr::filter(.data$time < !!start_time) |>
     dplyr::mutate(week_num = as.integer(format(.data$time, "%W"))) |>
     dplyr::filter(.data$week_num == !!current_week_num) |>
     dplyr::group_by(.data$station_id) |>
@@ -654,42 +638,37 @@ generate_weekly_summary <- function(
 
   # Check for extreme events — three separate dplyr queries bound together
   # Thresholds and event labels come from `.email_rules` (one home); the
-  # email text is built from the same constants. `value` is the single
+  # email text is built from the same constants. The rogue-wave limits are
+  # those of rogue_wave_rule(). `value` is the single
   # measure of the event type; `hs` is the significant wave height each
   # event was judged against (rogue waves need it to be interpretable).
   hw_threshold <- .email_rules$high_waves$threshold
   sw_threshold <- .email_rules$storm_winds$threshold
-  rogue_ratio <- .email_rules$rogue_wave$ratio
-  rogue_min_hs <- .email_rules$rogue_wave$min_hs
 
-  high_waves <- base_current |>
+  high_waves <- week_obs |>
     dplyr::filter(.data$wave_height > !!hw_threshold) |>
     dplyr::transmute(
       station_id = .data$station_id,
       time = .data$time,
-      event_type = !!.email_rules$high_waves$event_type,
+      event_type = .email_rules$high_waves$event_type,
       value = .data$wave_height,
       hs = .data$wave_height
-    ) |>
-    dplyr::collect()
+    )
 
-  storm_winds <- base_current |>
+  storm_winds <- week_obs |>
     dplyr::filter(.data$wind_speed > !!sw_threshold) |>
     dplyr::transmute(
       station_id = .data$station_id,
       time = .data$time,
-      event_type = !!.email_rules$storm_winds$event_type,
+      event_type = .email_rules$storm_winds$event_type,
       value = .data$wind_speed,
       hs = .data$wave_height
-    ) |>
-    dplyr::collect()
+    )
 
-  # Rogue waves: the rule is applied in R on the flagged rows, so a row in a
-  # sensor-fault episode is counted as left out, never listed.
-  is_rogue_rule <- !is.na(wave_week$hmax) & !is.na(wave_week$wave_height) &
-    wave_week$hmax > rogue_ratio * wave_week$wave_height &
-    wave_week$wave_height > rogue_min_hs
-  rogue_waves <- wave_week[is_rogue_rule & !wave_week$wave_fault, , drop = FALSE] |>
+  # Rogue waves: the one rule of the package. Hmax is already NA in a
+  # sensor-fault episode, so such a row is counted as left out, never listed.
+  rogue_waves <- week_obs |>
+    dplyr::filter(is_rogue_wave(.data$hmax, .data$wave_height, .data$wave_fault)) |>
     dplyr::transmute(
       station_id = .data$station_id,
       time = .data$time,
@@ -698,17 +677,15 @@ generate_weekly_summary <- function(
       hs = .data$wave_height
     )
 
-  # Readings left out, per station: all rows in an episode, and those among
-  # them that met the rogue-wave rule.
+  # Readings left out, per station: Hmax readings in an episode, those among
+  # them that met the rogue-wave rule, and Hs readings of a repeated record.
+  left_out <- summarise_wave_faults(week_obs)
+  left_out <- left_out[match(all_stations$station_id, left_out$station_id), ]
   suspect_readings <- data.frame(
     station_id = all_stations$station_id,
-    n_flagged = unname(vapply(all_stations$station_id, function(s) {
-      as.integer(sum(wave_week$wave_fault[wave_week$station_id == s]))
-    }, integer(1))),
-    n_rogue_excluded = unname(vapply(all_stations$station_id, function(s) {
-      as.integer(sum(is_rogue_rule[wave_week$station_id == s] &
-                       wave_week$wave_fault[wave_week$station_id == s]))
-    }, integer(1))),
+    n_flagged = dplyr::coalesce(left_out$n_hmax_left_out, 0L),
+    n_rogue_excluded = dplyr::coalesce(left_out$n_rogue_left_out, 0L),
+    n_hs_left_out = dplyr::coalesce(left_out$n_hs_left_out, 0L),
     stringsAsFactors = FALSE, row.names = NULL
   )
 
@@ -843,6 +820,11 @@ create_email_summary <- function(summary) {
   } else {
     stats::setNames(suspect$n_flagged, suspect$station_id)
   }
+  hs_out_n <- if (is.null(suspect$n_hs_left_out)) {
+    stats::setNames(integer(), character())
+  } else {
+    stats::setNames(suspect$n_hs_left_out, suspect$station_id)
+  }
 
   # Extreme events: one table per event type, each column a single measure
   # with its unit in the header. Newest first, capped at
@@ -876,8 +858,8 @@ create_email_summary <- function(summary) {
       .email_rules$high_waves$unit, "; Storm Winds: wind speed above ",
       .email_rules$storm_winds$threshold, " ", .email_rules$storm_winds$unit,
       " (kn = knots); Rogue Wave: maximum wave height, Hmax, more than ",
-      .email_rules$rogue_wave$ratio, " times Hs and Hs above ",
-      .email_rules$rogue_wave$min_hs, " ", .email_rules$rogue_wave$unit,
+      rogue_wave_rule()$ratio, " times Hs and Hs at least ",
+      rogue_wave_rule()$min_hs, " ", .email_rules$rogue_wave$unit,
       ").</p>", rogue_note
     )
   }
@@ -945,6 +927,16 @@ create_email_summary <- function(summary) {
     } else {
       ""
     }
+    n_hs <- hs_out_n[trimws(as.character(row["station_id"]))]
+    hs_li <- if (length(n_hs) == 1L && !is.na(n_hs) && n_hs > 0L) {
+      paste0(
+        "<li>", n_hs, " Hs ", if (n_hs == 1L) "reading" else "readings",
+        " left out of the Hs figures: the whole wave record was an unchanged ",
+        "repeat.</li>"
+      )
+    } else {
+      ""
+    }
 
     paste0(
       "<h3>Station ", row["station_id"], "</h3>",
@@ -955,6 +947,7 @@ create_email_summary <- function(summary) {
       "<li>Highest single wave (Hmax): ", fmt(row["max_hmax"]), " m</li>",
       susp_li,
       "<li>Average Wave Height: ", fmt(row["avg_wave_height"]), " m</li>",
+      hs_li,
       "<li>Average Wind Speed: ", fmt(row["avg_wind_speed"], 1), " knots</li>",
       "<li>Air Temperature: ", fmt(row["avg_air_temp"], 1), " C</li>",
       "<li>Sea Temperature: ", fmt(row["avg_sea_temp"], 1), " C</li>",
