@@ -153,7 +153,10 @@ test_that("masked readings are counted as left out, not as missing", {
                  k$n_calm_left_out + k$n_plotted)
   expect_match(prep$caption, "2 are left out as suspected sensor faults and 1 as Hmax 0 in calm sea",
                fixed = TRUE)
-  expect_match(prep$caption, "2 have Hmax < Hs and 1 have Hmax/Hs > 3", fixed = TRUE)
+  expect_match(prep$caption, "2 have Hmax below Hs and 1 have Hmax/Hs above 3", fixed = TRUE)
+  # plotly drops whatever stands between "<" and ">" as if it were a tag
+  expect_no_match(prep$caption, "[<>]")
+  expect_no_match(raw$caption, "[<>]")
   expect_match(raw$caption, "not looked for", fixed = TRUE)
 })
 

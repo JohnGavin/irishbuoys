@@ -762,8 +762,8 @@ server <- function(input, output, session) {
       "Max Wave in dataset: ", round(max(data$hmax, na.rm = TRUE), 1), " m\n",
       "Max Wave/Signif Wave ratio where Signif Wave is at least 2 m: ",
       round(max((data$hmax / data$wave_height)[data$wave_height >= 2], na.rm = TRUE), 2),
-      " (rogue wave: Max Wave above 2 times Signif Wave, Signif Wave at least 2 m,\n",
-      "  suspected sensor faults left out)\n",
+      "\n  Rogue wave: Max Wave above 2 times Signif Wave, Signif Wave at least 2 m,\n",
+      "  and the reading is not a suspected sensor fault\n",
       "Max wind_speed: ", round(max(data$wind_speed, na.rm = TRUE), 1), " kn\n",
       "Max gust factor: ", round(max(data$gust/data$wind_speed, na.rm = TRUE), 2)
     )

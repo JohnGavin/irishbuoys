@@ -127,21 +127,24 @@ ib_rogue_ratio_thresholds <- function() {
   out <- out[order(out$station_id, out$time), , drop = FALSE]
   rownames(out) <- NULL
 
+  # In words, without "<" and ">": plotly reads the text between them as an HTML
+  # tag and drops it, numbers included.
+  n <- function(x) format(x, big.mark = ",")
   checks$caption <- paste0(
-    "Data checks: ", checks$n_input, " records read; ",
-    checks$n_na_dropped, " without a recorded Hs, Hmax or period (NA) and ",
-    checks$n_not_computable, " with Hs or period <= 0 are not used. ",
+    "Data checks: ", n(checks$n_input), " records read; ",
+    n(checks$n_na_dropped), " without a recorded Hs, Hmax or period (NA) and ",
+    n(checks$n_not_computable), " with Hs or period of 0 or less are not used. ",
     if (all(c("hmax_raw", "wave_fault") %in% names(data))) {
       paste0(
-        checks$n_fault_left_out, " are left out as suspected sensor faults and ",
-        checks$n_calm_left_out, " as Hmax 0 in calm sea. "
+        n(checks$n_fault_left_out), " are left out as suspected sensor faults and ",
+        n(checks$n_calm_left_out), " as Hmax 0 in calm sea. "
       )
     } else {
       "Suspected sensor faults were not looked for and none is left out. "
     },
-    "Among all recorded readings, ", checks$n_hmax_lt_hs, " have Hmax < Hs and ",
-    checks$n_ratio_gt_3, " have Hmax/Hs > ", .wave_fault_rules$max_hmax_hs_ratio,
-    "; ", checks$n_plotted, " records are used."
+    "Among all recorded readings, ", n(checks$n_hmax_lt_hs),
+    " have Hmax below Hs and ", n(checks$n_ratio_gt_3), " have Hmax/Hs above ",
+    .wave_fault_rules$max_hmax_hs_ratio, ". ", n(checks$n_plotted), " records are used."
   )
   list(data = out, checks = checks, caption = checks$caption)
 }

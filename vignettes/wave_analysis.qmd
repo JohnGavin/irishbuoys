@@ -636,7 +636,7 @@ create_plot_gusts_vs_waves(analysis_data)
 
 # Gust Factor
 
-**[Gust Factor](#definitions)** = Peak Gust / [Sustained Wind](#definitions). The middle 80% of readings lie between `r typical_ratio_text$gust` (wind of 5 kn or more). See [methodology](#methodology) for measurement details.
+**[Gust Factor](#definitions)** = Peak Gust / [Sustained Wind](#definitions). The middle 80% of readings are `r typical_ratio_text$gust` (wind of 5 kn or more). See [methodology](#methodology) for measurement details.
 **Rogue Gust** threshold: GF > 1.5 (see [Rogue Gusts](#rogue-gusts) page for detailed analysis).
 
 ## Factor Analysis
