@@ -181,7 +181,7 @@ plan_doc_examples <- list(
       force(src_database)
       c(
         "# Check QC flag distribution by station FIRST",
-        "# qc_flag: 0=unknown, 1=good, 9=missing",
+        "# qc_flag: 0=unknown (not checked), 1=good, 9=missing; usable rows are 0 or 1",
         'qc_tally <- tbl(con, "buoy_data") |>',
         "  group_by(station_id, qc_flag) |>",
         '  summarise(n = n(), .groups = "drop") |>',
@@ -216,16 +216,18 @@ plan_doc_examples <- list(
     {
       force(src_database)
       c(
-        "# Custom SQL query: Find top 10 most extreme rogue waves",
-        '# Ordered by hmax (highest individual wave) because "extreme" = largest waves',
+        "# Custom SQL query: Find the 10 highest readings that meet the rogue-wave rule",
+        "# (hmax above 2 times wave_height, wave_height at least 2 m; see rogue_wave_rule()).",
+        "# SQL sees the raw table, so sensor faults are still in it: detect_rogue_waves(con)",
+        "# applies the same rule and leaves them out.",
         "extreme_waves <- query_buoy_data(",
         "  con,",
         '  sql_query = "',
         "    SELECT station_id, time, wave_height, hmax",
         "    FROM buoy_data",
         "    WHERE hmax > 2 * wave_height",
-        "      AND wave_height > 0",
-        "      AND qc_flag = 1",
+        "      AND wave_height >= 2",
+        "      AND qc_flag IN (0, 1)  -- usable: not checked or good",
         "    ORDER BY hmax DESC",
         "    LIMIT 10",
         '  "',
@@ -252,8 +254,8 @@ plan_doc_examples <- list(
         'extreme_waves_tidy <- tbl(con, "buoy_data") |>',
         "  filter(",
         "    hmax > 2 * wave_height,",
-        "    wave_height > 0,",
-        "    qc_flag == 1",
+        "    wave_height >= 2,",
+        "    qc_flag %in% c(0L, 1L)  # usable: not checked or good",
         "  ) |>",
         "  select(station_id, time, wave_height, hmax) |>",
         "  arrange(desc(hmax)) |>",

@@ -6,8 +6,8 @@
 \usage{
 test_rogue_propagation(
   data,
-  rogue_threshold = 2,
-  min_wave_height = 2,
+  rogue_threshold = rogue_wave_rule()$ratio,
+  min_wave_height = rogue_wave_rule()$min_hs,
   station_pairs = NULL,
   propagation_speed_kmh = 30,
   n_permutations = 500,
@@ -19,10 +19,10 @@ test_rogue_propagation(
 (character), \code{wave_height} (numeric), \code{hmax} (numeric).}
 
 \item{rogue_threshold}{Hmax/Hs ratio threshold for rogue classification
-(default: 2.0).}
+(default: \code{\link[=rogue_wave_rule]{rogue_wave_rule()}}).}
 
 \item{min_wave_height}{Minimum significant wave height in metres for a
-qualifying observation (default: 2.0).}
+qualifying observation (default: \code{\link[=rogue_wave_rule]{rogue_wave_rule()}}).}
 
 \item{station_pairs}{Optional list of character vectors, each of length 2,
 specifying directed pairs \code{c(source, receiver)}. If \code{NULL}, uses default
@@ -72,6 +72,7 @@ DBI::dbDisconnect(con)
 Other rogue-waves: 
 \code{\link{flag_wave_faults}()},
 \code{\link{mask_faulty_hmax}()},
+\code{\link{rogue_wave_rule}()},
 \code{\link{summarise_wave_faults}()}
 }
 \concept{rogue-waves}

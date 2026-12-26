@@ -1202,7 +1202,10 @@ create_plot_gusts_vs_waves <- function(analysis_data, palette = ib_default_palet
       gust_ratio = .data$gust / .data$wind_speed,
       rogue_ratio = .data$hmax / .data$wave_height
     ) |>
-    dplyr::filter(.data$rogue_ratio > 2.0 | .data$gust_ratio > 1.5)
+    dplyr::filter(
+      is_rogue_wave(.data$hmax, .data$wave_height) |
+        .data$gust_ratio > ib_rogue_gust_threshold()
+    )
 
   if (nrow(d) == 0) {
     return(NULL)

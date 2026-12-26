@@ -13,7 +13,7 @@ compare_rogue_wave_gust(data)
 Data frame comparing occurrence rates
 }
 \description{
-Compares the occurrence rates of rogue waves (Hmax/Hs > 2) and
+Compares the occurrence rates of rogue waves (\code{\link[=rogue_wave_rule]{rogue_wave_rule()}}) and
 extreme gusts (gust/wind > 2.6).
 }
 \examples{

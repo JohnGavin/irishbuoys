@@ -44,7 +44,7 @@
     Code
       args(irishbuoys:::add_wave_metrics)
     Output
-      function (data, rogue_threshold = 2) 
+      function (data, rogue_threshold = rogue_wave_rule()$ratio) 
       NULL
 
 # snapshot pass2: args(analyze_gust_factor)
@@ -76,7 +76,7 @@
     Code
       args(irishbuoys:::analyze_rogue_statistics)
     Output
-      function (con, threshold = 2, min_wave_height = 2) 
+      function (con, threshold = rogue_wave_rule()$ratio, min_wave_height = rogue_wave_rule()$min_hs) 
       NULL
 
 # snapshot pass2: args(analyze_station_pairs)

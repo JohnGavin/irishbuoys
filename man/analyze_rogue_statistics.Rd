@@ -4,14 +4,19 @@
 \alias{analyze_rogue_statistics}
 \title{Analyze Rogue Wave Statistics}
 \usage{
-analyze_rogue_statistics(con, threshold = 2, min_wave_height = 2)
+analyze_rogue_statistics(
+  con,
+  threshold = rogue_wave_rule()$ratio,
+  min_wave_height = rogue_wave_rule()$min_hs
+)
 }
 \arguments{
 \item{con}{DBI connection to DuckDB database}
 
-\item{threshold}{Hmax/WaveHeight ratio threshold (default: 2.0)}
+\item{threshold}{Hmax/WaveHeight ratio threshold (default: \code{\link[=rogue_wave_rule]{rogue_wave_rule()}})}
 
-\item{min_wave_height}{Minimum significant wave height (default: 2m)}
+\item{min_wave_height}{Minimum significant wave height in metres (default:
+\code{\link[=rogue_wave_rule]{rogue_wave_rule()}})}
 }
 \value{
 List containing rogue wave statistics by station and overall.

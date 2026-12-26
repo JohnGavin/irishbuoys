@@ -3,7 +3,7 @@
     Code
       args(add_wave_metrics)
     Output
-      function (data, rogue_threshold = 2) 
+      function (data, rogue_threshold = rogue_wave_rule()$ratio) 
       NULL
 
 # snapshot: args(calculate_wave_steepness) signature
@@ -19,8 +19,8 @@
     Code
       args(detect_rogue_waves)
     Output
-      function (con, threshold = 2, min_wave_height = 2, start_date = NULL, 
-          end_date = NULL, stations = NULL) 
+      function (con, threshold = rogue_wave_rule()$ratio, min_wave_height = rogue_wave_rule()$min_hs, 
+          start_date = NULL, end_date = NULL, stations = NULL) 
       NULL
 
 # snapshot: args(evaluate_wave_model) signature
@@ -94,7 +94,7 @@
     Code
       args(irishbuoys:::analyze_rogue_statistics)
     Output
-      function (con, threshold = 2, min_wave_height = 2) 
+      function (con, threshold = rogue_wave_rule()$ratio, min_wave_height = rogue_wave_rule()$min_hs) 
       NULL
 
 # snap3: args(analyze_station_pairs)
