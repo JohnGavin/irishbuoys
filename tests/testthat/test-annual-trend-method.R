@@ -143,6 +143,45 @@ test_that("both API endpoints carry the interval, the note and the old field nam
   expect_equal(out$estimate_per_decade, round(short$estimate_per_decade, 4))
   json <- jsonlite::toJSON(out, auto_unbox = TRUE, na = "null")
   expect_match(json, "\"trend_per_decade\":null", fixed = TRUE)
-  plan <- paste(readLines(testthat::test_path("..", "..", "R", "tar_plans", "plan_api.R")), collapse = "\n")
-  expect_match(plan, "api_annual_trend(annual_trends_wave)", fixed = TRUE)
+})
+
+test_that("both API endpoints publish the interval the right way round", {
+  trend <- function(low, est, high) {
+    list(note = "n", trend_supported = FALSE, trend_per_decade = NA_real_, p_value = NA_real_,
+         r_squared = NA_real_, estimate_per_decade = est, ci_low = low, ci_high = high,
+         conf_level = 0.95, n_years = 7, first_year = 2019, last_year = 2025)
+  }
+  wave <- trend(-0.8, -0.19, 0.42)
+  wind <- trend(-2.53, -0.17, 2.19)
+  trends <- generate_api_trends(list(), wave, wind)$data$annual_trends
+  means <- list(monthly = 1, seasonal = 1)
+  seasonal <- eval_target("plan_api.R", "plan_api", "api_seasonal", list(
+    seasonal_means_wave = means, seasonal_means_wind = means,
+    annual_trends_wave = wave, annual_trends_wind = wind
+  ))$data$annual_trends
+  for (endpoint in list(trends, seasonal)) {
+    expect_equal(unlist(endpoint$wave[c("ci_low", "estimate_per_decade", "ci_high")]),
+                 c(ci_low = -0.8, estimate_per_decade = -0.19, ci_high = 0.42))
+    expect_equal(unlist(endpoint$wind[c("ci_low", "estimate_per_decade", "ci_high")]),
+                 c(ci_low = -2.53, estimate_per_decade = -0.17, ci_high = 2.19))
+  }
+})
+
+test_that("a trend is published from exactly 10 whole years, and not from 9", {
+  set.seed(12)
+  ten <- hourly_station("M3", 2010:2019, per_decade = 5)
+  nine <- ten[format(ten$time, "%Y", tz = "UTC") != "2019", ]
+
+  res <- calculate_annual_trends(ten)
+  expect_equal(res$n_years, 10)
+  expect_true(res$trend_supported)
+  expect_equal(res$trend_per_decade, res$estimate_per_decade)
+  mk <- mann_kendall_test(ten)
+  expect_equal(mk$n_years, 10)
+  expect_equal(mk$trend_direction, "increasing")
+
+  short <- calculate_annual_trends(nine)
+  expect_equal(short$n_years, 9)
+  expect_false(short$trend_supported)
+  expect_equal(mann_kendall_test(nine)$trend_direction, "not established")
 })
