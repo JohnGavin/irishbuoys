@@ -64,9 +64,27 @@ test_that("rows exactly on each bound: ratio 3 is kept, just above is flagged", 
 test_that("Hmax of 0, Hmax below Hs and Hmax equal to Hs are told apart", {
   d <- fault_rows(time = at(c(0, 10, 20, 30)),
                   wave_height = c(3, 3, 3, 3),
-                  hmax = c(0, 2.9, 3, 5), wave_period = 5:8)
+                  hmax = c(0, 2.8, 3, 5), wave_period = 5:8)
   f <- flag_wave_faults(d)
   expect_equal(f$wave_fault_reason, c("hmax_zero", "hmax_below_hs", NA, NA))
+})
+
+test_that("calm sea is not a fault: coarse steps give odd ratios and an Hmax one step below Hs", {
+  # recorded M2 readings: ratios of 4 to 5.3 with Hs of 0.12 to 0.47 m, and Hmax
+  # one reporting step below Hs (the last two rows)
+  d <- fault_rows(time = at(10 * 0:6),
+                  wave_height = c(0.117, 0.234, 0.352, 0.469, 0.469, 0.625, 1.016),
+                  hmax = c(0.625, 1.094, 1.406, 1.563, 0.313, 0.469, 0.938), wave_period = 3:9)
+  f <- flag_wave_faults(d)
+  expect_false(any(f$wave_fault))
+  expect_equal(mask_wave_faults(d)$hmax, d$hmax)
+  # the limits still hold where the sea is not calm
+  rough <- fault_rows(time = at(10 * 0:3), wave_height = c(0.5, 0.5, 4.688, 4.688),
+                      hmax = c(1.5, 1.6, 4.375, 4.532), wave_period = 3:6)
+  expect_equal(flag_wave_faults(rough)$wave_fault_reason, c(NA, "ratio", "hmax_below_hs", NA))
+  # and an Hmax that no calm sea can hold is a fault: M3, 2026-03-14 22:00
+  spike <- fault_rows(time = at(0), wave_height = 0.352, hmax = 2.813, wave_period = 3)
+  expect_equal(flag_wave_faults(spike)$wave_fault_reason, "ratio")
 })
 
 test_that("missing values are not faults", {
@@ -264,7 +282,8 @@ test_that("the published note states each count separately", {
   txt <- wave_left_out_note(s)
   expect_match(txt, "3,182 Hmax readings", fixed = TRUE)
   expect_match(txt, "Of these, 144 would have counted as rogue waves", fixed = TRUE)
-  expect_match(txt, "in the 1 hour in which", fixed = TRUE)
+  expect_match(txt, "in 1 hour that belongs to runs", fixed = TRUE)
+  expect_match(txt, "The first reading of such a run is probably real, but it is left out", fixed = TRUE)
   expect_match(txt, "not as faults: 2,135 Hmax readings of 0 in calm sea", fixed = TRUE)
 })
 
@@ -301,9 +320,11 @@ test_that("the seed record: every flag has its reason, and no symptom is missed"
   r <- .wave_fault_rules
   ratio <- d$hmax / d$wave_height
   read <- !is.na(d$hmax) & !is.na(d$wave_height) & d$wave_height > 0
-  symptom <- f$wave_stuck |
-    (read & (ratio > r$max_hmax_hs_ratio | (d$hmax > 0 & d$hmax < d$wave_height) |
-               (d$hmax == 0 & d$wave_height >= r$hmax_floor_hs)))
+  calm_sea <- d$wave_height < r$hmax_floor_hs
+  symptom <- f$wave_stuck | (read & ifelse(
+    calm_sea, d$hmax > r$max_hmax_hs_ratio * r$hmax_floor_hs + r$hmax_step,
+    ratio > r$max_hmax_hs_ratio | d$hmax == 0 | d$hmax < d$wave_height - r$hmax_step
+  ))
   # both ways: a symptom is a flag with its own reason, and the other flagged
   # rows lie within the margin or between two symptoms of one episode
   expect_true(all(f$wave_fault[symptom]))

@@ -23,11 +23,15 @@ such a figure appears.
 A row shows a \strong{symptom} of a fault when, at one station, it has any of:
 \describe{
 \item{\code{ratio}}{\code{Hmax / Hs} above \code{max_hmax_hs_ratio}. Waves in one sea
-state do not reach 3 times \code{Hs} (rogue waves, ratio above 2, stay in).}
+state do not reach 3 times \code{Hs} (rogue waves, ratio above 2, stay in).
+In calm sea (\code{Hs} below \code{hmax_floor_hs}) the ratio is not used: there
+\code{Hmax} must pass \code{max_hmax_hs_ratio} times \code{hmax_floor_hs} by more than
+one reporting step (\code{hmax_step}).}
 \item{\code{hmax_zero}}{\code{Hmax} of 0 with \code{Hs} at or above
 \code{hmax_floor_hs}.}
-\item{\code{hmax_below_hs}}{\code{Hmax} above 0 but below \code{Hs}. The highest single
-wave cannot be lower than the mean of the highest third.}
+\item{\code{hmax_below_hs}}{\code{Hmax} above 0 but below \code{Hs} by more than one
+reporting step (\code{hmax_step}), with \code{Hs} at or above \code{hmax_floor_hs}. The
+highest single wave cannot be lower than the mean of the highest third.}
 \item{\code{hs_stuck}}{The whole wave record is repeated unchanged from one
 row to the next (no gap longer than \code{merge_gap_hours}): \code{Hs}, mean
 period, and every recorded one of peak period, mean direction, peak
@@ -48,6 +52,11 @@ faults. \code{hmax_floor_hs} (0.5 m) lies in that empty range, so any limit
 between 0.36 and 0.81 m gives the same result. Such a zero gets the reason
 \code{hmax_floor}: its \code{Hmax} is treated as missing, but the row is not a fault,
 starts no episode and has no hours around it left out.
+
+The same steps make other calm readings look odd without a fault: an \code{Hs} of
+0.23 m beside an \code{Hmax} of 0.94 m is a ratio of 4, and an \code{Hmax} one step
+below \code{Hs} is rounding. Such readings are kept. \code{hmax_step} (0.16 m) is the
+largest step in the record, 0.156 m, rounded up.
 
 \strong{How many repeats prove a stuck record.} \code{Hs} and mean period are rounded
 to coarse steps, so in steady sea they repeat by chance; a direction and a

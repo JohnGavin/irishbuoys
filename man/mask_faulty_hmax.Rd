@@ -28,7 +28,9 @@ record, return level and anomaly list built from the result leaves them out.
 
 \code{mask_wave_faults()} does that and also sets \code{wave_height} to \code{NA} in the
 rows of a stuck record (\code{wave_stuck}), where \code{Hs} is an old value sent
-again. \code{Hs} in every other row stays. The pipeline uses this one for all
+again. The first row of such a run is probably a real reading; it is left out
+with the others, because nothing in the data tells it apart. \code{Hs} in every
+other row stays. The pipeline uses this one for all
 published results.
 
 No row is removed and no other column is changed. The original values are

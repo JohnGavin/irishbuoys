@@ -20,11 +20,15 @@
 #' A row shows a **symptom** of a fault when, at one station, it has any of:
 #' \describe{
 #'   \item{`ratio`}{`Hmax / Hs` above `max_hmax_hs_ratio`. Waves in one sea
-#'     state do not reach 3 times `Hs` (rogue waves, ratio above 2, stay in).}
+#'     state do not reach 3 times `Hs` (rogue waves, ratio above 2, stay in).
+#'     In calm sea (`Hs` below `hmax_floor_hs`) the ratio is not used: there
+#'     `Hmax` must pass `max_hmax_hs_ratio` times `hmax_floor_hs` by more than
+#'     one reporting step (`hmax_step`).}
 #'   \item{`hmax_zero`}{`Hmax` of 0 with `Hs` at or above
 #'     `hmax_floor_hs`.}
-#'   \item{`hmax_below_hs`}{`Hmax` above 0 but below `Hs`. The highest single
-#'     wave cannot be lower than the mean of the highest third.}
+#'   \item{`hmax_below_hs`}{`Hmax` above 0 but below `Hs` by more than one
+#'     reporting step (`hmax_step`), with `Hs` at or above `hmax_floor_hs`. The
+#'     highest single wave cannot be lower than the mean of the highest third.}
 #'   \item{`hs_stuck`}{The whole wave record is repeated unchanged from one
 #'     row to the next (no gap longer than `merge_gap_hours`): `Hs`, mean
 #'     period, and every recorded one of peak period, mean direction, peak
@@ -45,6 +49,11 @@
 #' between 0.36 and 0.81 m gives the same result. Such a zero gets the reason
 #' `hmax_floor`: its `Hmax` is treated as missing, but the row is not a fault,
 #' starts no episode and has no hours around it left out.
+#'
+#' The same steps make other calm readings look odd without a fault: an `Hs` of
+#' 0.23 m beside an `Hmax` of 0.94 m is a ratio of 4, and an `Hmax` one step
+#' below `Hs` is rounding. Such readings are kept. `hmax_step` (0.16 m) is the
+#' largest step in the record, 0.156 m, rounded up.
 #'
 #' **How many repeats prove a stuck record.** `Hs` and mean period are rounded
 #' to coarse steps, so in steady sea they repeat by chance; a direction and a
@@ -79,6 +88,9 @@ NULL
   # Hmax of 0 with Hs below this (m) is a wave too small for the buoy to
   # resolve, not a fault.
   hmax_floor_hs = 0.5,
+  # The largest step (m) in which a buoy reports Hmax, rounded up. An Hmax
+  # below Hs by no more than this is rounding, not a fault.
+  hmax_step = 0.16,
   # Consecutive identical wave records that count as stuck, by how many of
   # `stuck_extra_columns` are recorded. See the Details above.
   stuck_min_rows = c("0" = 24L, "1" = 24L, "2" = 4L, "3" = 2L, "4" = 2L),
@@ -155,12 +167,17 @@ flag_wave_faults <- function(data) {
   hm <- data$hmax
   has_hs <- !is.na(hs) & hs > 0
   has_hm <- !is.na(hm)
-  floor_zero <- !is.na(hs) & has_hm & hm == 0 & hs < rules$hmax_floor_hs
+  calm <- !is.na(hs) & hs < rules$hmax_floor_hs
+  floor_zero <- calm & has_hm & hm == 0
+  highest <- ifelse(
+    calm, rules$max_hmax_hs_ratio * rules$hmax_floor_hs + rules$hmax_step,
+    rules$max_hmax_hs_ratio * hs
+  )
   data$wave_stuck <- .wave_stuck_rows(data, rules)
   symptom <- cbind(
-    ratio = has_hs & has_hm & hm > rules$max_hmax_hs_ratio * hs,
+    ratio = has_hs & has_hm & hm > highest,
     hmax_zero = has_hs & has_hm & hm == 0 & !floor_zero,
-    hmax_below_hs = has_hs & has_hm & hm > 0 & hm < hs,
+    hmax_below_hs = has_hs & has_hm & !calm & hm > 0 & hm < hs - rules$hmax_step,
     hs_stuck = data$wave_stuck
   )
   symptom[is.na(symptom)] <- FALSE
@@ -242,7 +259,9 @@ flag_wave_faults <- function(data) {
 #'
 #' `mask_wave_faults()` does that and also sets `wave_height` to `NA` in the
 #' rows of a stuck record (`wave_stuck`), where `Hs` is an old value sent
-#' again. `Hs` in every other row stays. The pipeline uses this one for all
+#' again. The first row of such a run is probably a real reading; it is left out
+#' with the others, because nothing in the data tells it apart. `Hs` in every
+#' other row stays. The pipeline uses this one for all
 #' published results.
 #'
 #' No row is removed and no other column is changed. The original values are
@@ -384,10 +403,11 @@ wave_left_out_note <- function(summary) {
     " (", wave_fault_rule_text(), "). Of these, ",
     format(total("n_rogue_left_out"), big.mark = ","),
     " would have counted as rogue waves (Hmax above ", rule$ratio,
-    " times Hs, Hs at least ", rule$min_hs, " m). Hs is left out as well in the ",
-    count(total("n_hs_left_out"), "hour", "hours"),
-    " in which the whole wave record was an unchanged repeat. Counted ",
-    "separately, and not as faults: ",
+    " times Hs, Hs at least ", rule$min_hs, " m). Hs is left out as well in ",
+    count(total("n_hs_left_out"), "hour that belongs", "hours that belong"),
+    " to runs in which the whole wave record did not change from one ",
+    "reading to the next. The first reading of such a run is probably real, but ",
+    "it is left out with the rest. Counted separately, and not as faults: ",
     count(total("n_hmax_floor"), "Hmax reading", "Hmax readings"),
     " of 0 in calm sea (Hs below ", .wave_fault_rules$hmax_floor_hs,
     " m), where the waves are too small for the buoy to resolve; that Hmax is ",
@@ -400,8 +420,9 @@ wave_left_out_note <- function(summary) {
 wave_fault_rule_text <- function() {
   r <- .wave_fault_rules
   paste0(
-    "Hmax/Hs above ", r$max_hmax_hs_ratio, ", Hmax below Hs, Hmax of 0 with Hs ",
-    "of ", r$hmax_floor_hs, " m or more, or a wave record repeated unchanged ",
-    "from one hour to the next, and the hours between and next to such readings"
+    "Hmax/Hs above ", r$max_hmax_hs_ratio, ", Hmax more than ", r$hmax_step,
+    " m below Hs or Hmax of 0, each with Hs of ", r$hmax_floor_hs, " m or more, or a wave record repeated ",
+    "unchanged from one hour to the next, and the hours between and next to ",
+    "such readings"
   )
 }
