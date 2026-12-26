@@ -32,9 +32,9 @@ test_that("Parquet schema is stable", {
   skip_if_not(file.exists(parquet_path), "No local Parquet")
 
   schema <- arrow::read_parquet(parquet_path, as_data_frame = FALSE)$schema
-  # The three fault marks join the file when the pipeline next writes it; a
+  # The four fault marks join the file when the pipeline next writes it; a
   # file holds all of them or, when it was written before, none.
-  marks <- c("wave_fault", "wave_fault_reason", "wave_stuck")
+  marks <- c("wave_fault", "wave_fault_reason", "wave_stuck", "wave_hs_fault")
   expect_true(sum(marks %in% names(schema)) %in% c(0L, length(marks)))
   col_names <- sort(setdiff(names(schema), marks))
   expect_snapshot(col_names)
@@ -85,6 +85,6 @@ test_that("HuggingFace Parquet schema matches local Parquet", {
 
   # The copy on HuggingFace and the committed file are written in the same run,
   # but the committed one may reach a checkout first: compare without the marks.
-  marks <- c("wave_fault", "wave_fault_reason", "wave_stuck")
+  marks <- c("wave_fault", "wave_fault_reason", "wave_stuck", "wave_hs_fault")
   expect_equal(setdiff(hf_cols, marks), setdiff(local_schema, marks))
 })

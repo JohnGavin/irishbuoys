@@ -550,7 +550,7 @@ generate_weekly_summary <- function(
 
   # All rows up to the end of the week, with suspected sensor faults left out
   # (R/wave_faults.R): Hmax is NA in a fault episode, Hs is NA in a repeated
-  # record. The whole wave record is read (the periods, directions and spread
+  # record and where no sea can have it. The whole wave record is read (the periods, directions and spread
   # too), because without it a repeated record is found only after 24 rows, and
   # all weeks are flagged together so that an episode is seen from its start.
   # Rows are only marked, never dropped.
@@ -678,7 +678,7 @@ generate_weekly_summary <- function(
     )
 
   # Readings left out, per station: Hmax readings in an episode, those among
-  # them that met the rogue-wave rule, and Hs readings of a repeated record.
+  # them that met the rogue-wave rule, and Hs readings.
   left_out <- summarise_wave_faults(week_obs)
   left_out <- left_out[match(all_stations$station_id, left_out$station_id), ]
   suspect_readings <- data.frame(
@@ -931,8 +931,8 @@ create_email_summary <- function(summary) {
     hs_li <- if (length(n_hs) == 1L && !is.na(n_hs) && n_hs > 0L) {
       paste0(
         "<li>", n_hs, " Hs ", if (n_hs == 1L) "reading" else "readings",
-        " left out of the Hs figures: the whole wave record was an unchanged ",
-        "repeat.</li>"
+        " left out of the Hs figures (an unchanged repeat of the whole wave ",
+        "record, an Hs of 0, or one too steep for any sea).</li>"
       )
     } else {
       ""

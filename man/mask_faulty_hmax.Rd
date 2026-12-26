@@ -18,7 +18,8 @@ run of 24 or more rows can be called stuck. Rows may be in any order.}
 }
 \value{
 \code{data} with the columns of \code{\link[=flag_wave_faults]{flag_wave_faults()}} and \code{hmax_raw} (and,
-from \code{mask_wave_faults()}, \code{wave_height_raw}) added.
+from \code{mask_wave_faults()}, \code{wave_height_raw} and, when there is a
+\code{wave_period}, \code{wave_period_raw}) added.
 }
 \description{
 \code{mask_faulty_hmax()} flags the data with \code{\link[=flag_wave_faults]{flag_wave_faults()}} and sets
@@ -26,15 +27,19 @@ from \code{mask_wave_faults()}, \code{wave_height_raw}) added.
 in calm sea (\code{"hmax_floor"}), so every rogue-wave count, highest-\code{Hmax}
 record, return level and anomaly list built from the result leaves them out.
 
-\code{mask_wave_faults()} does that and also sets \code{wave_height} to \code{NA} in the
-rows of a stuck record (\code{wave_stuck}), where \code{Hs} is an old value sent
-again. The first row of such a run is probably a real reading; it is left out
-with the others, because nothing in the data tells it apart. \code{Hs} in every
-other row stays. The pipeline uses this one for all
+\code{mask_wave_faults()} does that and also sets \code{wave_height} and \code{wave_period}
+to \code{NA} in the rows marked in \code{wave_hs_fault}: a repeated record, where \code{Hs}
+is an old value sent again, a height too steep for any sea, an \code{Hs} of 0 and
+the run-down beside it. The first row of a repeated run is probably a real
+reading; it is left out with the others, because nothing in the data tells
+it apart. \code{Hs} in every other row stays. The pipeline uses this one for all
 published results.
 
-No row is removed and no other column is changed. The original values are
-kept in \code{hmax_raw} and \code{wave_height_raw}.
+No row is removed and no other column is changed. The peak period, the
+directions and the spread of a marked row are as doubtful as its \code{Hs}; they
+are kept because no published figure uses them except the type of wave
+record. The original values are kept in \code{hmax_raw}, \code{wave_height_raw} and
+\code{wave_period_raw}.
 }
 \examples{
 d <- data.frame(

@@ -22,7 +22,13 @@ symptom rows.}
 published count: an hour without an \code{Hmax} has nothing to leave out.}
 \item{\code{n_rogue_left_out}}{Those among them that meet the rogue-wave rule
 (\code{\link[=rogue_wave_rule]{rogue_wave_rule()}}).}
-\item{\code{n_hs_left_out}}{\code{Hs} readings in a stuck record.}
+\item{\code{n_hs_left_out}}{\code{Hs} readings left out, for any reason; the sum of
+the next four.}
+\item{\code{n_hs_repeated}}{In a stuck record.}
+\item{\code{n_hs_steep}}{Too steep for any sea.}
+\item{\code{n_hs_zero}}{Exactly 0.}
+\item{\code{n_hs_run_down}}{In an \code{Hmax} fault episode just before or after an
+\code{Hs} of 0.}
 \item{\code{n_hmax_floor}}{\code{Hmax} readings of 0 in calm sea: treated as
 missing, not faults.}
 }

@@ -278,12 +278,16 @@ test_that("summarise_wave_faults keeps faults, rogue waves, Hs and calm zeros ap
 
 test_that("the published note states each count separately", {
   s <- data.frame(n_hmax_left_out = c(3000, 182), n_rogue_left_out = c(140, 4),
-                  n_hs_left_out = c(1, 0), n_hmax_floor = c(2000, 135))
+                  n_hs_left_out = c(70, 1), n_hs_repeated = c(1, 0), n_hs_steep = c(5, 0),
+                  n_hs_zero = c(61, 1), n_hs_run_down = c(3, 0), n_hmax_floor = c(2000, 135))
   txt <- wave_left_out_note(s)
   expect_match(txt, "3,182 Hmax readings", fixed = TRUE)
   expect_match(txt, "Of these, 144 would have counted as rogue waves", fixed = TRUE)
-  expect_match(txt, "in 1 hour that belongs to runs", fixed = TRUE)
-  expect_match(txt, "The first reading of such a run is probably real, but it is left out", fixed = TRUE)
+  expect_match(txt, "Hs is left out as well in 71 hours: 1 in", fixed = TRUE)
+  expect_match(txt, "62 with an Hs of exactly 0", fixed = TRUE)
+  expect_match(txt, "5 in which the waves would be too steep to exist", fixed = TRUE)
+  expect_match(txt, "3 just before or after", fixed = TRUE)
+  expect_match(txt, "the first reading of such a run is probably real, but it is left out", fixed = TRUE)
   expect_match(txt, "not as faults: 2,135 Hmax readings of 0 in calm sea", fixed = TRUE)
 })
 
@@ -330,7 +334,9 @@ test_that("the seed record: every flag has its reason, and no symptom is missed"
   expect_true(all(f$wave_fault[symptom]))
   own_reason <- c("ratio", "hmax_zero", "hmax_below_hs", "hs_stuck")
   expect_identical(symptom, f$wave_fault_reason %in% own_reason)
-  only <- which(f$wave_fault & !symptom)
+  # an impossible Hs is marked by itself, without the hours beside it
+  single <- f$wave_fault_reason %in% c("hs_zero", "steep")
+  only <- which(f$wave_fault & !symptom & !single)
   near <- vapply(only, function(i) {
     t <- as.numeric(d$time[symptom & d$station_id == d$station_id[i]])
     before <- t[t <= as.numeric(d$time[i])]
@@ -367,6 +373,134 @@ test_that("the seed record has no Hmax of 0 near the calm-sea limit, so its plac
   hs <- d$wave_height[d$hmax %in% 0 & !is.na(d$wave_height)]
   expect_equal(sum(hs > limit - 0.1 & hs < limit + 0.1), 0L)
   expect_gt(sum(hs < limit), 100L)
+})
+
+# ---- Hs that no sea can have: too steep, or exactly 0 ------------------------
+
+test_that("the five impossible heights at M6 in 2019 are marked, their neighbours are not", {
+  # recorded rows: the hour before, the false height, the hour after
+  m6 <- fault_rows(
+    time = as.POSIXct("2019-08-19 02:00", tz = "UTC") + 3600 * 0:2, station_id = "M6",
+    wave_height = c(3.125, 15.703, 2.891), hmax = NA_real_,
+    wave_period = c(6.563, 5.977, 6.445), tp = c(11.133, 10.547, 9.961)
+  )
+  f <- flag_wave_faults(m6)
+  expect_equal(f$wave_fault, c(FALSE, TRUE, FALSE))
+  expect_equal(f$wave_fault_reason, c(NA, "steep", NA))
+  expect_equal(f$wave_hs_fault, c(FALSE, TRUE, FALSE))
+  m <- mask_wave_faults(m6)
+  # the period belongs to the same impossible record and goes with the height
+  expect_equal(m$wave_height, c(3.125, NA, 2.891))
+  expect_equal(m$wave_period, c(6.563, NA, 6.445))
+  expect_equal(m$wave_height_raw, m6$wave_height)
+  expect_equal(m$wave_period_raw, m6$wave_period)
+  expect_equal(m$tp, m6$tp)
+})
+
+test_that("the highest real Hs and the steepest real seas are kept", {
+  # M6 2020-10-27 22:00 (the record), M4 2026-02-02 13:00 (steepness 0.096)
+  d <- fault_rows(time = at(c(0, 10)), wave_height = c(15.117, 3.281),
+                  hmax = c(22.266, 4.688), wave_period = c(13.828, 4.688))
+  expect_false(any(flag_wave_faults(d)$wave_hs_fault))
+  # the limit itself is kept, just above it is not
+  limit <- .wave_fault_rules$max_steepness
+  hs <- limit * 1.56 * 25
+  edge <- fault_rows(time = at(c(0, 10)), wave_height = c(hs - 1e-6, hs + 1e-6),
+                     hmax = NA_real_, wave_period = 5)
+  expect_equal(flag_wave_faults(edge)$wave_fault_reason, c(NA, "steep"))
+})
+
+test_that("a jump from the neighbours is no fault: M5 in February 2021", {
+  # recorded rows, 2021-02-13 16:00 to 20:00: 5.859 m at 18:00 is a real reading
+  # between two copies of an old record. A rule on jumps would delete the real one.
+  m5 <- fault_rows(
+    time = as.POSIXct("2021-02-13 16:00", tz = "UTC") + 3600 * 0:4, station_id = "M5",
+    wave_height = c(5.547, 1.172, 5.859, 1.172, 1.172), hmax = c(7.5, 0, 7.852, 0, 0),
+    wave_period = c(7.617, 4.57, 7.734, 4.57, 4.57), tp = c(9.141, 9.141, 9.609, 9.141, 9.141),
+    mean_wave_direction = c(166, 270, 173, 270, 270),
+    thtp = c(156.094, 227.813, 153.281, 227.813, 227.813),
+    sprtp = c(24.961, 35.156, 30.234, 35.156, 35.156)
+  )
+  f <- flag_wave_faults(m5)
+  expect_false(f$wave_hs_fault[3])
+  expect_equal(mask_wave_faults(m5)$wave_height[3], 5.859)
+  # and in the committed record every one of these jumps stays in
+  path <- test_path("..", "..", "docs", "vignettes", "data", "buoy_data.parquet")
+  skip_if_not(file.exists(path))
+  d <- as.data.frame(arrow::read_parquet(path))
+  d <- d[d$station_id == "M5" & d$time >= as.POSIXct("2021-02-11", tz = "UTC") &
+           d$time < as.POSIXct("2021-02-22", tz = "UTC") & !is.na(d$wave_height), ]
+  jump <- d$wave_height >= 3 & !is.na(d$hmax)
+  expect_gt(sum(jump), 20L)
+  expect_false(any(flag_wave_faults(d)$wave_hs_fault[jump]))
+})
+
+test_that("an Hs of exactly 0 is a missing reading, and a single one leaves its neighbours in", {
+  # recorded rows, M6 2019-08-18 11:00 to 15:00
+  m6 <- fault_rows(
+    time = as.POSIXct("2019-08-18 11:00", tz = "UTC") + 3600 * 0:4, station_id = "M6",
+    wave_height = c(3.984, 0, 3.828, 0, 3.359), hmax = c(5.313, NA, NA, NA, 4.688),
+    wave_period = c(7.031, 5.742, 6.914, 4.453, 6.797)
+  )
+  f <- flag_wave_faults(m6)
+  expect_equal(f$wave_fault_reason, c(NA, "hs_zero", NA, "hs_zero", NA))
+  expect_equal(f$wave_hs_fault, c(FALSE, TRUE, FALSE, TRUE, FALSE))
+  m <- mask_wave_faults(m6)
+  expect_equal(m$wave_height, c(3.984, NA, 3.828, NA, 3.359))
+  expect_equal(m$hmax, m6$hmax)
+  # Hmax of 0 beside it is not a calm sea either
+  z <- mask_wave_faults(fault_rows(time = at(0), wave_height = 0, hmax = 0, wave_period = 0))
+  expect_equal(z$wave_fault_reason, "hs_zero")
+  expect_true(is.na(z$hmax) && is.na(z$wave_height) && is.na(z$wave_period))
+})
+
+test_that("the run-down before M3 went to 0 in March 2026 is left out with the zeros", {
+  # recorded rows, 2026-03-14 11:00, 12:00 and 21:00 to 2026-03-15 01:00
+  m3 <- fault_rows(
+    time = as.POSIXct("2026-03-14 00:00", tz = "UTC") + 3600 * c(11, 12, 21:25), station_id = "M3",
+    wave_height = c(4.102, 4.453, 1.992, 0.352, 0.117, 0, 0),
+    hmax = c(7.344, 6.406, 3.906, 2.813, 0.469, 0, 0),
+    wave_period = c(8.789, 9.141, 8.906, 8.086, 12.656, 17.813, 16.172)
+  )
+  f <- flag_wave_faults(m3)
+  expect_equal(f$wave_hs_fault, c(FALSE, FALSE, rep(TRUE, 5)))
+  expect_equal(f$wave_fault_reason, c(NA, NA, "episode", "ratio", "episode", "hs_zero", "hs_zero"))
+  # an Hmax fault with no zero near it keeps its Hs
+  expect_false(any(flag_wave_faults(m3[1:5, ])$wave_hs_fault))
+})
+
+test_that("each reason for leaving Hs out is counted once", {
+  d <- rbind(
+    fault_rows(time = at(c(0, 20, 21, 40)), station_id = "M2", wave_height = c(12, 0, 0, 3),
+               hmax = c(NA, 0, NA, 5), wave_period = c(4, 5, 6, 7)),
+    fault_rows(time = at(0:3), station_id = "M3", wave_height = c(3, 1, 0, 0),
+               hmax = c(5, 6, 0, 0), wave_period = 5:8)
+  )
+  s <- summarise_wave_faults(mask_wave_faults(d))
+  expect_equal(s$n_hs_steep, c(1L, 0L))
+  expect_equal(s$n_hs_zero, c(2L, 2L))
+  expect_equal(s$n_hs_run_down, c(0L, 2L))
+  expect_equal(s$n_hs_repeated, c(0L, 0L))
+  expect_equal(s$n_hs_left_out, c(3L, 4L))
+  expect_equal(s, summarise_wave_faults(flag_wave_faults(d)))
+})
+
+test_that("the seed record: impossible heights and zeros are all left out, and no rogue wave with them", {
+  path <- test_path("..", "..", "docs", "vignettes", "data", "buoy_data.parquet")
+  skip_if_not(file.exists(path))
+  d <- as.data.frame(arrow::read_parquet(path))
+  m <- mask_wave_faults(d)
+  hs <- m$wave_height
+  steep <- calculate_wave_steepness(hs, m$wave_period)
+  expect_equal(sum(hs %in% 0), 0L)
+  expect_lte(max(steep, na.rm = TRUE), .wave_fault_rules$max_steepness)
+  # the limit is in a gap of the record: nothing real is near it
+  expect_equal(sum(m$wave_fault_reason %in% "steep"), 5L)
+  s <- summarise_wave_faults(m)
+  expect_equal(sum(s$n_hs_left_out), sum(m$wave_hs_fault & !is.na(d$wave_height)))
+  expect_equal(sum(s$n_hs_left_out),
+               sum(s$n_hs_repeated + s$n_hs_steep + s$n_hs_zero + s$n_hs_run_down))
+  expect_equal(max(hs[m$station_id == "M6"], na.rm = TRUE), 15.117)
 })
 
 # ---- rogue-wave detection and statistics on a database ----------------------

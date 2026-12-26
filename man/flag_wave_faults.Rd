@@ -14,17 +14,20 @@ needed (without it the test is skipped), and \code{tp}, \code{mean_wave_directio
 run of 24 or more rows can be called stuck. Rows may be in any order.}
 }
 \value{
-\code{data} with three columns added, in the original row order:
+\code{data} with four columns added, in the original row order:
 \describe{
 \item{\code{wave_fault}}{Logical, \code{TRUE} for a row in an episode.}
 \item{\code{wave_fault_reason}}{The first test a row fails, one of \code{"ratio"},
-\code{"hmax_zero"}, \code{"hmax_below_hs"}, \code{"hs_stuck"}, or \code{"episode"} for a
-row that is only between or next to symptom rows. \code{"hmax_floor"} marks
+\code{"hmax_zero"}, \code{"hmax_below_hs"}, \code{"hs_stuck"}, \code{"hs_zero"}, \code{"steep"}, or
+\code{"episode"} for a row that is only between or next to symptom rows. \code{"hmax_floor"} marks
 an \code{Hmax} of 0 in calm sea, with \code{wave_fault} \code{FALSE}. \code{NA}
 otherwise.}
 \item{\code{wave_stuck}}{Logical, \code{TRUE} for a row of a stuck record,
 whatever its \code{wave_fault_reason}: its \code{Hs} is not a new measurement
 either.}
+\item{\code{wave_hs_fault}}{Logical, \code{TRUE} for every row whose \code{Hs} is to be
+left out: a stuck record, a steepness no sea can have, an \code{Hs} of 0, or
+the run-down beside it.}
 }
 }
 \description{
