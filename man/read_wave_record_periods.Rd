@@ -21,6 +21,7 @@ head(read_wave_record_periods())
 \seealso{
 Other wave-record-type: 
 \code{\link{check_wave_record_type}()},
+\code{\link{compare_hmax_with_model}()},
 \code{\link{create_plot_record_ratio}()},
 \code{\link{derive_wave_record_periods}()},
 \code{\link{label_wave_record_type}()},

@@ -1,0 +1,82 @@
+/* The page "Explore the waves". Colours are variables written by
+   .page_colours() in R/wave_explorer_page.R; none is typed here. */
+.wx { margin: 1rem 0 2rem; }
+.wx figure { margin: 1rem 0; }
+.wx figcaption, .wx caption { color: var(--wx-muted); font-size: 0.9rem; text-align: left; caption-side: top; }
+.wx-hint { color: var(--wx-muted); font-size: 0.9rem; margin: 0.2rem 0 0.6rem; }
+body.dark-mode .wx .wx-hint { color: var(--wx-muted) !important; }
+
+.wx-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 0.4rem 2rem; }
+.wx-slider { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
+.wx-slider label { font-weight: 600; }
+.wx-slider output { font-weight: 600; font-variant-numeric: tabular-nums; }
+.wx-slider input, .wx-slider .wx-hint { grid-column: 1 / -1; }
+.wx-slider input { width: 100%; height: 2rem; accent-color: var(--wx-one); cursor: pointer; }
+.wx-sentence { border-left: 4px solid var(--wx-one); padding: 0.4rem 0.8rem; font-size: 1.1rem; min-height: 5.5rem; }
+
+.wx :focus-visible { outline: 3px solid var(--wx-two); outline-offset: 2px; }
+
+.wx-curve { height: 300px; }
+.wx-curve svg { display: block; overflow: visible; }
+.wx-curve text, #wx-map text { fill: var(--wx-ink); font-size: 13px; }
+.wx-axis { stroke: var(--wx-line); stroke-width: 1; fill: none; }
+.wx-line { stroke: var(--wx-one); stroke-width: 3; fill: none; }
+.wx-mark { stroke: var(--wx-ink); stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+.wx-pick { stroke: var(--wx-two); stroke-width: 2; fill: none; }
+.wx-pick-dot { fill: var(--wx-two); }
+
+.wx-scroll { overflow-x: auto; }
+.wx-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.wx-table th, .wx-table td { border-bottom: 1px solid var(--wx-line); padding: 0.35rem 0.6rem 0.35rem 0; text-align: left; vertical-align: top; }
+.wx-table tbody th { font-weight: 400; }
+
+.wx-where { display: grid; grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); gap: 1rem 2rem; align-items: center; }
+#wx-map { display: block; width: 100%; height: auto; overflow: hidden; border: 1px solid var(--wx-line); }
+#wx-map text { font-weight: 600; }
+.wx-land { fill: var(--wx-land); }
+.wx-buoy { cursor: pointer; }
+.wx-touch { fill: transparent; }
+.wx-dot { fill: var(--wx-paper); stroke: var(--wx-one); stroke-width: 3; }
+.wx-buoy.wx-chosen .wx-dot { fill: var(--wx-two); stroke: var(--wx-ink); }
+.wx-buoy.wx-silent .wx-dot { stroke-dasharray: 3 2; }
+
+.wx fieldset { border: 0; padding: 0; margin: 0 0 0.6rem; }
+.wx legend { font-size: 1rem; font-weight: 600; }
+.wx-choice { position: relative; display: inline-block; margin: 0 0.4rem 0.4rem 0; }
+.wx-choice input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.wx-choice label, .wx-button { display: inline-block; min-height: 2.75rem; line-height: 2.5rem; padding: 0 0.9rem; border: 1px solid var(--wx-muted); border-radius: 6px; background: transparent; color: var(--wx-ink); }
+.wx-choice input:checked + label, .wx-button[aria-pressed="true"] { border-color: var(--wx-one); box-shadow: inset 0 -4px 0 var(--wx-one); font-weight: 600; }
+.wx-choice input:focus-visible + label { outline: 3px solid var(--wx-two); outline-offset: 2px; }
+.wx-buttons { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 1rem; }
+.wx-button[hidden] { display: none; }
+.wx-button:disabled { opacity: 0.5; }
+
+.wx-keys { list-style: none; padding: 0; margin: 1rem 0 0.4rem; font-size: 0.95rem; }
+.wx-key { display: inline-block; width: 1.6rem; height: 0; border-top: 3px solid; margin-right: 0.5rem; vertical-align: middle; }
+.wx-key.wx-two:not(.wx-box) { border-top-style: dashed; }
+.wx-key.wx-one { border-color: var(--wx-one); }
+.wx-key.wx-two { border-color: var(--wx-two); }
+.wx-key.wx-mid { border-color: var(--wx-line); }
+.wx-key.wx-box { border-top-width: 0.9rem; }
+
+.wx-chart { position: relative; width: 100%; height: 220px; }
+.wx-chart-slider { height: 270px; }
+.wx-tip { position: absolute; z-index: 20; top: 0; max-width: 17rem; padding: 0.4rem 0.6rem; border: 1px solid var(--wx-muted); border-radius: 4px; background: var(--wx-paper); color: var(--wx-ink); font-size: 0.85rem; line-height: 1.35; pointer-events: none; }
+/* dygraphs paints a light veil over the dates not shown; it would glare here */
+body.dark-mode .dygraph-rangesel-fgcanvas { opacity: 0.3; }
+.wx-empty { position: absolute; z-index: 10; top: 30%; left: 15%; right: 5%; text-align: center; font-weight: 600; pointer-events: none; }
+.wx select { font-size: 1rem; min-height: 2.75rem; padding: 0 0.5rem; border: 1px solid var(--wx-muted); border-radius: 6px; background: var(--wx-paper); color: var(--wx-ink); }
+
+.wx-bar { margin: 0 0 1rem; }
+.wx-bar-track { display: flex; gap: 2px; height: 1.8rem; }
+.wx-bar-track span { display: block; }
+.wx-bar-track .wx-one { background: var(--wx-one); }
+.wx-bar-track .wx-mid { background: var(--wx-line); }
+.wx-bar-track .wx-two { background: var(--wx-two); }
+.wx-bar-title { font-weight: 600; }
+.wx-bar-numbers { font-size: 0.95rem; }
+
+@media (max-width: 40rem) {
+  .wx-where { grid-template-columns: minmax(0, 1fr); }
+  .wx-table { font-size: 0.9rem; }
+}

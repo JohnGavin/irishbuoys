@@ -305,7 +305,7 @@ jobs:
       - name: Render vignettes (explicit re-render after data update)
         run: |
           # All vignettes rendered explicitly (vignette targets excluded from tar_make)
-          for qmd in dashboard_static wave_analysis telemetry api-usage; do
+          for qmd in dashboard_static wave_analysis explore_waves telemetry api-usage; do
             echo "::group::Rendering ${qmd}"
             nix-shell default.nix -A shell --run "
               cd vignettes && quarto render ${qmd}.qmd
@@ -318,7 +318,7 @@ jobs:
           # Quarto outputs to docs/vignettes/ (project _quarto.yml: output-dir: docs)
           # pkgdown serves articles from docs/articles/ — copy there
           mkdir -p docs/articles
-          for name in wave_analysis telemetry dashboard_static api-usage; do
+          for name in wave_analysis explore_waves telemetry dashboard_static api-usage; do
             if [ -f "docs/vignettes/${name}.html" ]; then
               cp "docs/vignettes/${name}.html" "docs/articles/"
               echo "Copied ${name}.html to docs/articles/"
@@ -374,6 +374,10 @@ jobs:
               echo "::warning::docs/articles/${file} not found — omitting from landing page"
             fi
           }
+
+          add_link "explore_waves.html" "articles/explore_waves.html" \
+            "Explore the Waves" \
+            "Start here: how big can one wave get? A calculator, a map with recent readings, and a check of one against the other."
 
           add_link "dashboard_static.html" "articles/dashboard_static.html" \
             "Irish Buoys Explorer" \

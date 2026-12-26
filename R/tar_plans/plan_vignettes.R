@@ -30,6 +30,14 @@ plan_vignettes <- list(
     quiet = FALSE
   ),
 
+  # Explore the Waves - calculator, map and series, model check
+  # Dependencies: wave_explorer
+  tarchetypes::tar_quarto(
+    vignette_explore_waves,
+    path = "vignettes/explore_waves.qmd",
+    quiet = FALSE
+  ),
+
   # Telemetry - Pipeline metrics and performance tracking
   # Dependencies: telemetry_summary
   tarchetypes::tar_quarto(
