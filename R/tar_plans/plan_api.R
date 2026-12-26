@@ -610,9 +610,10 @@ plan_api <- list(
     api_vignette_return_levels_dt,
     {
       rl <- api_return_levels$data$by_station
+      # names as in return_levels_per_station
       unit_map <- c(
-        wave_height = "m", hmax = "m",
-        wind_speed = "kn", gust = "kn"
+        avg_wave = "m", rogue_wave = "m",
+        avg_wind = "kn", wind_gust = "kn"
       )
       rows <- lapply(names(rl), function(station) {
         vars <- rl[[station]]
@@ -621,7 +622,7 @@ plan_api <- list(
           tibble::tibble(
             station = station,
             variable = variable,
-            unit = unit_map[variable] %||% "\u2014",
+            unit = dplyr::coalesce(unname(unit_map[variable]), "\u2014"),
             `1yr` = periods[["1yr"]] %||% NA_real_,
             `5yr` = periods[["5yr"]] %||% NA_real_,
             `10yr` = periods[["10yr"]] %||% NA_real_
