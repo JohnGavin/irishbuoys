@@ -1,6 +1,6 @@
 Package: irishbuoys
 Title: Analyze Irish Weather Buoy Network Data
-Version: 0.4.0
+Version: 0.5.0
 Authors@R:
     person("John", "Gavin", , "john.b.gavin@gmail.com", role = c("aut", "cre"))
 Description: Provides tools to download, process, and analyze data from the Irish
@@ -44,6 +44,7 @@ Suggests:
     here,
     htmltools,
     knitr,
+    maps,
     mev,
     mgcv,
     mirai,
@@ -64,7 +65,9 @@ Suggests:
     targets,
     testthat (>= 3.0.0),
     tidyr,
+    V8,
     withr,
+    xml2,
     xts,
     zoo
 VignetteBuilder: knitr, quarto

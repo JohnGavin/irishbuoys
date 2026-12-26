@@ -33,6 +33,7 @@ Other storm-alert:
 \code{\link{fetch_open_meteo_marine}()},
 \code{\link{ib_record_duration_s}()},
 \code{\link{knots_to_beaufort}()},
+\code{\link{most_likely_hmax}()},
 \code{\link{p_hmax_exceedance}()},
 \code{\link{send_storm_alert}()},
 \code{\link{summarise_forecast_rogue_risk}()}
