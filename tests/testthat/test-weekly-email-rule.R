@@ -32,12 +32,16 @@ cron_days <- function(from = "2026-01-01", to = "2027-12-31") {
   d[as.integer(format(d, "%d")) %% 2L == 1L]
 }
 
+covered <- as.Date(character()) # every day in an email of the latest simulation
 simulate_sends <- function(runs, fails = as.Date(character())) {
   last <- "none"
+  covered <<- as.Date(character())
   sent <- as.Date(character())
   for (r in as.list(runs)) {
     if (weekly_email_due(last, today = r)$verdict == "due" && !r %in% fails) {
       sent <- c(sent, r)
+      cover <- weekly_email_cover(last, today = r)
+      covered <<- c(covered, seq(cover$start, cover$end, by = "day"))
       last <- format(r) # only a send that worked is recorded
     }
   }
@@ -63,13 +67,47 @@ test_that("a skipped or failed week goes out at the next run that works", {
   expect_equal(skipped[2], runs[match(second, runs) + 1L])       # the run did not happen
 })
 
+# ---- the days covered ----
+
+test_that("over two years no day is missed and none is in two emails", {
+  runs <- cron_days()
+  all_days <- function() seq(min(covered), max(covered), by = "day")
+  sent <- simulate_sends(runs)
+  expect_equal(covered, all_days())
+  expect_equal(max(covered), max(sent) - 1L)
+  # three refused emails in a row, and a run that did not start
+  sent <- simulate_sends(runs[-20], fails = runs[8:12])
+  expect_gt(max(diff(sent)), 14)
+  expect_equal(covered, all_days())
+})
+
+test_that("the report starts on the day of the last email and ends yesterday, 7 to 31 days", {
+  cover <- function(last) weekly_email_cover(last, today = day)
+  eight <- cover("2026-12-18")
+  # the email of the 18th ended with the 17th
+  expect_equal(eight, list(days = 8L, start = as.Date("2026-12-18"), end = as.Date("2026-12-25"), left_out = NULL))
+  expect_equal(cover("2026-12-05")$days, 21L)
+  expect_equal(cover("2026-11-25")[c("days", "left_out")], list(days = 31L, left_out = NULL))
+  capped <- cover("2026-11-20")
+  expect_equal(capped$start, as.Date("2026-11-25"))
+  expect_equal(capped$left_out, list(start = as.Date("2026-11-20"), end = as.Date("2026-11-24")))
+  # nothing known, or an email of this week (a preview): 7 days
+  for (last in c("none", "unknown", "", "unknown:weekly-email-sent/x", "2026-13-45", "2027-01-01", "2026-12-24")) {
+    expect_equal(cover(last)[c("days", "left_out")], list(days = 7L, left_out = NULL), info = last)
+  }
+  withr::local_envvar(c(WEEKLY_EMAIL_LAST_SENT = "2026-01-01", IRISHBUOYS_DRY_RUN = "true"))
+  expect_equal(weekly_email_cover()$days, 7L)
+  withr::local_envvar(IRISHBUOYS_DRY_RUN = "false")
+  expect_equal(weekly_email_cover()$days, 31L)
+})
+
 # ---- one home, and text that cannot drift from it ----
 
 test_that("the interval, the days covered and every sentence about them are one number", {
   expect_equal(.weekly_email_days, 7L)
   rule <- weekly_email_rule_text()
   expect_match(rule, "at most once every 7 days", fixed = TRUE)
-  expect_match(rule, "covers the 7 days before", fixed = TRUE)
+  expect_match(rule, "at least 7 days, at most 31", fixed = TRUE)
   expect_equal(formals(generate_weekly_summary)$lookback_days, .weekly_email_days)
   root <- test_path("..", "..")
   skip_if_not(file.exists(file.path(root, "README.qmd")), "source tree not available")
@@ -79,7 +117,7 @@ test_that("the interval, the days covered and every sentence about them are one 
   }
   # the pipeline takes the days from the home and types none
   plan <- readLines(file.path(plan_dir(), "plan_email_report.R"))
-  expect_equal(sum(grepl("lookback_days = .weekly_email_days", plan, fixed = TRUE)), 1L)
+  expect_equal(sum(grepl("lookback_days = cover$days", plan, fixed = TRUE)), 1L)
   expect_false(any(grepl("lookback_days = [0-9]", plan)))
 })
 
@@ -128,15 +166,15 @@ test_that("none, then a date, then the newest date: what is recorded is read bac
   repo <- record_repo()
   first <- run_record(repo, "read")
   expect_equal(first[c("exit", "outputs")], list(exit = 0L, outputs = "last_sent=none"))
-  for (d in c("2026-12-19", "2026-12-27", "2026-12-03")) {
+  for (d in c("2026-12-01", "2026-12-09", "2026-11-23")) {
     expect_equal(run_record(repo, "record", d)[c("exit", "outputs")], list(exit = 0L, outputs = "recorded=true"))
   }
-  expect_equal(run_record(repo, "read")$outputs, "last_sent=2026-12-27")
+  expect_equal(run_record(repo, "read")$outputs, "last_sent=2026-12-09")
   # recording the same email twice is not an error
-  expect_equal(run_record(repo, "record", "2026-12-27")$outputs, "recorded=true")
+  expect_equal(run_record(repo, "record", "2026-12-09")$outputs, "recorded=true")
   # the tag points at an empty commit, so it carries no file of the repository
   tree <- system2("git", c("-C", file.path(repo, "remote.git"), "ls-tree", "-r",
-                           "refs/tags/weekly-email-sent/2026-12-27"), stdout = TRUE)
+                           "refs/tags/weekly-email-sent/2026-12-09"), stdout = TRUE)
   expect_length(tree, 0L)
 })
 
@@ -146,20 +184,59 @@ test_that("a remote that does not answer is 'unknown' with its own exit code, no
   read <- run_record(repo, "read")
   expect_equal(read[c("exit", "outputs")], list(exit = 3L, outputs = "last_sent=unknown"))
   expect_true(any(grepl("::warning", read$log, fixed = TRUE)))
-  write <- run_record(repo, "record", "2026-12-26")
+  write <- run_record(repo, "record", "2026-12-09")
   expect_equal(write[c("exit", "outputs")], list(exit = 1L, outputs = "recorded=false"))
 })
 
 test_that("a tag that is no date is 'unknown', and wrong arguments are a usage error", {
   repo <- record_repo()
-  run_record(repo, "record", "2026-12-19")
+  run_record(repo, "record", "2026-12-09")
   git <- function(...) system2("git", c("-C", file.path(repo, "remote.git"), ...), stdout = TRUE)
-  git("tag", "weekly-email-sent/test", "refs/tags/weekly-email-sent/2026-12-19")
+  git("tag", "weekly-email-sent/test", "refs/tags/weekly-email-sent/2026-12-09")
   read <- run_record(repo, "read")
-  expect_equal(read[c("exit", "outputs")], list(exit = 3L, outputs = "last_sent=unknown"))
+  expect_equal(read[c("exit", "outputs")], list(exit = 3L, outputs = "last_sent=unknown:weekly-email-sent/test"))
   for (args in list(character(), "banana", c("record", "today"), "record")) {
     expect_equal(do.call(run_record, as.list(c(repo, args)))$exit, 2L, info = toString(args))
   }
+})
+
+test_that("a day that does not exist or is still to come is not recorded", {
+  repo <- record_repo()
+  utc <- as.Date(format(Sys.time(), "%Y-%m-%d", tz = "UTC"))
+  for (d in c("2026-13-45", "2026-00-10", "2026-04-31", "2025-02-29", "2100-02-29", "2026-06-00", "2099-01-01",
+              format(utc + 2))) {
+    res <- run_record(repo, "record", d)
+    expect_equal(res$exit, 2L, info = d)
+    expect_equal(res$outputs, character(), info = d)
+    expect_true(any(grepl(d, res$log, fixed = TRUE)), info = d)
+  }
+  expect_equal(run_record(repo, "read")$outputs, "last_sent=none")
+  for (d in c("2024-02-29", "2000-02-29", "2025-12-31", format(utc))) {
+    expect_equal(run_record(repo, "record", d)$outputs, "recorded=true", info = d)
+  }
+})
+
+test_that("a wrong tag that is there already is named in the reason, with the way out", {
+  repo <- record_repo()
+  run_record(repo, "record", "2026-12-09")
+  remote <- file.path(repo, "remote.git")
+  for (tag in c("2026-13-45", "2099-01-01")) {
+    system2("git", c("-C", remote, "tag", paste0("weekly-email-sent/", tag), "refs/tags/weekly-email-sent/2026-12-09"))
+  }
+  read <- run_record(repo, "read")
+  expect_equal(read$exit, 3L)
+  expect_true(any(grepl("^::warning.*2026-13-45.*2099-01-01.*--delete", read$log)))
+  due <- weekly_email_due(sub("^last_sent=", "", read$outputs), today = day)
+  expect_equal(due$verdict, "unknown")
+  remedy <- "git push origin --delete refs/tags/weekly-email-sent/2026-13-45 refs/tags/weekly-email-sent/2099-01-01"
+  expect_match(due$reason, remedy, fixed = TRUE)
+  # what the message says works
+  words <- strsplit(remedy, " ", fixed = TRUE)[[1]][-1]
+  withr::with_dir(file.path(repo, "work"), system2("git", words, stdout = TRUE, stderr = TRUE))
+  expect_equal(run_record(repo, "read")$outputs, "last_sent=2026-12-09")
+  # handed over as a date, it is named too; a remote that did not answer names none
+  expect_match(weekly_email_due("2099-01-01", today = day)$reason, "refs/tags/weekly-email-sent/2099-01-01", fixed = TRUE)
+  expect_no_match(weekly_email_due("unknown", today = day)$reason, "delete", fixed = TRUE)
 })
 
 # ---- the pipeline itself: the cache is not trusted ----
@@ -173,7 +250,12 @@ test_that("a second pipeline run with nothing changed does not reuse 'sent' and 
   withr::local_dir(withr::local_tempdir())
   writeLines(c(
     "library(targets)",
-    "generate_weekly_summary <- function(...) list(ingestion_stats = data.frame(station_id = 'M2', latest = Sys.time()))",
+    "generate_weekly_summary <- function(lookback_days, ...) {",
+    "  cat(lookback_days, '\\n', file = 'summaries', append = TRUE)",
+    "  today <- as.Date(format(Sys.time(), '%Y-%m-%d', tz = 'UTC'))",
+    "  list(ingestion_stats = data.frame(station_id = 'M2', latest = Sys.time()),",
+    "       period = list(start = today - lookback_days, end = today - 1))",
+    "}",
     "create_email_summary <- function(...) 'body'",
     sprintf("source('%s', local = TRUE)", plan),
     "list(tar_target(station_snapshot_file, 1), tar_target(data_version, 1), tar_target(data_update, 1), plan_email_report)"
@@ -192,6 +274,9 @@ test_that("a second pipeline run with nothing changed does not reuse 'sent' and 
   expect_equal(sends(), 1L)
   expect_equal(run("2026-01-01", "4"), "sent") # due again, although no input changed
   expect_equal(sends(), 2L)
+  # the summary is made anew in every run, for the days since the last email
+  expect_equal(as.integer(readLines("summaries")), c(7L, 7L, 7L, 31L))
+  expect_equal(targets::tar_read_raw("email_summary_data")$days_left_out$start, as.Date("2026-01-01"))
 })
 
 # ---- the wiring of data-update.yml ----
@@ -204,6 +289,7 @@ test_that("data-update.yml reads the record, passes it on, and records only a re
   read <- steps[[at("weekly_email_record.sh read")]]
   expect_equal(read[["if"]], live)
   expect_true(read[["continue-on-error"]]) # the site is built whatever the answer
+  expect_lte(read[["timeout-minutes"]], 10)
   last <- paste0("${{ steps.", read$id, ".outputs.last_sent }}")
 
   make <- steps[[intersect(at("tar_make_pipeline"), which(vapply(steps, function(s) identical(s[["if"]], live), NA)))]]
@@ -219,6 +305,7 @@ test_that("data-update.yml reads the record, passes it on, and records only a re
   expect_match(rec[["if"]], "steps.email.outputs.status == 'sent'", fixed = TRUE)
   expect_equal(rec$env$SENT_ON, "${{ steps.email.outputs.sent_on }}")
   expect_true(rec[["continue-on-error"]])
+  expect_lte(rec[["timeout-minutes"]], 10) # then `recorded` is empty, which is reported (test-workflow-email-alert.R)
   order <- c(at("weekly_email_record.sh read"), max(at("tar_make_pipeline")), at("email_status.R"),
              at("weekly_email_record.sh record"))
   expect_equal(order, sort(order))
@@ -232,4 +319,80 @@ test_that("data-update.yml reads the record, passes it on, and records only a re
   expect_false(job$concurrency[["cancel-in-progress"]])
   alert <- Filter(function(s) grepl("email_alert.sh", s$run %||% ""), workflow_steps(wf, "email-alert"))[[1]]
   expect_equal(alert$env$EMAIL_RECORDED, "${{ needs.update-data.outputs.email_recorded }}")
+})
+
+# ---- the words of the email are those of its period ----
+
+period_html <- function(days, last = NULL) {
+  rows <- aged_rows(days = 3 * days)
+  res <- suppressMessages(generate_weekly_summary(db_path = make_obs_db(rows, env = parent.frame()), lookback_days = days))
+  if (!is.null(last)) {
+    res$days_left_out <- list(start = last, end = res$period$start - 1)
+  }
+  list(res = res, html = create_email_summary(res)$html_str)
+}
+
+test_that("a report of 9 or 21 days compares equal periods and calls nothing a week", {
+  skip_if_not_installed("blastula")
+  for (days in c(9L, 21L)) {
+    got <- period_html(days)
+    text <- gsub("<[^>]+>", "", got$html)
+    expect_equal(as.integer(got$res$period$end - got$res$period$start) + 1L, days)
+    expect_true(all(got$res$data_coverage$coverage$expected_hours == 24 * days))
+    # the rule names the sending interval; nothing else may speak of a week
+    expect_no_match(sub(weekly_email_rule_text(), "", text, fixed = TRUE), "week", ignore.case = TRUE)
+    for (words in c("Summary of %d Days", "Data Ingestion in the Last %d Days", "Changes from the Previous %d Days",
+                    "detected in the last %d days", "(%d days)")) {
+      expect_match(text, sprintf(words, days), fixed = TRUE)
+    }
+    expect_match(email_subject(got$res$period), paste0(": ", days, " days to "), fixed = TRUE)
+    expect_no_match(text, "in no email", fixed = TRUE)
+  }
+})
+
+test_that("the previous period is as long as the report", {
+  start <- as.POSIXct(Sys.Date() - 21, tz = "UTC")
+  t <- start + 3600 * (-(42 * 24):(20 * 24))
+  # the 21 days before the report: 14 with wind 40, then 7 with 10, so 30 on
+  # average; 99 before that, 15 in the report
+  wind <- c(99, 40, 10, 15)[findInterval(as.numeric(t), as.numeric(start) - 86400 * c(21, 7, 0)) + 1L]
+  rows <- data.frame(time = t, station_id = "M2", wind_speed = wind, wave_height = NA_real_, hmax = NA_real_)
+  res <- suppressMessages(generate_weekly_summary(db_path = make_obs_db(rows), lookback_days = 21))
+  expect_equal(res$previous_week$avg_wind_speed, 30)
+  expect_equal(res$week_over_week$wind_change_pct, -50)
+})
+
+test_that("a capped report names the days that are in no email", {
+  skip_if_not_installed("blastula")
+  last <- Sys.Date() - 40
+  text <- gsub("<[^>]+>", "", period_html(31L, last)$html)
+  expect_match(text, paste0("the last email was sent on ", last), fixed = TRUE)
+  expect_match(text, paste0(last, " to ", Sys.Date() - 32, " are left out"), fixed = TRUE)
+})
+
+test_that("the colour of the missing hours is judged per 7 days", {
+  skip_if_not_installed("blastula")
+  colour <- function(missing, days) {
+    s <- period_summary(missing, days)
+    m <- regmatches(s, regexpr("<li style='color:#[0-9a-f]+", s))
+    sub(".*#", "", m)
+  }
+  period_summary <- function(missing, days) {
+    create_email_summary(list(
+      extreme_events = data.frame(), period = list(start = Sys.Date() - days, end = Sys.Date() - 1),
+      current_week = data.frame(station_id = "M2", n_observations = 10L, max_wave_height = 2),
+      data_coverage = list(
+        coverage = data.frame(station_id = "M2", expected_hours = 24 * days, actual_hours = 24 * days - missing,
+                              coverage_pct = 50, missing_hours = missing),
+        gaps = data.frame()
+      )
+    ))$html_str
+  }
+  expect_equal(colour(50, 7), "ffc107")
+  expect_equal(colour(51, 7), "ff8800")
+  expect_equal(colour(101, 7), "dc3545")
+  # the same share of a period three times as long
+  expect_equal(colour(150, 21), "ffc107")
+  expect_equal(colour(153, 21), "ff8800")
+  expect_equal(colour(303, 21), "dc3545")
 })

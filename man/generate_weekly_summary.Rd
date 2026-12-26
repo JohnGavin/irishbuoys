@@ -26,5 +26,8 @@ List containing summary statistics and comparisons
 }
 \description{
 Compares recent data against historical averages to identify trends
-and anomalies. Optionally includes data ingestion statistics.
+and anomalies. Optionally includes data ingestion statistics. The report ends
+with yesterday (UTC) and is compared with the same number of days before it;
+the names \code{current_week}, \code{previous_week} and \code{week_over_week} are kept
+whatever that number is.
 }

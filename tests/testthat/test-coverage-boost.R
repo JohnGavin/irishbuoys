@@ -35,7 +35,7 @@ test_that("create_email_summary renders week_over_week table with color", {
   html <- paste(as.character(email), collapse = "\n")
   expect_match(html, "red")
   expect_match(html, "green")
-  expect_match(html, "Week-over-Week")
+  expect_match(html, "Changes from the Previous 7 Days")
   expect_match(html, "10.5%")
 })
 

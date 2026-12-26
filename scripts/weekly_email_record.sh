@@ -6,14 +6,16 @@
 # Usage:
 #   weekly_email_record.sh read
 #       Writes last_sent=YYYY-MM-DD (the newest tag), last_sent=none (the remote
-#       answered and has no such tag) or last_sent=unknown.
-#       Exit status: 0 known, 3 unknown (no answer after 3 tries, or a tag of this
-#       name that holds no date).
+#       answered and has no such tag), last_sent=unknown (no answer after 3 tries)
+#       or last_sent=unknown:TAG [TAG ...] (tags that do not name a day up to
+#       today; R/weekly_email_rule.R puts them and the remedy in the issue).
+#       Exit status: 0 known, 3 unknown.
 #   weekly_email_record.sh record YYYY-MM-DD
 #       Adds the tag. Writes recorded=true or recorded=false. A tag that is
 #       already there counts as recorded.
 #       Exit status: 0 recorded, 1 not recorded.
-#   Exit status 2: usage error.
+#   Exit status 2: usage error, also for a day that does not exist or is still to
+#   come (UTC): such a tag would hold back every later email.
 #
 # Results go to stdout and, in GitHub Actions, to $GITHUB_OUTPUT.
 #
@@ -33,6 +35,20 @@ prefix="weekly-email-sent"
 remote="origin"
 wait="${WEEKLY_EMAIL_RETRY_WAIT:-10}" # seconds between tries
 day_pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+
+# Is $1 a day of the calendar, and not after today (UTC)? In plain bash, because
+# the date command differs between systems.
+is_past_day() {
+  [[ "$1" =~ $day_pattern ]] || return 1
+  local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2})) last
+  case "$m" in
+    1 | 3 | 5 | 7 | 8 | 10 | 12) last=31 ;;
+    4 | 6 | 9 | 11) last=30 ;;
+    2) last=$((y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) ? 29 : 28)) ;;
+    *) return 1 ;;
+  esac
+  [ "$d" -ge 1 ] && [ "$d" -le "$last" ] && [[ ! "$1" > "$(date -u +%F)" ]]
+}
 
 usage() {
   echo "usage: $0 read | record YYYY-MM-DD" >&2
@@ -55,16 +71,19 @@ recorded_days() {
 }
 
 read_last() {
-  local try days
+  local try days day bad=""
   for try in 1 2 3; do
     if days="$(recorded_days)"; then
       if [ -z "$days" ]; then
         emit "last_sent=none"
         return 0
       fi
-      if printf '%s\n' "$days" | grep -Evq "$day_pattern"; then
-        echo "::warning title=Weekly email record::a tag under ${prefix}/ does not hold a date, so the day of the last email is not known"
-        emit "last_sent=unknown"
+      while IFS= read -r day; do
+        is_past_day "$day" || bad="${bad}${bad:+ }${prefix}/${day}"
+      done <<<"$days"
+      if [ -n "$bad" ]; then
+        echo "::warning title=Weekly email record::not a day up to today: ${bad}. Every email is held back until this is deleted: git push origin --delete ${bad}"
+        emit "last_sent=unknown:${bad}"
         return 3
       fi
       emit "last_sent=$(printf '%s\n' "$days" | sort | tail -n 1)"
@@ -107,7 +126,10 @@ case "${1:-}" in
     ;;
   record)
     [ "$#" -eq 2 ] || usage
-    [[ "$2" =~ $day_pattern ]] || usage
+    if ! is_past_day "$2"; then
+      echo "not a day up to today (UTC): $2" >&2
+      usage
+    fi
     record_day "$2"
     ;;
   *) usage ;;

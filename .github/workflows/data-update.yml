@@ -131,6 +131,7 @@ jobs:
         id: last_email
         if: needs.mode.outputs.dry_run == 'false'
         continue-on-error: true # no answer holds the email back, not the site
+        timeout-minutes: 5
         run: bash scripts/weekly_email_record.sh read
 
       - name: Install Nix
@@ -301,6 +302,7 @@ jobs:
         id: email_record
         if: always() && needs.mode.outputs.dry_run == 'false' && steps.email.outputs.status == 'sent'
         continue-on-error: true # email-alert reports an email that was not recorded
+        timeout-minutes: 5 # no `recorded` output then, which is reported too
         env:
           SENT_ON: ${{ steps.email.outputs.sent_on }}
         run: bash scripts/weekly_email_record.sh record "$SENT_ON"
@@ -668,12 +670,13 @@ jobs:
 
   # ── A weekly email that was not sent is reported ──────────────────────────
   # Runs after update-data in a live run only, also when a later step of that
-  # job failed. Its own job, so that issues: write is held here and not where
-  # the pipeline runs. Skipped with update-data when ERDDAP is down (the
+  # job failed or the job ran out of time (its result is then "cancelled"), since
+  # the email may have been sent before that. Its own job, so that issues: write
+  # is held here and not where the pipeline runs. Skipped with update-data when ERDDAP is down (the
   # update-skipped job reports that). deploy-pages does not wait for it.
   email-alert:
     needs: [mode, update-data]
-    if: always() && needs.mode.outputs.dry_run == 'false' && (needs.update-data.result == 'success' || needs.update-data.result == 'failure')
+    if: always() && needs.mode.outputs.dry_run == 'false' && needs.update-data.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

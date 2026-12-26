@@ -48,7 +48,8 @@ test_that("the mail targets read credentials only through the guarded helpers", 
 test_that("email_sent does not error without Gmail secrets: it saves a preview", {
   stubs <- list(
     email_summary_data = list(
-      ingestion_stats = data.frame(station_id = "M3", latest = Sys.time())
+      ingestion_stats = data.frame(station_id = "M3", latest = Sys.time()),
+      period = list(start = Sys.Date() - 7, end = Sys.Date() - 1)
     ),
     email_html = htmltools::HTML("<p>preview body</p>")
   )
@@ -65,7 +66,8 @@ test_that("email_sent does not error without Gmail secrets: it saves a preview",
 test_that("email_sent cannot send in a dry run even when credentials are present", {
   stubs <- list(
     email_summary_data = list(
-      ingestion_stats = data.frame(station_id = "M3", latest = Sys.time())
+      ingestion_stats = data.frame(station_id = "M3", latest = Sys.time()),
+      period = list(start = Sys.Date() - 7, end = Sys.Date() - 1)
     ),
     email_html = htmltools::HTML("<p>preview body</p>")
   )

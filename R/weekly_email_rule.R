@@ -8,7 +8,8 @@
 # files, and the targets cache can hold the result of an earlier run or be lost.
 #
 #   never sent, or 7 days ago or more   due: send. Missed weeks give one email, at
-#                                       the next run that works
+#                                       the next run that works, for all the days
+#                                       since the last one (up to a limit)
 #   less than 7 days ago                not due
 #   the record could not be read        held: nothing is sent, the workflow opens
 #                                       an issue, and the next run asks again. An
@@ -18,9 +19,24 @@
 #
 # Only a send that the mail server accepted is recorded, so a refused or failed
 # email stays due.
+#
+# Days covered: an email sent on day L ends with the day before L. The next one, on
+# day T, therefore covers L to T - 1, day L included: no day is missed or counted
+# twice. That holds only if the day recorded is the day the report was made for, so
+# a report made before midnight UTC is not sent after it (weekly_email_covers()).
 
-# The one home of the interval and of the days the email covers
+# The one home of the interval and of the fewest days the email covers
 .weekly_email_days <- 7L
+
+# The one home of the most days it covers. Beyond it the email says which days it
+# leaves out.
+.weekly_email_max_days <- 31L
+
+# Name of the record on the remote; scripts/weekly_email_record.sh has the same
+.weekly_email_tag <- "weekly-email-sent"
+
+# Current day in UTC, the time zone of the readings, the schedule and the record
+utc_today <- function() as.Date(format(Sys.time(), "%Y-%m-%d", tz = "UTC"))
 
 #' How Often the Weekly Email Is Sent, in Words
 #'
@@ -30,7 +46,37 @@
 weekly_email_rule_text <- function() {
   paste0(
     "sent at most once every ", .weekly_email_days, " days, by the first data update after it is due, ",
-    "and covers the ", .weekly_email_days, " days before the day it is sent"
+    "and covers every day from that of the last one to the day before it is sent (at least ",
+    .weekly_email_days, " days, at most ", .weekly_email_max_days, ")"
+  )
+}
+
+# The recorded day as a Date; NA when it is none, or a day that does not exist or
+# is still to come
+weekly_email_last_day <- function(last_sent, today) {
+  is_day <- is.character(last_sent) && length(last_sent) == 1L &&
+    grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", last_sent)
+  last <- if (is_day) as.Date(last_sent, format = "%Y-%m-%d") else as.Date(NA)
+  if (is.na(last) || last > today) as.Date(NA) else last
+}
+
+# Why the record is not usable. The script hands on the names of wrong tags as
+# "unknown:<tag> <tag>"; they stay wrong until somebody deletes them.
+weekly_email_unknown_reason <- function(last_sent) {
+  text <- if (is.character(last_sent) && length(last_sent) == 1L && !is.na(last_sent)) last_sent else ""
+  tags <- if (startsWith(text, "unknown:")) {
+    strsplit(sub("^unknown:", "", text), " ", fixed = TRUE)[[1]]
+  } else if (grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", text)) {
+    paste0(.weekly_email_tag, "/", text)
+  }
+  if (length(tags) == 0L) {
+    return("the day of the last weekly email could not be read, so none was sent; the next live data update tries again")
+  }
+  paste0(
+    "the record of the last weekly email is wrong, so none was sent: ", paste(tags, collapse = ", "),
+    " on the remote does not name a day up to today. No email is sent until it is deleted: git push origin --delete ",
+    paste0("refs/tags/", tags, collapse = " "),
+    ". If an email was sent, then record its day: scripts/weekly_email_record.sh record YYYY-MM-DD"
   )
 }
 
@@ -38,29 +84,52 @@ weekly_email_rule_text <- function() {
 #'
 #' @param last_sent Day (UTC) of the last weekly email as `"YYYY-MM-DD"`,
 #'   `"none"` when none was ever sent. Anything else means that the record could
-#'   not be read.
+#'   not be read, or is wrong.
 #' @param today Current day (UTC).
 #' @return List with `verdict` (`"due"`, `"not_due"` or `"unknown"`) and `reason`.
 #' @noRd
 weekly_email_due <- function(last_sent = Sys.getenv("WEEKLY_EMAIL_LAST_SENT"),
-                             today = as.Date(format(Sys.time(), "%Y-%m-%d", tz = "UTC"))) {
+                             today = utc_today()) {
   if (identical(last_sent, "none")) {
     return(list(verdict = "due", reason = "no earlier weekly email is recorded"))
   }
-  is_day <- is.character(last_sent) && length(last_sent) == 1L &&
-    grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", last_sent)
-  last <- if (is_day) as.Date(last_sent, format = "%Y-%m-%d") else as.Date(NA)
-  if (is.na(last) || last > today) {
-    return(list(
-      verdict = "unknown",
-      reason = "the day of the last weekly email could not be read, so none was sent; the next live data update tries again"
-    ))
+  last <- weekly_email_last_day(last_sent, today)
+  if (is.na(last)) {
+    return(list(verdict = "unknown", reason = weekly_email_unknown_reason(last_sent)))
   }
   next_day <- last + .weekly_email_days
   list(
     verdict = if (today >= next_day) "due" else "not_due",
     reason = paste0("the last weekly email was sent on ", last, "; the next is due from ", next_day)
   )
+}
+
+#' Which Days Does the Weekly Email Cover?
+#'
+#' From the day of the last email to yesterday, at least `.weekly_email_days` and at
+#' most `.weekly_email_max_days` days. The least number of days when no email is
+#' recorded, when the record is unknown, and in a dry run.
+#'
+#' @inheritParams weekly_email_due
+#' @return List with `days`, `start`, `end` (first and last day covered) and
+#'   `left_out`: `NULL`, or the `start` and `end` of the days since the last email
+#'   that are beyond the limit.
+#' @noRd
+weekly_email_cover <- function(last_sent = if (ib_dry_run()) "none" else Sys.getenv("WEEKLY_EMAIL_LAST_SENT"),
+                               today = utc_today()) {
+  last <- weekly_email_last_day(last_sent, today)
+  since <- if (is.na(last)) .weekly_email_days else as.integer(today - last)
+  days <- min(max(since, .weekly_email_days), .weekly_email_max_days)
+  start <- today - days
+  list(
+    days = days, start = start, end = today - 1L,
+    left_out = if (since > days) list(start = last, end = start - 1L)
+  )
+}
+
+# Is `period` (of a summary) exactly the days that an email sent today must cover?
+weekly_email_covers <- function(period, today = utc_today()) {
+  isTRUE(all.equal(period, weekly_email_cover(today = today)[c("start", "end")]))
 }
 
 #' Which Workflow Run Is This?

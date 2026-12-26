@@ -47,10 +47,11 @@ case "$status" in
   sent)
     title="Weekly email sent but not recorded"
     what="the weekly email was sent, but its day could not be recorded."
-    reason="the tag that records it could not be pushed; the log of the step has the error"
+    reason="the tag that records it could not be pushed, or the step ran out of time; the log of the step has the error"
     effect="the next live data update may send a second email for the same week. To stop it, run scripts/weekly_email_record.sh record with the day of this run."
     ;;
   held_unknown) what="the weekly email was held back, because it is not known when the last one was sent." ;;
+  held_period) what="the weekly email was held back, because its report was made for other days." ;;
   blocked_stale) what="the weekly email was refused, because the buoy data is too old." ;;
   error) what="the weekly email could not be delivered." ;;
   preview) what="the weekly email was not sent, because no mail credentials were available." ;;

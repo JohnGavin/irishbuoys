@@ -14,6 +14,17 @@
 # Maximum events shown per event table (the email says when rows are cut).
 .email_max_events_per_table <- 20L
 
+# Days in the period of a summary, first and last day included
+email_period_days <- function(period) as.integer(period$end - period$start) + 1L
+
+# Subject line. The number of days is that of the report, which is not always 7.
+email_subject <- function(period) {
+  paste0(
+    "Irish Buoy Network Report: ", email_period_days(period), " days to ",
+    format(period$end, "%B %d, %Y")
+  )
+}
+
 # Dashboard base URL and the page/anchor each email section links to.
 .dashboard_base_url <- "https://johngavin.github.io/irishbuoys/"
 .dashboard_targets <- list(
@@ -23,7 +34,7 @@
   rogue_wave = list(page = "dashboard_static", anchor = "data"),
   station_stats = list(page = "dashboard_static", anchor = "max-wave-m"),
   definitions = list(page = "dashboard_static", anchor = "reference"),
-  # Pipeline-metrics page sections (full history, not last week only).
+  # Pipeline-metrics page sections (full history, not only the report period).
   ingestion = list(page = "telemetry", anchor = "key-metrics"),
   coverage = list(page = "telemetry", anchor = "data-coverage")
 )
@@ -89,9 +100,10 @@ email_format_num <- function(x, digits = 1L) {
 #'
 #' @param evt Events data frame with station_id, time, event_type, value, hs.
 #' @param type_key Name in `.email_rules`.
+#' @param n_days Days in the report period.
 #' @return HTML string: heading, rule text, count line, table.
 #' @noRd
-email_event_table <- function(evt, type_key, max_rows = .email_max_events_per_table) {
+email_event_table <- function(evt, type_key, n_days, max_rows = .email_max_events_per_table) {
   rule <- .email_rules[[type_key]]
   defs <- "definitions"
   th <- function(text) paste0("<th>", email_link(text, defs), "</th>")
@@ -139,13 +151,13 @@ email_event_table <- function(evt, type_key, max_rows = .email_max_events_per_ta
   )
 
   count_txt <- if (n_total == 0L) {
-    "None this week."
+    paste0("None in these ", n_days, " days.")
   } else if (n_total > n_shown) {
     paste0(
       "Showing the newest ", n_shown, " of ", n_total,
       " events (each event is one hourly observation); ",
       email_link("see the dashboard section", type_key),
-      " (it covers the full history, not only last week)."
+      " (it covers the full history, not only these ", n_days, " days)."
     )
   } else {
     paste0("Showing all ", n_total, " events (newest first).")
@@ -377,12 +389,13 @@ email_freshness <- function(ingestion_stats, max_stale_hours = 96) {
 #'   are good: `"sent"`, and `"not_due"` (the last email is less than a week
 #'   old), which is also given when the pipeline did not get as far as the email
 #'   in such a week. The others are `"held_unknown"` (the day of the last email
-#'   could not be read), `"blocked_stale"`, `"error"` (the send failed),
+#'   could not be read), `"held_period"` (the report no longer covers the right
+#'   days), `"blocked_stale"`, `"error"` (the send failed),
 #'   `"preview"` (no credentials), `"not_run"` (the result is from an earlier
 #'   run) and `"unknown"`.
 #' @noRd
 email_delivery_status <- function(result) {
-  known <- c("sent", "not_due", "held_unknown", "blocked_stale", "error", "preview")
+  known <- c("sent", "not_due", "held_unknown", "held_period", "blocked_stale", "error", "preview")
   status <- if (is.list(result)) result$status
   if (!is.character(status) || length(status) != 1L || !status %in% known) {
     status <- "unknown"
@@ -408,6 +421,7 @@ email_delivery_status <- function(result) {
     sent = "sent",
     not_due = ,
     held_unknown = ,
+    held_period = ,
     blocked_stale = as.character(result$reason),
     error = "the mail server refused the message or could not be reached; the run log has the error",
     preview = "no mail credentials were available, so only a preview was saved",
@@ -530,7 +544,10 @@ email_outage_note <- function(ing, max_stale_hours = formals(validate_email_fres
 #'
 #' @description
 #' Compares recent data against historical averages to identify trends
-#' and anomalies. Optionally includes data ingestion statistics.
+#' and anomalies. Optionally includes data ingestion statistics. The report ends
+#' with yesterday (UTC) and is compared with the same number of days before it;
+#' the names `current_week`, `previous_week` and `week_over_week` are kept
+#' whatever that number is.
 #'
 #' @param db_path Path to DuckDB database
 #' @param lookback_days Number of days to analyze (default: 7)
@@ -552,7 +569,7 @@ generate_weekly_summary <- function(
 
   on.exit(DBI::dbDisconnect(con))
 
-  current_date <- Sys.Date()
+  current_date <- utc_today()
   start_date <- current_date - lookback_days
 
   # Helper: apply QC filter to a lazy table reference
@@ -564,7 +581,7 @@ generate_weekly_summary <- function(
     }
   }
 
-  # All rows up to the end of the week, with suspected sensor faults left out
+  # All rows up to the end of the period, with suspected sensor faults left out
   # (R/wave_faults.R): Hmax is NA in a fault episode, Hs is NA in a repeated
   # record and where no sea can have it. The whole wave record is read (the periods, directions and spread
   # too), because without it a repeated record is found only after 24 rows, and
@@ -619,10 +636,10 @@ generate_weekly_summary <- function(
       status = dplyr::if_else(n_observations == 0L, "offline", "reporting")
     )
 
-  # Previous week comparison
+  # The same number of days just before
   prev_week <- obs |>
     dplyr::filter(
-      .data$time >= !!as.POSIXct(start_date - 7, tz = "UTC"),
+      .data$time >= !!as.POSIXct(start_date - lookback_days, tz = "UTC"),
       .data$time < !!start_time
     ) |>
     dplyr::group_by(.data$station_id) |>
@@ -708,7 +725,7 @@ generate_weekly_summary <- function(
   extremes <- dplyr::bind_rows(high_waves, storm_winds, rogue_waves) |>
     dplyr::arrange(dplyr::desc(.data$time))
 
-  # Ingestion stats: new records per station this week.
+  # Ingestion stats: new records per station in the period.
   # MANDATORY: canonical station list first, left-join data.
   report_composed <- Sys.time()
   ingestion_data <- buoy_tbl(con) |>
@@ -822,6 +839,19 @@ generate_weekly_summary <- function(
 #' @export
 create_email_summary <- function(summary) {
 
+  n_days <- email_period_days(summary$period)
+  last_days <- paste0("the last ", n_days, " days")
+  left_out <- summary$days_left_out
+  left_out_note <- if (is.null(left_out)) {
+    ""
+  } else {
+    paste0(
+      "<p style='color:#dc3545;'><strong>Days in no email:</strong> the last email was sent on ",
+      left_out$start, ". A report covers at most ", n_days, " days, so ", left_out$start,
+      " to ", left_out$end, " are left out.</p>"
+    )
+  }
+
   # Readings left out as suspected sensor faults: stated wherever a figure that
   # depends on them appears (rogue-wave table, highest-Hmax line).
   suspect <- summary$suspect_readings
@@ -859,18 +889,18 @@ create_email_summary <- function(summary) {
       ""
     }
     paste0(
-      "<p>Events from the last week, newest first. Times are in UTC ",
+      "<p>Events from ", last_days, ", newest first. Times are in UTC ",
       "(Coordinated Universal Time). Column headings link to their ",
       "definitions on the dashboard.</p>",
-      email_event_table(evt, "high_waves"),
-      email_event_table(evt, "storm_winds"),
-      email_event_table(evt, "rogue_wave"),
+      email_event_table(evt, "high_waves", n_days),
+      email_event_table(evt, "storm_winds", n_days),
+      email_event_table(evt, "rogue_wave", n_days),
       rogue_note,
       other_note
     )
   } else {
     paste0(
-      "<p>No extreme events detected this week (High Waves: significant ",
+      "<p>No extreme events detected in ", last_days, " (High Waves: significant ",
       "wave height, Hs, above ", .email_rules$high_waves$threshold, " ",
       .email_rules$high_waves$unit, "; Storm Winds: wind speed above ",
       .email_rules$storm_winds$threshold, " ", .email_rules$storm_winds$unit,
@@ -895,7 +925,7 @@ create_email_summary <- function(summary) {
   }
 
   station_stats <- if (nrow(stats_df) == 0) {
-    "<p>No station data available this week.</p>"
+    paste0("<p>No station data available for ", last_days, ".</p>")
   } else {
     paste(apply(stats_df, 1, function(row) {
     n_obs <- as.integer(row["n_observations"])
@@ -907,13 +937,14 @@ create_email_summary <- function(summary) {
         "<h3 style='color:#dc3545;'>Station ", row["station_id"],
         " — OFFLINE</h3>",
         "<p style='color:#dc3545;font-weight:bold;'>",
-        "No observations received this week. ",
+        "No observations received in ", last_days, ". ",
         "Station may be offline or ERDDAP data unavailable.</p>"
       ))
     }
 
     missing_li <- if (!is.na(row["missing_hours"])) {
-      mh <- as.numeric(row["missing_hours"])
+      # hours per 7 days, so that the colours mean the same for a longer period
+      mh <- as.numeric(row["missing_hours"]) * 7 / n_days
       mh_style <- if (is.na(mh) || mh > 150) {
         "color:#dc3545;font-size:1.4em;font-weight:bold;"
       } else if (mh > 100) {
@@ -1086,13 +1117,14 @@ create_email_summary <- function(summary) {
   # Create email body
   email_body <- paste0(
     "<div style='font-size:18px;'>",
-    "<h1>Irish Weather Buoy Network - Weekly Summary</h1>",
+    "<h1>Irish Weather Buoy Network - Summary of ", n_days, " Days</h1>",
     "<p><strong>Report Period:</strong> ",
-    summary$period$start, " to ", summary$period$end, "</p>",
+    summary$period$start, " to ", summary$period$end, " (", n_days, " days)</p>",
+    left_out_note,
     "<p><small>This email is ", weekly_email_rule_text(), ".</small></p>",
 
     "<details open>",
-    "<summary style='cursor:pointer;font-size:1.3em;font-weight:bold;'>", email_link("Data Ingestion This Week", "ingestion"), "</summary>",
+    "<summary style='cursor:pointer;font-size:1.3em;font-weight:bold;'>", email_link(paste("Data Ingestion in the Last", n_days, "Days"), "ingestion"), "</summary>",
     ingestion_text,
     db_totals_text,
     "</details>",
@@ -1103,9 +1135,9 @@ create_email_summary <- function(summary) {
     "</details>",
 
     "<details>",
-    "<summary style='cursor:pointer;font-size:1.3em;font-weight:bold;'>Week-over-Week Changes</summary>",
-    "<p><small>No dashboard section shows week-over-week changes, so this ",
-    "heading has no link.</small></p>",
+    "<summary style='cursor:pointer;font-size:1.3em;font-weight:bold;'>Changes from the Previous ", n_days, " Days</summary>",
+    "<p><small>Averages of ", last_days, " against those of the ", n_days, " days before. ",
+    "No dashboard section shows this, so the heading has no link.</small></p>",
     if (!is.null(summary$week_over_week) && nrow(summary$week_over_week) > 0) {
       paste0(
         "<table border='1' style='border-collapse: collapse;'>",
@@ -1132,7 +1164,7 @@ create_email_summary <- function(summary) {
         "</table>"
       )
     } else {
-      "<p>Previous week data not available for comparison.</p>"
+      paste0("<p>No data from the ", n_days, " days before to compare with.</p>")
     },
 
     "</details>",
@@ -1179,8 +1211,9 @@ create_email_summary <- function(summary) {
 #' Main function to generate summary and send via email.
 #' Requires GMAIL_USERNAME and GMAIL_APP_PASSWORD environment variables.
 #' Stops with an error, and sends nothing, when the data is too old
-#' (see [validate_email_freshness()]). It sends at every call: the limit of one
-#' email a week is applied by the pipeline (`data-update.yml`), not here.
+#' (see [validate_email_freshness()]). It sends at every call and covers the last
+#' `r .weekly_email_days` days: the limit of one email a week, and the days since the
+#' last one, are applied by the pipeline (`data-update.yml`), not here.
 #'
 #' @param recipient Email recipient (default from GMAIL_USERNAME env var)
 #' @param sender Email sender (default from GMAIL_USERNAME env var)
@@ -1203,10 +1236,7 @@ generate_and_send_summary <- function(
   email <- create_email_summary(summary)
 
   # Add subject line
-  subject <- paste0(
-    "Irish Buoy Network Weekly Report - ",
-    format(Sys.Date(), "%B %d, %Y")
-  )
+  subject <- email_subject(summary$period)
 
   # Check if we have Gmail credentials
   gmail_user <- Sys.getenv("GMAIL_USERNAME")

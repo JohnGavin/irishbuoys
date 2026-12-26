@@ -44,7 +44,7 @@ run_email_alert <- function(status, reason = "r", open_issue = FALSE, recorded =
 }
 
 test_that("a refused, failed, missing or unknown email raises an error and an issue", {
-  for (status in c("held_unknown", "blocked_stale", "error", "preview", "not_run", "unknown", "", "banana")) {
+  for (status in c("held_unknown", "held_period", "blocked_stale", "error", "preview", "not_run", "unknown", "", "banana")) {
     res <- run_email_alert(status)
     expect_equal(res$exit, 0L, info = status)
     expect_true(any(grepl("^::error", res$out)), info = status)
@@ -85,6 +85,7 @@ test_that("a sent email that could not be recorded is reported and does not clos
     expect_false(any(grepl("^issue close", res$calls)))
     expect_true(any(grepl("^issue comment 7", res$calls)))
     expect_true(any(grepl("second", res$body, fixed = TRUE)))
+    expect_true(any(grepl("ran out of time", res$body, fixed = TRUE)))
   }
   created <- grep("^issue create", run_email_alert("sent", recorded = "false")$calls, value = TRUE)
   expect_match(created, "sent but not recorded", fixed = TRUE)
@@ -106,6 +107,10 @@ test_that("the status reaches a job of its own that a dry run never starts", {
   expect_equal(job$permissions, list(contents = "read", issues = "write"))
   expect_match(job[["if"]], "needs.mode.outputs.dry_run == 'false'", fixed = TRUE)
   expect_match(job[["if"]], "always()", fixed = TRUE) # also when a later step failed
+  # "cancelled" is the result of a job that ran out of time, which can be after the
+  # send: only a job that was skipped (ERDDAP down) needs no report
+  expect_match(job[["if"]], "needs.update-data.result != 'skipped'", fixed = TRUE)
+  expect_no_match(job[["if"]], "result ==", fixed = TRUE)
   expect_setequal(unlist(job$needs), c("mode", "update-data"))
   alert <- Filter(function(s) grepl("email_alert.sh", s$run %||% "", fixed = TRUE), job$steps)
   expect_length(alert, 1L)

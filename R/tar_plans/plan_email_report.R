@@ -7,16 +7,20 @@ plan_email_report <- list(
   # Generate weekly summary data
   # data_update dependency ensures fresh data before email generation.
   # Always rebuilt: its period ends yesterday, also when no reading was added.
+  # It covers the days since the last email (weekly_email_cover()).
   targets::tar_target(
     email_summary_data,
     {
       station_snapshot_file  # the station list comes from this file
       force(data_version) # explicit: this target reads the database
-      generate_weekly_summary(
+      cover <- weekly_email_cover()
+      summary <- generate_weekly_summary(
         db_path = "inst/extdata/irish_buoys.duckdb",
-        lookback_days = .weekly_email_days,
+        lookback_days = cover$days,
         update_result = data_update
       )
+      summary$days_left_out <- cover$left_out
+      summary
     },
     cue = targets::tar_cue(mode = "always")
   ),
@@ -40,16 +44,26 @@ plan_email_report <- list(
     email_sent,
     {
       run_id <- weekly_email_run_id()
+      # One clock for the decision, the days covered and the day that is recorded
+      now <- Sys.time()
+      today <- as.Date(format(now, "%Y-%m-%d", tz = "UTC"))
 
       # Due? Asked in a live run only: a dry run always renders the preview.
       if (!ib_dry_run()) {
-        due <- weekly_email_due()
+        due <- weekly_email_due(today = today)
         if (due$verdict != "due") {
           cli::cli_alert_info("Weekly email not sent: {due$reason}")
           return(list(
             status = if (due$verdict == "not_due") "not_due" else "held_unknown",
             reason = due$reason, time = Sys.time(), run = run_id
           ))
+        }
+        # A report made for other days (midnight UTC passed since) would leave a
+        # day in no email, or in two. It waits for the next run.
+        if (!weekly_email_covers(email_summary_data$period, today)) {
+          reason <- "midnight UTC passed while the pipeline ran, so the report no longer covers the right days"
+          cli::cli_alert_danger("Weekly email not sent: {reason}")
+          return(list(status = "held_period", reason = reason, time = Sys.time(), run = run_id))
         }
       }
 
@@ -73,10 +87,7 @@ plan_email_report <- list(
       gmail_user <- ib_gmail_user() # "" in a dry run, so only a preview is saved
       gmail_pass <- ib_gmail_pass()
 
-      subject <- paste0(
-        "Irish Buoy Network Weekly Report - ",
-        format(Sys.Date(), "%B %d, %Y")
-      )
+      subject <- email_subject(email_summary_data$period)
 
       if (nzchar(gmail_user) && nzchar(gmail_pass)) {
         cli::cli_alert_info("Sending email to {gmail_user}")
@@ -98,7 +109,7 @@ plan_email_report <- list(
             credentials = creds
           )
           cli::cli_alert_success("Email sent successfully")
-          list(status = "sent", to = gmail_user, time = Sys.time(), run = run_id)
+          list(status = "sent", to = gmail_user, time = now, run = run_id)
         }, error = function(e) {
           cli::cli_alert_danger("Failed to send email: {e$message}")
           preview_file <- file.path(tempdir(), paste0("email_preview_", Sys.Date(), ".html"))

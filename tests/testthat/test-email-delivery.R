@@ -3,12 +3,12 @@
 # server; the scripts of data-update.yml run on a real targets store.
 
 # `last` is the date of the last weekly email, as data-update.yml reads it
-run_email_target <- function(ages, last = "none") {
+run_email_target <- function(ages, last = "none", period = weekly_email_cover(last)[c("start", "end")]) {
   withr::local_envvar(WEEKLY_EMAIL_LAST_SENT = last)
   suppressWarnings(suppressMessages(eval_target(
     "plan_email_report.R", "plan_email_report", "email_sent",
     list(
-      email_summary_data = list(ingestion_stats = if (length(ages)) ages_stats(ages)),
+      email_summary_data = list(ingestion_stats = if (length(ages)) ages_stats(ages), period = period),
       email_html = htmltools::HTML("<p>body</p>")
     )
   )))
@@ -61,6 +61,29 @@ test_that("an email that is not due, or whose last date is unknown, is not sent"
   expect_equal(sends(), 0L)
 })
 
+test_that("a report for other days than those due now is held, so no day is lost at midnight", {
+  sends <- local_mail_recorder()
+  last <- format(utc_today() - 9, "%Y-%m-%d")
+  right <- weekly_email_cover(last)[c("start", "end")]
+  # made just before midnight UTC, or left from an earlier run, or for 7 days only
+  for (wrong in list(lapply(right, `-`, 1), list(start = right$end - 6, end = right$end), NULL)) {
+    res <- run_email_target(rep(10, 5), last = last, period = wrong)
+    expect_equal(res$status, "held_period")
+    expect_true(nzchar(res$reason))
+  }
+  expect_equal(sends(), 0L)
+  expect_equal(run_email_target(rep(10, 5), last = last)$status, "sent")
+  expect_equal(sends(), 1L)
+})
+
+test_that("the subject gives the days of the report", {
+  subjects <- character()
+  local_mail_recorder()
+  local_mocked_bindings(smtp_send = function(..., subject) subjects <<- c(subjects, subject), .package = "blastula")
+  run_email_target(rep(10, 5), last = format(utc_today() - 9, "%Y-%m-%d"))
+  expect_equal(subjects, paste0("Irish Buoy Network Report: 9 days to ", format(utc_today() - 1, "%B %d, %Y")))
+})
+
 test_that("a dry run renders the preview whatever the record says, and sends nothing", {
   sends <- local_mail_recorder()
   withr::local_envvar(IRISHBUOYS_DRY_RUN = "true")
@@ -102,7 +125,7 @@ test_that("only a result of this run counts, whatever it says", {
   now <- as.POSIXct("2026-12-26 23:59:30", tz = "UTC")
   got <- function(...) email_delivery_status(list(..., reason = "r", time = now, run = "77-2"))
   expect_equal(got(status = "sent")[c("status", "sent_on")], list(status = "sent", sent_on = "2026-12-26"))
-  for (s in c("not_due", "held_unknown", "blocked_stale", "error", "preview")) {
+  for (s in c("not_due", "held_unknown", "held_period", "blocked_stale", "error", "preview")) {
     expect_equal(got(status = s)[c("status", "sent_on")], list(status = s, sent_on = ""), info = s)
     # left in the cache by an earlier run, or by an earlier attempt
     for (run in list("76-1", "77-1", NULL)) {

@@ -167,7 +167,7 @@ test_that("time shows full timestamp with timezone, even at midnight", {
 
 test_that("event types with no rows are named, not dropped", {
   html <- email_html(make_events(n_high = 1))
-  expect_match(html, "None this week.", fixed = TRUE)
+  expect_match(html, "None in these 7 days.", fixed = TRUE)
   expect_match(html, "Storm Winds", fixed = TRUE)
   expect_match(html, "Rogue Waves", fixed = TRUE)
 })
