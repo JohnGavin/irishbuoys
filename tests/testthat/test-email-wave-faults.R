@@ -42,12 +42,43 @@ test_that("the highest Hmax of the week leaves the fault rows out, Hs is untouch
   expect_equal(m2$max_wave_height, 3.633)  # peak Hs of the week: 2026-10-23 11:00
 })
 
+# The false Hmax of the fixture, and a pattern for the two ways the email prints
+# a wave height: "21.7 m" in the station block, a cell of its own in a table.
+# Never the bare number: "21.7h" is also the age of the newest reading at about
+# 09:42 UTC.
+false_hmax <- function() {
+  rows <- fault_week_rows()
+  max(rows$hmax[rows$station_id == "M2"], na.rm = TRUE)
+}
+
+printed_hmax <- function(x) {
+  esc <- function(txt) gsub(".", "\\.", txt, fixed = TRUE)
+  paste0("\\b", esc(round(x, 2)), " m\\b|<td>", esc(email_format_num(x)), "</td>")
+}
+
 test_that("the email text names the count and does not list the fault rows", {
   html <- create_email_summary(fault_week_summary())$html_str
   expect_match(html, "6 readings in suspected sensor-fault episodes were left out of the rogue-wave table",
                fixed = TRUE)
-  expect_no_match(html, "21.7", fixed = TRUE)
+  expect_no_match(html, printed_hmax(false_hmax()))
   expect_match(html, "Highest single wave (Hmax)", fixed = TRUE)
+})
+
+test_that("the search for the false Hmax finds a wave height and not an age in hours", {
+  res <- fault_week_summary()
+  bad <- false_hmax()
+  html <- function(s) create_email_summary(s)$html_str
+  aged <- res
+  aged$ingestion_stats$staleness_hours <- round(bad, 1) # the clock at about 09:42 UTC
+  expect_match(html(aged), paste0(round(bad, 1), "h STALE"), fixed = TRUE)
+  expect_no_match(html(aged), printed_hmax(bad))
+  in_block <- in_table <- res
+  in_block$current_week$max_hmax[in_block$current_week$station_id == "M2"] <- bad
+  expect_match(html(in_block), printed_hmax(bad))
+  in_table$extreme_events <- data.frame(
+    station_id = "M2", time = Sys.time(), event_type = "Rogue Wave", value = bad, hs = 3
+  )
+  expect_match(html(in_table), printed_hmax(bad))
 })
 
 test_that("genuine rogue waves of the same week still reach the email", {
