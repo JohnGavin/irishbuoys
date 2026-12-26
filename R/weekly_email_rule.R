@@ -46,7 +46,7 @@ utc_today <- function() as.Date(format(Sys.time(), "%Y-%m-%d", tz = "UTC"))
 weekly_email_rule_text <- function() {
   paste0(
     "sent at most once every ", .weekly_email_days, " days, by the first data update after it is due, ",
-    "and covers every day from that of the last one to the day before it is sent (at least ",
+    "and covers all days from that of the last one to the day before it is sent (at least ",
     .weekly_email_days, " days, at most ", .weekly_email_max_days, ")"
   )
 }

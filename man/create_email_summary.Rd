@@ -14,5 +14,5 @@ blastula email object
 }
 \description{
 Formats the weekly summary as an HTML email using blastula. The email is
-sent at most once every 7 days, by the first data update after it is due, and covers every day from that of the last one to the day before it is sent (at least 7 days, at most 31).
+sent at most once every 7 days, by the first data update after it is due, and covers all days from that of the last one to the day before it is sent (at least 7 days, at most 31).
 }

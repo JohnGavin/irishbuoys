@@ -350,7 +350,7 @@ print(result$summary)
 Two emails are sent by GitHub Actions to the maintainer of the repository.
 
 - **Storm alert:** triggered by a forecast of sustained wind of 48 knots or more (Beaufort 10) or gusts of 64 knots or more at any station; either one alone is enough. A knot is one nautical mile per hour (0.514 m/s). The email says which of the two each station reaches.
-- **Weekly email:** sent at most once every 7 days, by the first data update after it is due, and covers every day from that of the last one to the day before it is sent (at least 7 days, at most 31). When an update is skipped or the email fails, the next update that works sends one email for all the days since the last one; days beyond the limit are left out, and the email names them.
+- **Weekly email:** sent at most once every 7 days, by the first data update after it is due, and covers all days from that of the last one to the day before it is sent (at least 7 days, at most 31). When an update is skipped or the email fails, the next update that works sends one email for all the days since the last one; days beyond the limit are left out, and the email names them.
 
 ### Previewing the Weekly Email Locally
 
