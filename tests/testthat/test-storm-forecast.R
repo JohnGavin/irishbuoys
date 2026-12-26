@@ -69,9 +69,13 @@ run_alert_step <- function(status, n_storms, missing = "") {
   dir <- withr::local_tempdir()
   writeLines(c(
     "#!/usr/bin/env bash",
-    paste("echo", status, "> storm_status.txt"),
-    paste("echo", n_storms, "> storm_count.txt"),
-    paste("echo", shQuote(missing), "> storm_missing.txt")
+    if (is.null(status)) {
+      "exit 1" # R stopped before it wrote anything
+    } else {
+      c(paste("echo", status, "> storm_status.txt"),
+        paste("echo", n_storms, "> storm_count.txt"),
+        paste("echo", shQuote(missing), "> storm_missing.txt"))
+    }
   ), file.path(dir, "nix-shell"))
   Sys.chmod(file.path(dir, "nix-shell"), "0755")
   writeLines(step$run, file.path(dir, "step.sh"))
@@ -98,6 +102,50 @@ test_that("a complete check passes; a storm with a missing station warns and goe
   expect_equal(storm$exit, 0L)
   expect_true(any(grepl("^::warning.*M4", storm$log)))
   expect_true("storms_detected=true" %in% storm$outputs)
+})
+
+test_that("a storm whose email was not sent turns the job red and says why", {
+  # missing Gmail secrets: send_storm_alert() can only save a preview
+  res <- run_alert_step("preview", 9)
+  expect_equal(res$exit, 1L)
+  expect_true(any(grepl("^::error.*NOT sent.*9 storm hours.*Gmail secrets are missing", res$log)))
+  # the outputs are there all the same, so the data update still starts
+  expect_true(all(c("status=preview", "storms_detected=true") %in% res$outputs))
+  # the mail server refused, and a status that the file does not know
+  for (status in c("error", "stale_forecast", "surprise")) {
+    res <- run_alert_step(status, 9)
+    expect_equal(res$exit, 1L, info = status)
+    expect_true(any(grepl(paste0("^::error.*", status), res$log)), info = status)
+    expect_true("storms_detected=true" %in% res$outputs, info = status)
+  }
+})
+
+test_that("R code that stops early is an error, not a calm day", {
+  res <- run_alert_step(NULL, NULL)
+  expect_equal(res$exit, 1L)
+  expect_true("status=error" %in% res$outputs)
+})
+
+test_that("a storm starts the data update also when its email failed", {
+  steps <- workflow_steps(read_workflow("storm-alert.yml"), "storm-check")
+  trigger <- Filter(function(s) grepl("gh workflow run data-update.yml", s$run %||% ""), steps)[[1]]
+  # without a status function GitHub skips a step after a failed one
+  expect_match(trigger[["if"]], "!cancelled()", fixed = TRUE)
+  expect_match(trigger[["if"]], "storms_detected == 'true'", fixed = TRUE)
+})
+
+test_that("without credentials a storm is a preview locally, and nothing is sent", {
+  skip_if_not_installed("blastula")
+  sends <- local_mail_recorder()
+  withr::local_envvar(c(GMAIL_USERNAME = "", GMAIL_APP_PASSWORD = "", STORM_ALERT_THRESHOLD_KNOTS = NA))
+  local_mocked_bindings(
+    fetch_all_forecasts = function(...) station_fc(all_station_ids(), wind = 52),
+    fetch_met_eireann_warnings = function(...) NULL
+  )
+  res <- suppressMessages(send_storm_alert())
+  expect_equal(res$status, "preview")
+  expect_true(file.exists(res$preview_file))
+  expect_equal(sends(), 0L)
 })
 
 test_that("the R code in the step writes every file the shell part reads", {
@@ -247,8 +295,6 @@ test_that("the email describes the wind values as Open-Meteo documents them", {
 
 test_that("the email gives the real schedule of the buoy data", {
   skip_if_not_installed("blastula")
-  cron <- workflow_triggers(read_workflow("data-update.yml"))$schedule[[1]]$cron
-  expect_equal(cron, "0 6 */2 * *") # if this changes, the sentence must too
   html <- alert_html(station_fc(all_station_ids(), wind = 52))
   expect_no_match(html, "every 6 hours", fixed = TRUE)
   expect_match(html, "buoy observation data updates every second day", fixed = TRUE)

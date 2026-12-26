@@ -4,7 +4,9 @@ name: Daily Storm Alert
 # Sends email alert ONLY when the forecast sustained wind reaches the storm
 # threshold set in R/storm_alert.R (gusts do not count).
 # No email on calm days. If some stations have no forecast and no storm is found
-# at the others, the job fails: that is not the same as a calm day.
+# at the others, the job fails: that is not the same as a calm day. It also
+# fails when a storm is forecast and the email was not sent, whatever the
+# reason (for example missing Gmail secrets, which leave only a preview).
 #
 # When storms are detected, directly triggers the data update workflow
 # for an immediate data refresh (instead of waiting for the next daily run).
@@ -70,11 +72,9 @@ jobs:
             writeLines(result\$status, \"storm_status.txt\")
             writeLines(as.character(result\$n_storms), \"storm_count.txt\")
             writeLines(paste(result\$stations_missing, collapse = \", \"), \"storm_missing.txt\")
-            # Exit 1 only on error (not on no_storms)
-            if (result\$status == \"error\") quit(status = 1)
-          '"
+          '" || echo "::error title=Storm check failed::The R code stopped early; the log above has the error."
 
-          # Export status for subsequent steps
+          # Export status for subsequent steps ("error" when R left no file)
           STATUS=$(cat storm_status.txt 2>/dev/null || echo "error")
           N_STORMS=$(cat storm_count.txt 2>/dev/null || echo "0")
           echo "status=$STATUS" >> $GITHUB_OUTPUT
@@ -90,13 +90,27 @@ jobs:
           MISSING=$(cat storm_missing.txt 2>/dev/null || echo "")
           if [ "$STATUS" = "incomplete" ]; then
             echo "::error title=Storm check incomplete::No forecast for ${MISSING}. No storm at the other stations; a storm at these cannot be ruled out."
-            exit 1
           elif [ -n "$MISSING" ]; then
             echo "::warning title=Storm forecast missing::No forecast for ${MISSING}. The storm email says so."
           fi
 
+          # Only two results are good: the email was sent, or every station
+          # answered and none is stormy. Anything else turns the job red, also a
+          # status that this file does not know.
+          case "$STATUS" in
+            sent|no_storms) ;;
+            incomplete) exit 1 ;;
+            preview)
+              echo "::error title=Storm email NOT sent::A storm is forecast (${N_STORMS} storm hours) but the Gmail secrets are missing, so no email was sent. The preview is in the artifact storm-alert-result."
+              exit 1 ;;
+            *)
+              echo "::error title=Storm check failed::Status ${STATUS}, ${N_STORMS} storm hours: no email was sent."
+              exit 1 ;;
+          esac
+
       - name: Trigger data update (storms detected)
-        if: steps.alert.outputs.storms_detected == 'true'
+        # also when the email failed: a storm needs fresh data either way
+        if: ${{ !cancelled() && steps.alert.outputs.storms_detected == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
