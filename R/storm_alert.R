@@ -2,8 +2,8 @@
 #'
 #' @description
 #' Functions for fetching wind forecasts from Open-Meteo, detecting storm events,
-#' and sending email alerts when storm-force sustained wind (Beaufort 10 or more,
-#' 48 knots or more by default) is forecast. Gusts never trigger the alert.
+#' and sending email alerts. By default an alert is triggered by
+#' `r storm_alert_rule_text()`; either one alone is enough.
 #'
 #' @name storm_alert
 #' @keywords internal
@@ -24,66 +24,102 @@ NULL
   "Violent Storm", "Hurricane Force"
 )
 
-# The one home of the storm-alert threshold, in knots of sustained wind
-# (Beaufort 10, "Storm", is 48 kn and above). Change this one number to change
-# the alert: the email wording, the heading and the Hours column are derived
-# from it, and the workflow carries no copy of it.
+# The one home of the two storm-alert limits, in knots. Either one alone triggers
+# the alert: sustained wind (48 kn is where Beaufort 10, "Storm", begins) or
+# gusts. Change a number here to change the alert: the email wording and columns,
+# the help pages and storm_alert_rule_text() are derived from it, the workflow
+# carries no copy, and a test compares the README.
 .storm_alert_default_threshold_kn <- 48
+.storm_alert_default_gust_threshold_kn <- 64
 
-#' Storm-Alert Threshold in Knots
+#' Storm-Alert Limits in Knots
 #'
-#' Resolved in order: `threshold_knots`, the `STORM_ALERT_THRESHOLD_KNOTS`
-#' environment variable, then the package default
-#' (`.storm_alert_default_threshold_kn`). Only a single positive, finite number
-#' is a threshold: anything else (0 would raise an alarm for every hour) gives a
-#' warning and the package default.
+#' Resolved in order: the argument, the environment variable
+#' (`STORM_ALERT_THRESHOLD_KNOTS` for sustained wind,
+#' `STORM_ALERT_GUST_THRESHOLD_KNOTS` for gusts), then the package default
+#' (`.storm_alert_default_threshold_kn`, `.storm_alert_default_gust_threshold_kn`).
+#' Only a single positive, finite number is a limit: anything else (0 would
+#' raise an alarm for every hour) gives a warning and the package default.
 #'
-#' @param threshold_knots Numeric threshold in knots, or `NULL`.
+#' @param threshold_knots,gust_threshold_knots Numeric limit in knots, or `NULL`.
 #' @return A single number (knots).
 #' @noRd
 storm_alert_threshold <- function(threshold_knots = NULL) {
-  default <- .storm_alert_default_threshold_kn
+  resolve_storm_limit(
+    threshold_knots, "STORM_ALERT_THRESHOLD_KNOTS",
+    .storm_alert_default_threshold_kn, "storm threshold"
+  )
+}
+
+storm_alert_gust_threshold <- function(gust_threshold_knots = NULL) {
+  resolve_storm_limit(
+    gust_threshold_knots, "STORM_ALERT_GUST_THRESHOLD_KNOTS",
+    .storm_alert_default_gust_threshold_kn, "storm gust threshold"
+  )
+}
+
+resolve_storm_limit <- function(value, env_name, default, what) {
   usable <- function(x) {
     is.numeric(x) && length(x) == 1L && is.finite(x) && x > 0
   }
-  if (!is.null(threshold_knots)) {
-    if (usable(threshold_knots)) {
-      return(threshold_knots)
+  if (!is.null(value)) {
+    if (usable(value)) {
+      return(value)
     }
     cli::cli_warn(
-      "Invalid storm threshold {.val {threshold_knots}}: it must be one positive number. Using the default {default} knots."
+      "Invalid {what} {.val {value}}: it must be one positive number. Using the default {default} knots."
     )
     return(default)
   }
-  env_val <- Sys.getenv("STORM_ALERT_THRESHOLD_KNOTS", unset = "")
+  env_val <- Sys.getenv(env_name, unset = "")
   if (!nzchar(env_val)) {
     return(default)
   }
   looks_numeric <- grepl("^[0-9]+([.][0-9]+)?$", trimws(env_val))
-  value <- if (looks_numeric) as.numeric(trimws(env_val)) else NA_real_
-  if (!usable(value)) {
-    cli::cli_warn(
-      "Invalid STORM_ALERT_THRESHOLD_KNOTS={.val {env_val}}, using default {default} knots"
-    )
+  number <- if (looks_numeric) as.numeric(trimws(env_val)) else NA_real_
+  if (!usable(number)) {
+    cli::cli_warn("Invalid {env_name}={.val {env_val}}, using default {default} knots")
     return(default)
   }
-  value
+  number
+}
+
+#' The Storm-Alert Rule in Words
+#'
+#' The one sentence for the email, the help pages, the data dictionary and the
+#' README.
+#'
+#' @inheritParams storm_alert_threshold
+#' @return For example "sustained wind of 48 knots or more (Beaufort 10) or gusts
+#'   of 64 knots or more".
+#' @noRd
+storm_alert_rule_text <- function(threshold_knots = .storm_alert_default_threshold_kn,
+                                  gust_threshold_knots = .storm_alert_default_gust_threshold_kn) {
+  paste0(
+    "sustained wind of ", threshold_knots, " knots or more (Beaufort ",
+    knots_to_beaufort(threshold_knots), ") or gusts of ", gust_threshold_knots,
+    " knots or more"
+  )
 }
 
 # A forecast fetched longer ago than this is not mailed: it could be a value
 # that the pipeline kept from an earlier run.
 .storm_forecast_max_age_hours <- 6
 
-#' Stations With No Usable Wind Forecast
+#' Stations Without a Complete Wind Forecast
+#'
+#' The alert has two triggers, so a station is checked only when both the
+#' sustained wind and the gusts were forecast.
 #'
 #' @param forecasts Tibble from [fetch_all_forecasts()].
 #' @param station_info Data frame with the `station_id` of every station.
-#' @return Character vector of the stations with no wind value at all, because
-#'   the request failed or came back empty.
+#' @return Character vector of the stations with no sustained wind at all or no
+#'   gust at all, because the request failed or came back without them.
 #' @noRd
 stations_without_forecast <- function(forecasts, station_info = get_station_info()) {
-  answered <- forecasts$station_id[!is.na(forecasts$wind_speed_kn)]
-  setdiff(station_info$station_id, answered)
+  answered <- function(column) forecasts$station_id[!is.na(forecasts[[column]])]
+  complete <- intersect(answered("wind_speed_kn"), answered("wind_gust_kn"))
+  setdiff(station_info$station_id, complete)
 }
 
 #' Is Any Part of a Forecast Too Old to Mail as New?
@@ -274,6 +310,15 @@ beaufort_to_description <- function(beaufort) {
   .ib_beaufort_names[idx]
 }
 
+# Numbers of one hourly series of Open-Meteo, which sends null for a missing hour.
+# unlist() would drop it, and the shorter series would lose the whole station.
+open_meteo_numbers <- function(x, n) {
+  if (is.null(x)) {
+    return(rep(NA_real_, n))
+  }
+  vapply(x, function(v) if (is.null(v)) NA_real_ else as.numeric(v), numeric(1))
+}
+
 #' Fetch Wind Forecast from Open-Meteo for a Single Station
 #'
 #' @description
@@ -327,8 +372,8 @@ fetch_open_meteo_forecast <- function(lat, lon, station_id,
     }
 
     times <- as.POSIXct(unlist(body$hourly$time), format = "%Y-%m-%dT%H:%M", tz = "UTC")
-    wind_speed <- as.numeric(unlist(body$hourly$wind_speed_10m))
-    wind_gust <- as.numeric(unlist(body$hourly$wind_gusts_10m))
+    wind_speed <- open_meteo_numbers(body$hourly$wind_speed_10m, length(times))
+    wind_gust <- open_meteo_numbers(body$hourly$wind_gusts_10m, length(times))
 
     tibble::tibble(
       station_id = station_id,
@@ -435,11 +480,7 @@ fetch_open_meteo_marine <- function(lat, lon, station_id,
     }
 
     times <- as.POSIXct(unlist(body$hourly$time), format = "%Y-%m-%dT%H:%M", tz = "UTC")
-    # Open-Meteo returns NULLs for missing values; convert to NA via list-handling
-    pull_num <- function(x) {
-      if (is.null(x)) return(rep(NA_real_, length(times)))
-      vapply(x, function(v) if (is.null(v)) NA_real_ else as.numeric(v), numeric(1))
-    }
+    pull_num <- function(x) open_meteo_numbers(x, length(times))
 
     tibble::tibble(
       station_id = station_id,
@@ -612,20 +653,26 @@ summarise_forecast_rogue_risk <- function(marine_forecasts,
 #' Detect Storm Events from Forecast Data
 #'
 #' @description
-#' Filters forecast data for sustained wind speeds at or above the storm
-#' threshold. Threshold is resolved in order: `threshold_knots` parameter, then
-#' `STORM_ALERT_THRESHOLD_KNOTS` env var, then the package default of 48 knots
-#' (Beaufort 10, Storm).
+#' Keeps the forecast hours that reach a storm limit: by default
+#' `r storm_alert_rule_text()`. Either one alone is enough, and a value exactly
+#' at a limit counts. A missing value never triggers, and does not stop the other
+#' value of the same hour from triggering.
+#'
+#' Each limit is resolved in order: the argument, the environment variable
+#' (`STORM_ALERT_THRESHOLD_KNOTS`, `STORM_ALERT_GUST_THRESHOLD_KNOTS`), then the
+#' package default. Changing one does not change the other.
 #'
 #' @param forecasts Tibble from [fetch_all_forecasts()] or [fetch_open_meteo_forecast()].
-#' @param threshold_knots Numeric threshold in knots (default NULL, uses the env
-#'   var or the package default, 48).
-#' @param use_gusts Logical; if TRUE, also flag rows where gusts reach the
-#'   threshold. Default FALSE: only sustained wind speed triggers alerts, and
-#'   the alert email says so.
+#' @param threshold_knots Limit for the sustained wind in knots (default NULL,
+#'   uses the env var or the package default).
+#' @param use_gusts Logical; FALSE leaves gusts out, so that only the sustained
+#'   wind counts. The alert uses the default, TRUE.
+#' @param gust_threshold_knots Limit for the gusts in knots (default NULL, uses
+#'   the env var or the package default).
 #'
 #' @return Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn,
-#'   beaufort, description, is_gust_driven. Empty tibble if no storms detected.
+#'   beaufort and description (of the sustained wind), is_gust_driven (TRUE when
+#'   only the gust reached its limit). Empty tibble if no storms detected.
 #' @export
 #' @family storm-alert
 #' @examples
@@ -637,7 +684,7 @@ summarise_forecast_rogue_risk <- function(marine_forecasts,
 #' )
 #' detect_storm_events(forecasts)
 detect_storm_events <- function(forecasts, threshold_knots = NULL,
-                                use_gusts = FALSE) {
+                                use_gusts = TRUE, gust_threshold_knots = NULL) {
   empty_result <- tibble::tibble(
     station_id = character(),
     time = as.POSIXct(character()),
@@ -651,15 +698,16 @@ detect_storm_events <- function(forecasts, threshold_knots = NULL,
   if (nrow(forecasts) == 0) return(empty_result)
 
   threshold_knots <- storm_alert_threshold(threshold_knots)
+  gust_threshold_knots <- storm_alert_gust_threshold(gust_threshold_knots)
+  reaches <- function(x, limit) !is.na(x) & x >= limit
 
   # Filter for storm conditions
   storms <- forecasts |>
     dplyr::mutate(
-      wind_exceeds = .data$wind_speed_kn >= threshold_knots,
-      gust_exceeds = if (use_gusts) .data$wind_gust_kn >= threshold_knots else FALSE,
-      is_storm = .data$wind_exceeds | .data$gust_exceeds
+      wind_exceeds = reaches(.data$wind_speed_kn, threshold_knots),
+      gust_exceeds = use_gusts & reaches(.data$wind_gust_kn, gust_threshold_knots)
     ) |>
-    dplyr::filter(.data$is_storm) |>
+    dplyr::filter(.data$wind_exceeds | .data$gust_exceeds) |>
     dplyr::mutate(
       beaufort = knots_to_beaufort(.data$wind_speed_kn),
       description = beaufort_to_description(.data$beaufort),
@@ -714,15 +762,18 @@ fetch_met_eireann_warnings <- function(timeout = 10) {
 #'
 #' @description
 #' Composes an HTML email showing forecasts for ALL stations, with
-#' storm stations highlighted. Stations sorted by max Beaufort descending. A
-#' station that `all_forecasts` has no wind for is named as having no forecast.
+#' storm stations highlighted. Stations sorted by max Beaufort descending. For
+#' each station the email says whether the sustained wind, the gusts or both
+#' reached a limit, and for how many hours. Its heading names storm-force wind
+#' only when the sustained wind reached its limit. A station for which
+#' `all_forecasts` has no sustained wind or no gusts is named as not fully checked.
 #'
-#' @param storm_events Tibble from [detect_storm_events()] (above-threshold events).
+#' @param storm_events Tibble from [detect_storm_events()] (hours at a limit).
 #' @param station_info Data frame from [get_station_info()] (default).
 #' @param all_forecasts Full forecast tibble from [fetch_all_forecasts()] for all
 #'   stations (used to show context for calm stations). If NULL, only storm stations shown.
-#' @param threshold_knots Numeric threshold used for triggering (default NULL:
-#'   the same resolution as [detect_storm_events()]).
+#' @param threshold_knots,gust_threshold_knots Limits used for triggering
+#'   (default NULL: the same resolution as [detect_storm_events()]).
 #' @param met_warnings Character vector from [fetch_met_eireann_warnings()], or NULL.
 #'
 #' @return A blastula email object.
@@ -742,12 +793,15 @@ create_storm_alert_email <- function(storm_events,
                                      all_forecasts = NULL,
                                      threshold_knots = NULL,
                                      met_warnings = NULL,
-                                     forecast_rogue_summary = NULL) {
+                                     forecast_rogue_summary = NULL,
+                                     gust_threshold_knots = NULL) {
   rlang::check_installed("blastula", reason = "to compose storm alert emails")
 
   threshold_knots <- storm_alert_threshold(threshold_knots)
   threshold_beaufort <- knots_to_beaufort(threshold_knots)
   threshold_desc <- beaufort_to_description(threshold_beaufort)
+  gust_threshold_knots <- storm_alert_gust_threshold(gust_threshold_knots)
+  rule <- storm_alert_rule_text(threshold_knots, gust_threshold_knots)
   schedule <- storm_schedule_text()
 
   # Build ALL-station summary from full forecasts (or fall back to storm_events only)
@@ -757,8 +811,8 @@ create_storm_alert_email <- function(storm_events,
     storm_events
   }
 
-  # Stations the forecast service gave nothing for: the email says so, or their
-  # absence from the table would read as calm.
+  # Stations the forecast service gave no wind or no gusts for: the email says so,
+  # or what is missing from the table would read as calm.
   no_forecast <- if (!is.null(all_forecasts)) {
     stations_without_forecast(forecast_data, station_info)
   } else {
@@ -767,42 +821,46 @@ create_storm_alert_email <- function(storm_events,
   no_forecast_note <- if (length(no_forecast) > 0) {
     paste0(
       "<p style='background:#fff3cd;padding:12px;border-left:4px solid #d32f2f;'>",
-      "<strong>No forecast for ", paste(no_forecast, collapse = ", "), ".</strong> ",
-      "The request to Open-Meteo failed or returned no wind, so a storm there ",
-      "would not show in this email.</p>"
+      "<strong>No complete forecast for ", paste(no_forecast, collapse = ", "), ".</strong> ",
+      "The request to Open-Meteo failed or returned no sustained wind or no gusts, ",
+      "so a storm there might not show in this email.</p>"
     )
   } else {
     ""
   }
 
+  # Highest of the values there are; NA when there is none
+  peak <- function(x) if (all(is.na(x))) NA_real_ else max(x, na.rm = TRUE)
   station_summary <- forecast_data |>
-    dplyr::filter(!is.na(.data$wind_speed_kn)) |>
-    dplyr::mutate(
-      beaufort = knots_to_beaufort(.data$wind_speed_kn)
-    ) |>
+    dplyr::filter(!is.na(.data$wind_speed_kn) | !is.na(.data$wind_gust_kn)) |>
     dplyr::group_by(.data$station_id) |>
     dplyr::summarise(
-      max_wind_kn = max(.data$wind_speed_kn, na.rm = TRUE),
-      max_gust_kn = max(.data$wind_gust_kn, na.rm = TRUE),
-      max_beaufort = max(.data$beaufort, na.rm = TRUE),
+      max_wind_kn = peak(.data$wind_speed_kn),
+      max_gust_kn = peak(.data$wind_gust_kn),
       .groups = "drop"
     ) |>
+    dplyr::mutate(max_beaufort = knots_to_beaufort(.data$max_wind_kn)) |>
     dplyr::left_join(
       station_info[, c("station_id", "location")],
       by = "station_id"
     ) |>
     dplyr::arrange(dplyr::desc(.data$max_beaufort), dplyr::desc(.data$max_gust_kn))
 
-  # Mark which stations exceed the threshold
+  # Mark which stations reach a limit
   storm_station_ids <- unique(storm_events$station_id)
   station_summary$exceeds_threshold <- station_summary$station_id %in% storm_station_ids
 
-  # Add storm-specific columns (first storm time, hours) for stations above threshold
+  # Which limit those stations reach, when first and for how many hours
   storm_detail <- storm_events |>
+    dplyr::mutate(
+      gust_hit = .data$is_gust_driven |
+        (!is.na(.data$wind_gust_kn) & .data$wind_gust_kn >= gust_threshold_knots)
+    ) |>
     dplyr::group_by(.data$station_id) |>
     dplyr::summarise(
       first_storm = min(.data$time),
-      hours_affected = dplyr::n(),
+      wind_hours = sum(!.data$is_gust_driven),
+      gust_hours = sum(.data$gust_hit),
       .groups = "drop"
     )
   station_summary <- dplyr::left_join(station_summary, storm_detail, by = "station_id")
@@ -813,36 +871,53 @@ create_storm_alert_email <- function(storm_events,
     is_storm <- isTRUE(r$exceeds_threshold)
     row_bg <- if (is_storm) "background:#fff3cd;" else ""
     name_style <- if (is_storm) "font-weight:bold;color:#d32f2f;" else ""
-    bf_color <- if (r$max_beaufort >= threshold_beaufort) {
-      "color:darkred;font-weight:bold;"
-    } else if (r$max_beaufort >= threshold_beaufort - 1L) {
+    strong_color <- "color:darkred;font-weight:bold;"
+    bf_color <- if (isTRUE(r$max_beaufort >= threshold_beaufort)) {
+      strong_color
+    } else if (isTRUE(r$max_beaufort >= threshold_beaufort - 1L)) {
       "color:darkorange;font-weight:bold;"
     } else {
       "color:#666;"
+    }
+    gust_color <- if (isTRUE(r$max_gust_kn >= gust_threshold_knots)) strong_color else ""
+    none <- "<span style='color:#666;'>none</span>"
+    knots_text <- function(x) if (is.na(x)) none else round(x, 1)
+    beaufort_text <- if (is.na(r$max_beaufort)) {
+      none
+    } else {
+      paste0(r$max_beaufort, " (", beaufort_to_description(r$max_beaufort), ")")
+    }
+    trigger_text <- if (is_storm) {
+      paste(c("sustained wind", "gusts")[c(r$wind_hours, r$gust_hours) > 0], collapse = " and ")
+    } else {
+      "<span style='color:#999;'>—</span>"
     }
     first_storm_text <- if (is_storm && !is.na(r$first_storm)) {
       format(r$first_storm, "%a %d %b %H:%M UTC")
     } else {
       "<span style='color:#999;'>—</span>"
     }
-    hours_text <- if (is_storm && !is.na(r$hours_affected)) {
-      as.character(r$hours_affected)
-    } else {
-      "<span style='color:#999;'>0</span>"
+    hours_cell <- function(n) {
+      paste0(
+        "<td style='padding:6px;border:1px solid #ddd;text-align:center;'>",
+        if (isTRUE(n > 0)) n else "<span style='color:#999;'>0</span>", "</td>"
+      )
     }
     paste0(
       "<tr style='", row_bg, "'>",
       "<td style='padding:6px;border:1px solid #ddd;", name_style, "'>", r$station_id, "</td>",
       "<td style='padding:6px;border:1px solid #ddd;'>", r$location, "</td>",
+      "<td style='padding:6px;border:1px solid #ddd;'>", trigger_text, "</td>",
       "<td style='padding:6px;border:1px solid #ddd;'>", first_storm_text, "</td>",
       "<td style='padding:6px;border:1px solid #ddd;text-align:center;'>",
-      round(r$max_wind_kn, 1), "</td>",
-      "<td style='padding:6px;border:1px solid #ddd;text-align:center;'>",
-      round(r$max_gust_kn, 1), "</td>",
+      knots_text(r$max_wind_kn), "</td>",
+      "<td style='padding:6px;border:1px solid #ddd;text-align:center;", gust_color, "'>",
+      knots_text(r$max_gust_kn), "</td>",
       "<td style='padding:6px;border:1px solid #ddd;text-align:center;",
       bf_color,
-      "'>", r$max_beaufort, " (", beaufort_to_description(r$max_beaufort), ")</td>",
-      "<td style='padding:6px;border:1px solid #ddd;text-align:center;'>", hours_text, "</td>",
+      "'>", beaufort_text, "</td>",
+      hours_cell(r$wind_hours),
+      hours_cell(r$gust_hours),
       "</tr>"
     )
   }, character(1)), collapse = "")
@@ -949,12 +1024,31 @@ create_storm_alert_email <- function(storm_events,
 
   n_storm_stations <- sum(station_summary$exceeds_threshold)
   n_stations <- nrow(station_summary)
-  max_beaufort <- max(station_summary$max_beaufort)
+  max_wind <- peak(station_summary$max_wind_kn)
+  max_gust <- peak(station_summary$max_gust_kn)
+
+  # Storm-force wind is claimed only when the sustained wind reaches its limit
+  heading <- if (any(!storm_events$is_gust_driven)) {
+    paste0(threshold_desc, " Force Winds Forecast")
+  } else {
+    paste0("Gusts of ", gust_threshold_knots, " Knots or More Forecast")
+  }
+  gust_only <- station_summary$station_id[
+    station_summary$exceeds_threshold & station_summary$wind_hours %in% 0L
+  ]
+  gust_only_note <- if (length(gust_only) > 0) {
+    paste0(
+      "<strong>Gusts only at ", paste(gust_only, collapse = ", "), ":</strong> ",
+      "the sustained wind forecast there does not reach ", threshold_knots, " knots.<br>\n"
+    )
+  } else {
+    ""
+  }
 
   email_body <- paste0(
     "<div style='font-family:Arial,sans-serif;max-width:780px;margin:auto;font-size:18px;line-height:1.5;'>",
     "<div style='background:#d32f2f;color:white;padding:16px;text-align:center;'>",
-    "<h1 style='margin:0;'>Storm Alert: ", threshold_desc, " Force Winds Forecast</h1>",
+    "<h1 style='margin:0;'>Storm Alert: ", heading, "</h1>",
     "<p style='margin:4px 0 0;font-size:1.2em;'>",
     "<a href='https://johngavin.github.io/irishbuoys/articles/dashboard_static.html' style='color:#ffcdd2;font-weight:bold;'>Dashboard</a>",
     " | <a href='https://johngavin.github.io/irishbuoys/articles/wave_analysis.html#rogue-waves' style='color:#ffcdd2;font-weight:bold;'>Rogue Waves</a>",
@@ -963,9 +1057,15 @@ create_storm_alert_email <- function(storm_events,
     "</p>",
     "<p style='margin:4px 0 0;font-size:1.1em;'>",
     n_storm_stations, " of ", n_stations, " station",
-    if (n_stations > 1) "s", " above threshold | ",
-    "Max Beaufort ", max_beaufort, " (",
-    beaufort_to_description(max_beaufort), ")</p>",
+    if (n_stations > 1) "s", " reach", if (n_stations == 1) "es", " a limit",
+    if (!is.na(max_wind)) {
+      paste0(
+        " | Highest sustained wind ", round(max_wind, 1), " kn, Beaufort ",
+        knots_to_beaufort(max_wind), " (", beaufort_to_description(knots_to_beaufort(max_wind)), ")"
+      )
+    },
+    if (!is.na(max_gust)) paste0(" | Highest gust ", round(max_gust, 1), " kn"),
+    "</p>",
     "</div>",
 
     no_forecast_note,
@@ -983,11 +1083,11 @@ create_storm_alert_email <- function(storm_events,
     "Wind is the forecast sustained wind speed 10 m above the surface: one ",
     "instantaneous value for each hour, not an average over the hour. ",
     "Gust is the maximum of the preceding hour.<br>\n",
-    "This alert triggers when sustained wind reaches ",
-    "<strong>Beaufort ", threshold_beaufort, " (", threshold_knots, " knots)</strong> or above. ",
-    "Gusts are shown for information and do not trigger it. ",
-    "Stations exceeding the threshold are highlighted.<br>\n",
-    "Hours = forecast hours at or above ", threshold_knots, " kn of sustained wind in the next 7 days.<br>\n",
+    "This alert is triggered by <strong>", rule, "</strong>; either one alone is enough. ",
+    "Stations that reach a limit are highlighted, and the column Triggered by says which.<br>\n",
+    gust_only_note,
+    "Hours = forecast hours in the next 7 days at or above each limit. ",
+    "Beaufort is that of the sustained wind.<br>\n",
     "Source: <a href='https://open-meteo.com/'>Open-Meteo</a> hourly forecasts.<br>\n",
     "Storm check: ", schedule$storm, ". ",
     "Buoy data update: ", schedule$data, ".",
@@ -996,11 +1096,13 @@ create_storm_alert_email <- function(storm_events,
     "<tr style='background:#f5f5f5;'>",
     "<th style='padding:8px;border:1px solid #ddd;'>Station</th>",
     "<th style='padding:8px;border:1px solid #ddd;'>Area (seen from Ireland)</th>",
-    "<th style='padding:8px;border:1px solid #ddd;'>First Storm</th>",
+    "<th style='padding:8px;border:1px solid #ddd;'>Triggered by</th>",
+    "<th style='padding:8px;border:1px solid #ddd;'>First hour at a limit</th>",
     "<th style='padding:8px;border:1px solid #ddd;'>Max Wind (kn)</th>",
-    "<th style='padding:8px;border:1px solid #ddd;'>Max Gust (kn, information only)</th>",
+    "<th style='padding:8px;border:1px solid #ddd;'>Max Gust (kn)</th>",
     "<th style='padding:8px;border:1px solid #ddd;'>Max Beaufort</th>",
-    "<th style='padding:8px;border:1px solid #ddd;'>Hours at or above ", threshold_knots, " kn</th>",
+    "<th style='padding:8px;border:1px solid #ddd;'>Hours at or above ", threshold_knots, " kn (sustained wind)</th>",
+    "<th style='padding:8px;border:1px solid #ddd;'>Hours at or above ", gust_threshold_knots, " kn (gusts)</th>",
     "</tr>",
     table_rows,
     "</table>",
@@ -1017,7 +1119,7 @@ create_storm_alert_email <- function(storm_events,
     "(<a href='https://github.com/JohnGavin/irishbuoys'>source on GitHub</a>).<br>",
     "Forecast data: <a href='https://open-meteo.com/'>Open-Meteo</a> | ",
     "Buoy observations: <a href='https://erddap.marine.ie/'>Marine Institute ERDDAP</a><br>",
-    "Schedule: storm check (Beaufort ", threshold_beaufort, " or more) ", schedule$storm,
+    "Schedule: storm check (", rule, ") ", schedule$storm,
     " | buoy data update ", schedule$data,
     "</p>",
     "<p style='color:#999;font-size:0.8em;font-style:italic;'>",
@@ -1057,32 +1159,51 @@ create_storm_alert_email <- function(storm_events,
   )
 }
 
+#' Subject Line of the Storm Alert
+#'
+#' Names the sustained wind only for stations where it reached its limit, and the
+#' gusts for the stations that only gusts put on the list.
+#'
+#' @param storm_events Tibble from [detect_storm_events()] with at least one row.
+#' @param date Date shown.
+#' @return One string.
+#' @noRd
+storm_alert_subject <- function(storm_events, date = Sys.Date()) {
+  by_wind <- storm_events[!storm_events$is_gust_driven, ]
+  by_gust <- storm_events[!storm_events$station_id %in% by_wind$station_id, ]
+  at <- function(x) paste0(" forecast at ", paste(unique(x$station_id), collapse = "/"))
+  parts <- c(
+    if (nrow(by_wind) > 0) paste0("Beaufort ", max(by_wind$beaufort), at(by_wind)),
+    if (nrow(by_gust) > 0) paste0("gusts of ", round(max(by_gust$wind_gust_kn), 1), " kn", at(by_gust))
+  )
+  paste0("STORM ALERT: ", paste(parts, collapse = ", "), " - ", format(date, "%d %b %Y"))
+}
+
 #' Send Storm Alert Email
 #'
 #' @description
 #' Main orchestrator: fetches forecasts, detects storms, and sends an email alert
-#' if the sustained wind forecast reaches the storm threshold (Beaufort 10, 48
-#' knots, by default; gusts do not count). If no storms are detected, no email
-#' is sent.
+#' if a limit is reached, by default `r storm_alert_rule_text()`. If no storms are
+#' detected, no email is sent.
 #' Uses the same Gmail SMTP pattern as the weekly email report.
 #'
-#' @param threshold_knots Numeric threshold in knots (default NULL, uses the env
-#'   var or the package default, 48).
+#' @param threshold_knots,gust_threshold_knots Limits for the sustained wind and
+#'   the gusts in knots (default NULL, uses the env var or the package default).
 #' @param recipient Email recipient (default from `GMAIL_USERNAME` env var).
 #' @param sender Email sender (default from `GMAIL_USERNAME` env var).
 #' @param dry_run Logical; if TRUE, saves HTML preview to tempdir instead of sending.
 #'
 #' @return List with: status ("sent", "no_storms", "incomplete", "preview",
 #'   "error"), n_storms, stations_affected, stations_missing (stations with no
-#'   forecast), preview_file (if dry_run), error (if failed). "incomplete" means
-#'   that no storm was found but at least one station had no forecast, so a storm
-#'   there cannot be ruled out.
+#'   sustained wind or no gusts in the forecast), preview_file (if dry_run), error
+#'   (if failed). "incomplete" means that no storm was found but at least one
+#'   station had no complete forecast, so a storm there cannot be ruled out.
 #' @export
 #' @family storm-alert
 #' @examples
 #' \dontrun{
-#' # Check with very high threshold (likely no storms)
-#' send_storm_alert(threshold_knots = 999)
+#' # Check with very high limits (no storms)
+#' send_storm_alert(threshold_knots = 999, gust_threshold_knots = 999)
 #'
 #' # Dry run with low threshold (likely produces alert)
 #' send_storm_alert(threshold_knots = 20, dry_run = TRUE)
@@ -1090,12 +1211,14 @@ create_storm_alert_email <- function(storm_events,
 send_storm_alert <- function(threshold_knots = NULL,
                              recipient = Sys.getenv("GMAIL_USERNAME"),
                              sender = Sys.getenv("GMAIL_USERNAME"),
-                             dry_run = FALSE) {
+                             dry_run = FALSE,
+                             gust_threshold_knots = NULL) {
   cli::cli_h1("Storm Alert Check")
 
-  # Resolve threshold once: param > env var > package default
+  # Resolve the limits once: param > env var > package default
   threshold_knots <- storm_alert_threshold(threshold_knots)
-  cli::cli_alert_info("Threshold: {threshold_knots} knots (Beaufort {knots_to_beaufort(threshold_knots)})")
+  gust_threshold_knots <- storm_alert_gust_threshold(gust_threshold_knots)
+  cli::cli_alert_info("Rule: {storm_alert_rule_text(threshold_knots, gust_threshold_knots)}")
 
   # Step 1: Fetch forecasts
   cli::cli_alert_info("Fetching forecasts for all stations...")
@@ -1112,11 +1235,13 @@ send_storm_alert <- function(threshold_knots = NULL,
 
   stations_missing <- stations_without_forecast(forecasts)
   if (length(stations_missing) > 0) {
-    cli::cli_alert_danger("No forecast for: {paste(stations_missing, collapse = ', ')}")
+    cli::cli_alert_danger("No complete forecast for: {paste(stations_missing, collapse = ', ')}")
   }
 
-  # Step 2: Detect storms (threshold already resolved)
-  storm_events <- detect_storm_events(forecasts, threshold_knots = threshold_knots)
+  # Step 2: Detect storms (limits already resolved)
+  storm_events <- detect_storm_events(
+    forecasts, threshold_knots = threshold_knots, gust_threshold_knots = gust_threshold_knots
+  )
 
   if (nrow(storm_events) == 0) {
     status <- if (length(stations_missing) > 0) "incomplete" else "no_storms"
@@ -1142,14 +1267,11 @@ send_storm_alert <- function(threshold_knots = NULL,
     storm_events,
     all_forecasts = forecasts,
     threshold_knots = threshold_knots,
-    met_warnings = met_warnings
+    met_warnings = met_warnings,
+    gust_threshold_knots = gust_threshold_knots
   )
 
-  subject <- paste0(
-    "STORM ALERT: Beaufort ", max(storm_events$beaufort),
-    " forecast at ", paste(stations_affected, collapse = "/"),
-    " - ", format(Sys.Date(), "%d %b %Y")
-  )
+  subject <- storm_alert_subject(storm_events)
 
   # Step 5: Send or preview
   if (dry_run) {

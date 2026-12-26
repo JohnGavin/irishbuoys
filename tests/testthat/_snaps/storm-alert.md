@@ -12,7 +12,8 @@
       args(create_storm_alert_email)
     Output
       function (storm_events, station_info = get_station_info(), all_forecasts = NULL, 
-          threshold_knots = NULL, met_warnings = NULL, forecast_rogue_summary = NULL) 
+          threshold_knots = NULL, met_warnings = NULL, forecast_rogue_summary = NULL, 
+          gust_threshold_knots = NULL) 
       NULL
 
 # snapshot: args(detect_storm_events) signature
@@ -20,7 +21,8 @@
     Code
       args(detect_storm_events)
     Output
-      function (forecasts, threshold_knots = NULL, use_gusts = FALSE) 
+      function (forecasts, threshold_knots = NULL, use_gusts = TRUE, 
+          gust_threshold_knots = NULL) 
       NULL
 
 # snapshot: args(fetch_all_forecasts) signature
@@ -70,7 +72,7 @@
       args(send_storm_alert)
     Output
       function (threshold_knots = NULL, recipient = Sys.getenv("GMAIL_USERNAME"), 
-          sender = Sys.getenv("GMAIL_USERNAME"), dry_run = FALSE) 
+          sender = Sys.getenv("GMAIL_USERNAME"), dry_run = FALSE, gust_threshold_knots = NULL) 
       NULL
 
 # snapshot pass2: args(summarise_forecast_rogue_risk)

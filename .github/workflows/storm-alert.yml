@@ -1,9 +1,10 @@
 name: Daily Storm Alert
 
 # Checks Open-Meteo wind forecasts for all Irish buoy stations.
-# Sends email alert ONLY when the forecast sustained wind reaches the storm
-# threshold set in R/storm_alert.R (gusts do not count).
-# No email on calm days. If some stations have no forecast and no storm is found
+# Sends email alert ONLY when the forecast sustained wind or the forecast gusts
+# reach a limit; the two limits are set in R/storm_alert.R, not here.
+# No email on calm days. If some stations have no complete forecast (sustained
+# wind and gusts) and no storm is found
 # at the others, the job fails: that is not the same as a calm day. It also
 # fails when a storm is forecast and the email was not sent, whatever the
 # reason (for example missing Gmail secrets, which leave only a preview).
@@ -86,12 +87,12 @@ jobs:
             echo "storms_detected=false" >> $GITHUB_OUTPUT
           fi
 
-          # No storm found, but some stations had no forecast: not an all-clear.
+          # No storm found, but some stations lack wind or gusts: not an all-clear.
           MISSING=$(cat storm_missing.txt 2>/dev/null || echo "")
           if [ "$STATUS" = "incomplete" ]; then
-            echo "::error title=Storm check incomplete::No forecast for ${MISSING}. No storm at the other stations; a storm at these cannot be ruled out."
+            echo "::error title=Storm check incomplete::No complete forecast (sustained wind and gusts) for ${MISSING}. No storm at the other stations; a storm at these cannot be ruled out."
           elif [ -n "$MISSING" ]; then
-            echo "::warning title=Storm forecast missing::No forecast for ${MISSING}. The storm email says so."
+            echo "::warning title=Storm forecast missing::No complete forecast for ${MISSING}. The storm email says so."
           fi
 
           # Only two results are good: the email was sent, or every station

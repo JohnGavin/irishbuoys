@@ -1,5 +1,5 @@
 # plan_storm_alert.R - Daily storm alert pipeline
-# Fetches wind forecasts from Open-Meteo, detects storms (threshold in R/storm_alert.R),
+# Fetches wind forecasts from Open-Meteo, detects storms (limits in R/storm_alert.R),
 # and sends an email alert when storms are forecast.
 # Requires GMAIL_USERNAME and GMAIL_APP_PASSWORD secrets in CI.
 
@@ -23,7 +23,8 @@ plan_storm_alert <- list(
     storm_forecasts,
     {
       list(
-        detect_storm_events, create_storm_alert_email, stations_without_forecast,
+        detect_storm_events, create_storm_alert_email, storm_alert_subject,
+        stations_without_forecast,
         fetch_all_marine_forecasts, summarise_forecast_rogue_risk,
         fetch_met_eireann_warnings
       )
@@ -31,7 +32,7 @@ plan_storm_alert <- list(
     }
   ),
 
-  # Detect storm events above threshold
+  # Detect the hours that reach a storm limit (sustained wind or gusts)
   targets::tar_target(
     storm_events,
     detect_storm_events(storm_forecasts)
@@ -65,7 +66,7 @@ plan_storm_alert <- list(
     {
       stations_missing <- stations_without_forecast(storm_forecasts, storm_station_info)
       if (length(stations_missing) > 0) {
-        cli::cli_warn("No storm forecast for {paste(stations_missing, collapse = ', ')}")
+        cli::cli_warn("No complete storm forecast for {paste(stations_missing, collapse = ', ')}")
       }
       if (nrow(storm_events) == 0) {
         status <- if (length(stations_missing) > 0) "incomplete" else "no_storms"
@@ -94,11 +95,7 @@ plan_storm_alert <- list(
       gmail_user <- ib_gmail_user() # "" in a dry run, so only a preview is saved
       gmail_pass <- ib_gmail_pass()
 
-      subject <- paste0(
-        "STORM ALERT: Beaufort ", max(storm_events$beaufort),
-        " forecast at ", paste(unique(storm_events$station_id), collapse = "/"),
-        " - ", format(Sys.Date(), "%d %b %Y")
-      )
+      subject <- storm_alert_subject(storm_events)
 
       if (nzchar(gmail_user) && nzchar(gmail_pass)) {
         cli::cli_alert_info("Sending storm alert to {gmail_user}")

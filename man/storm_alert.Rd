@@ -5,7 +5,7 @@
 \title{Storm Alert Functions}
 \description{
 Functions for fetching wind forecasts from Open-Meteo, detecting storm events,
-and sending email alerts when storm-force sustained wind (Beaufort 10 or more,
-48 knots or more by default) is forecast. Gusts never trigger the alert.
+and sending email alerts. By default an alert is triggered by
+sustained wind of 48 knots or more (Beaufort 10) or gusts of 64 knots or more; either one alone is enough.
 }
 \keyword{internal}

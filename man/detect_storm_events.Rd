@@ -4,27 +4,39 @@
 \alias{detect_storm_events}
 \title{Detect Storm Events from Forecast Data}
 \usage{
-detect_storm_events(forecasts, threshold_knots = NULL, use_gusts = FALSE)
+detect_storm_events(
+  forecasts,
+  threshold_knots = NULL,
+  use_gusts = TRUE,
+  gust_threshold_knots = NULL
+)
 }
 \arguments{
 \item{forecasts}{Tibble from \code{\link[=fetch_all_forecasts]{fetch_all_forecasts()}} or \code{\link[=fetch_open_meteo_forecast]{fetch_open_meteo_forecast()}}.}
 
-\item{threshold_knots}{Numeric threshold in knots (default NULL, uses the env
-var or the package default, 48).}
+\item{threshold_knots}{Limit for the sustained wind in knots (default NULL,
+uses the env var or the package default).}
 
-\item{use_gusts}{Logical; if TRUE, also flag rows where gusts reach the
-threshold. Default FALSE: only sustained wind speed triggers alerts, and
-the alert email says so.}
+\item{use_gusts}{Logical; FALSE leaves gusts out, so that only the sustained
+wind counts. The alert uses the default, TRUE.}
+
+\item{gust_threshold_knots}{Limit for the gusts in knots (default NULL, uses
+the env var or the package default).}
 }
 \value{
 Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn,
-beaufort, description, is_gust_driven. Empty tibble if no storms detected.
+beaufort and description (of the sustained wind), is_gust_driven (TRUE when
+only the gust reached its limit). Empty tibble if no storms detected.
 }
 \description{
-Filters forecast data for sustained wind speeds at or above the storm
-threshold. Threshold is resolved in order: \code{threshold_knots} parameter, then
-\code{STORM_ALERT_THRESHOLD_KNOTS} env var, then the package default of 48 knots
-(Beaufort 10, Storm).
+Keeps the forecast hours that reach a storm limit: by default
+sustained wind of 48 knots or more (Beaufort 10) or gusts of 64 knots or more. Either one alone is enough, and a value exactly
+at a limit counts. A missing value never triggers, and does not stop the other
+value of the same hour from triggering.
+
+Each limit is resolved in order: the argument, the environment variable
+(\code{STORM_ALERT_THRESHOLD_KNOTS}, \code{STORM_ALERT_GUST_THRESHOLD_KNOTS}), then the
+package default. Changing one does not change the other.
 }
 \examples{
 forecasts <- tibble::tibble(

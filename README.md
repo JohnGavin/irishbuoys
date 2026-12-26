@@ -345,6 +345,13 @@ result <- incremental_update()
 print(result$summary)
 ```
 
+### Storm Alert and Weekly Email
+
+Two emails are sent by GitHub Actions to the maintainer of the repository.
+
+- **Storm alert:** triggered by a forecast of sustained wind of 48 knots or more (Beaufort 10) or gusts of 64 knots or more at any station; either one alone is enough. A knot is one nautical mile per hour (0.514 m/s). The email says which of the two each station reaches.
+- **Weekly email:** sent at most once every 7 days, by the first data update after it is due, and covers the 7 days before the day it is sent. A week that was missed, because an update was skipped or the email failed, is made up by the next update that works.
+
 ### Previewing the Weekly Email Locally
 
 The local database `inst/extdata/irish_buoys.duckdb` is git-ignored, so a

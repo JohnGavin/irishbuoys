@@ -82,8 +82,8 @@ test_that("storm_alert_sent cannot send in a dry run even when credentials are p
   skip_if_not_installed("blastula")
   events <- data.frame(
     station_id = "M3", beaufort = 9L, time = Sys.time(),
-    wind_speed_kn = 50, forecast_fetched_at = Sys.time(),
-    stringsAsFactors = FALSE
+    wind_speed_kn = 50, wind_gust_kn = 60, is_gust_driven = FALSE,
+    forecast_fetched_at = Sys.time(), stringsAsFactors = FALSE
   )
   stubs <- list(
     storm_events = events,

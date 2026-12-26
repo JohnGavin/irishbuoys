@@ -54,8 +54,8 @@ test_that("a storm with a station missing is still sent, and the email names the
   expect_equal(res$status, "preview")
   expect_equal(res$stations_missing, "M4")
   html <- paste(readLines(res$preview_file, warn = FALSE), collapse = " ")
-  expect_match(html, "No forecast for M4", fixed = TRUE)
-  expect_no_match(alert_html(station_fc(all_station_ids(), wind = 52)), "No forecast for", fixed = TRUE)
+  expect_match(html, "No complete forecast for M4", fixed = TRUE)
+  expect_no_match(alert_html(station_fc(all_station_ids(), wind = 52)), "No complete forecast for", fixed = TRUE)
 })
 
 # ---- the workflow ----
@@ -221,6 +221,7 @@ test_that("whatever rebuilds the storm targets also fetches a new forecast", {
     summarise_forecast_rogue_risk = "function(...) 1",
     fetch_met_eireann_warnings = "function(...) 1",
     create_storm_alert_email = "function(...) 1",
+    storm_alert_subject = "function(...) 1",
     stations_without_forecast = "function(...) character()",
     storm_forecast_is_stale = "function(...) FALSE",
     ib_gmail_user = "function() ''",
@@ -243,7 +244,7 @@ test_that("whatever rebuilds the storm targets also fetches a new forecast", {
   n <- make(stubs)
   expect_equal(n, 1L)
   expect_equal(make(stubs), 1L) # nothing changed: no new forecast, so no second email
-  for (f in c("detect_storm_events", "create_storm_alert_email", "summarise_forecast_rogue_risk",
+  for (f in c("detect_storm_events", "create_storm_alert_email", "storm_alert_subject", "summarise_forecast_rogue_risk",
               "fetch_met_eireann_warnings", "fetch_all_marine_forecasts")) {
     changed <- stubs
     changed[[f]] <- sub(") ", ") { NULL; ", paste(changed[[f]], "}"), fixed = TRUE)

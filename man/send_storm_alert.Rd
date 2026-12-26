@@ -8,12 +8,13 @@ send_storm_alert(
   threshold_knots = NULL,
   recipient = Sys.getenv("GMAIL_USERNAME"),
   sender = Sys.getenv("GMAIL_USERNAME"),
-  dry_run = FALSE
+  dry_run = FALSE,
+  gust_threshold_knots = NULL
 )
 }
 \arguments{
-\item{threshold_knots}{Numeric threshold in knots (default NULL, uses the env
-var or the package default, 48).}
+\item{threshold_knots, gust_threshold_knots}{Limits for the sustained wind and
+the gusts in knots (default NULL, uses the env var or the package default).}
 
 \item{recipient}{Email recipient (default from \code{GMAIL_USERNAME} env var).}
 
@@ -24,21 +25,20 @@ var or the package default, 48).}
 \value{
 List with: status ("sent", "no_storms", "incomplete", "preview",
 "error"), n_storms, stations_affected, stations_missing (stations with no
-forecast), preview_file (if dry_run), error (if failed). "incomplete" means
-that no storm was found but at least one station had no forecast, so a storm
-there cannot be ruled out.
+sustained wind or no gusts in the forecast), preview_file (if dry_run), error
+(if failed). "incomplete" means that no storm was found but at least one
+station had no complete forecast, so a storm there cannot be ruled out.
 }
 \description{
 Main orchestrator: fetches forecasts, detects storms, and sends an email alert
-if the sustained wind forecast reaches the storm threshold (Beaufort 10, 48
-knots, by default; gusts do not count). If no storms are detected, no email
-is sent.
+if a limit is reached, by default sustained wind of 48 knots or more (Beaufort 10) or gusts of 64 knots or more. If no storms are
+detected, no email is sent.
 Uses the same Gmail SMTP pattern as the weekly email report.
 }
 \examples{
 \dontrun{
-# Check with very high threshold (likely no storms)
-send_storm_alert(threshold_knots = 999)
+# Check with very high limits (no storms)
+send_storm_alert(threshold_knots = 999, gust_threshold_knots = 999)
 
 # Dry run with low threshold (likely produces alert)
 send_storm_alert(threshold_knots = 20, dry_run = TRUE)

@@ -229,7 +229,10 @@ get_variable_docs <- function(variable = NULL) {
       definition = "Maximum 3-second average wind speed in reporting period",
       importance = "Indicates wind variability and potential for damage",
       gust_factor = "Ratio of Gust/WindSpeed typically 1.3-2.0",
-      use_in_this_package = "Gusts are shown for information. Storm classes and the storm alert use the sustained wind (WindSpeed), not the gust"
+      use_in_this_package = paste0(
+        "The storm alert is triggered by ", storm_alert_rule_text(),
+        "; it reads forecasts, not buoy gusts. Storm classes use the sustained wind (WindSpeed)"
+      )
     ),
 
     DewPoint = list(
