@@ -27,9 +27,10 @@
 #' @param older Data frame with `page` and `built` of the pages that are older
 #'   copies; they keep the time they were built.
 #' @param now Time of this build.
+#' @param kept Earlier records, by page, that are written unchanged.
 #' @return The path of the file, invisibly.
 #' @noRd
-write_page_versions <- function(site_dir, pages, older = NULL, now = Sys.time()) {
+write_page_versions <- function(site_dir, pages, older = NULL, now = Sys.time(), kept = NULL) {
   versions <- lapply(stats::setNames(pages, pages), function(page) {
     own <- .page_own_dir(page)
     files <- c(page, sprintf("%s/%s", own, list.files(file.path(site_dir, own), recursive = TRUE)))
@@ -40,30 +41,46 @@ write_page_versions <- function(site_dir, pages, older = NULL, now = Sys.time())
     )
   })
   path <- file.path(site_dir, .page_versions_name)
-  jsonlite::write_json(versions, path, auto_unbox = TRUE, pretty = TRUE)
+  jsonlite::write_json(c(versions, kept), path, auto_unbox = TRUE, pretty = TRUE)
   invisible(path)
+}
+
+# Download one file before `deadline`; "" or why it failed
+.fetch <- function(from, to, deadline) {
+  left <- as.numeric(difftime(deadline, Sys.time(), units = "secs"))
+  if (left <= 0) {
+    return("no time left")
+  }
+  old <- options(timeout = as.integer(ceiling(min(left, 120)))) # seconds per file
+  on.exit(options(old))
+  why <- function(cond) .one_line(conditionMessage(cond), 1000L)
+  tryCatch(
+    {
+      utils::download.file(from, to, mode = "wb", quiet = TRUE)
+      ""
+    },
+    error = why, warning = why
+  )
 }
 
 # Download `files` below `live_url` into `dir`; TRUE per file whose checksum fits.
 # A file that does not fit is asked for again: right after a deploy the site can
-# serve old and new files side by side for some minutes.
-.fetch_files <- function(files, md5, live_url, dir, tries = 3L, wait = 20) {
+# serve old and new files side by side for some minutes. Stops at `deadline`.
+.fetch_files <- function(files, md5, live_url, dir, tries = 3L, wait = 20, deadline = Sys.time() + 300) {
   to <- file.path(dir, files)
   for (d in unique(dirname(to))) dir.create(d, recursive = TRUE, showWarnings = FALSE)
   from <- paste0(live_url, "/", vapply(files, utils::URLencode, ""))
   ok <- rep(FALSE, length(files))
   for (try in seq_len(tries)) {
-    if (try > 1L) Sys.sleep(wait)
+    if (try > 1L) Sys.sleep(max(0, min(wait, as.numeric(difftime(deadline, Sys.time(), units = "secs")))))
     for (i in which(!ok)) {
+      if (Sys.time() >= deadline) break
       # a failed download is seen in the checksum
-      tryCatch(
-        utils::download.file(from[i], to[i], mode = "wb", quiet = TRUE),
-        error = function(e) cli::cli_alert_warning("{files[i]}: {conditionMessage(e)}"),
-        warning = function(w) cli::cli_alert_warning("{files[i]}: {conditionMessage(w)}")
-      )
+      why <- .fetch(from[i], to[i], deadline)
+      if (nzchar(why)) cli::cli_alert_warning("{files[i]}: {why}")
       ok[i] <- identical(unname(tools::md5sum(to[i])), md5[[i]])
     }
-    if (all(ok)) break
+    if (all(ok) || Sys.time() >= deadline) break
   }
   ok
 }
@@ -96,6 +113,43 @@ write_page_versions <- function(site_dir, pages, older = NULL, now = Sys.time())
   TRUE
 }
 
+# The records of good pages of the published site: a list `versions` by page, or
+# `reason` when there is none or the site could not be read.
+.live_versions <- function(live_url, deadline) {
+  path <- tempfile("page_versions_")
+  on.exit(unlink(path))
+  why <- .fetch(paste0(live_url, "/", .page_versions_name), path, deadline)
+  text <- if (file.exists(path)) paste(readLines(path, warn = FALSE), collapse = "\n") else ""
+  if (nzchar(text) && jsonlite::validate(text)) {
+    versions <- jsonlite::fromJSON(text, simplifyVector = FALSE)
+    if (is.list(versions)) {
+      return(list(versions = versions))
+    }
+  }
+  # not there is an answer; anything else that went wrong is not
+  if (nzchar(why) && !grepl("404 Not Found|No such file", why)) {
+    return(list(reason = paste("the published site could not be read:", why)))
+  }
+  list(reason = "the published site has no record of good pages")
+}
+
+# The record of one page, or `reason` when it cannot be used
+.good_record <- function(versions, page, now) {
+  entry <- versions[[page, exact = TRUE]]
+  files <- if (is.list(entry) && is.list(entry$files)) names(entry$files)
+  inside <- files == page | startsWith(as.character(files), paste0(.page_own_dir(page), "/"))
+  if (!page %in% files || !all(inside) || any(grepl("..", files, fixed = TRUE))) {
+    return(list(reason = "the published site has no record of a good copy"))
+  }
+  # a real moment, not after this build
+  built <- if (is.character(entry$built)) entry$built else ""
+  day <- as.POSIXct(built, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  if (is.na(day) || !identical(.utc_stamp(day), built) || day > now) {
+    return(list(reason = "the record of its good copy has no usable date"))
+  }
+  list(entry = entry)
+}
+
 #' Put the last good copy of one page into a built site
 #'
 #' Nothing in `site_dir` changes unless the copy is complete, unchanged since it
@@ -105,34 +159,33 @@ write_page_versions <- function(site_dir, pages, older = NULL, now = Sys.time())
 #' @param page Path of the page in the site.
 #' @param live_url Address of the published site.
 #' @param allow Allow-list, see `read_page_scan_allow()`.
+#' @param now Time of this build.
+#' @param deadline Time at which fetching stops.
 #' @param ... Passed to `.fetch_files()`.
 #' @return A list: `ok`, and either `built` (text, UTC) or `reason`.
 #' @noRd
-restore_page <- function(site_dir, page, live_url, allow, ...) {
+restore_page <- function(site_dir, page, live_url, allow, now, deadline, ...) {
   no <- function(...) list(ok = FALSE, reason = paste0(page, ": ", ...))
   tmp <- tempfile("good_copy_")
   dir.create(tmp)
-  old <- options(timeout = 120) # seconds per file
-  on.exit({
-    options(old)
-    unlink(tmp, recursive = TRUE)
-  })
+  on.exit(unlink(tmp, recursive = TRUE))
+  late <- "fetching the good copy took longer than the time allowed"
 
-  versions <- file.path(tmp, .page_versions_name)
-  .fetch_files(.page_versions_name, NA_character_, live_url, tmp, tries = 1L)
-  text <- if (file.exists(versions)) paste(readLines(versions, warn = FALSE), collapse = "\n") else ""
-  if (!nzchar(text) || !jsonlite::validate(text)) {
-    return(no("the published site has no record of good pages"))
+  live <- .live_versions(live_url, deadline)
+  if (is.null(live$versions)) {
+    return(no(if (Sys.time() >= deadline) late else live$reason))
   }
-  entry <- jsonlite::fromJSON(text, simplifyVector = FALSE)[[page]]
+  record <- .good_record(live$versions, page, now)
+  if (is.null(record$entry)) {
+    return(no(record$reason))
+  }
+  entry <- record$entry
   files <- names(entry$files)
-  inside <- files == page | startsWith(files, paste0(.page_own_dir(page), "/"))
-  dated <- grepl("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", entry$built %||% "")
-  if (!page %in% files || !dated || !all(inside) || any(grepl("..", files, fixed = TRUE))) {
-    return(no("the published site has no record of a good copy"))
-  }
-  ok <- .fetch_files(files, entry$files, live_url, tmp, ...)
+  ok <- .fetch_files(files, entry$files, live_url, tmp, deadline = deadline, ...)
   if (!all(ok)) {
+    if (Sys.time() >= deadline) {
+      return(no(late))
+    }
     return(no(sum(!ok), " of ", length(ok), " files of the published copy could not be fetched unchanged"))
   }
 
@@ -165,6 +218,8 @@ restore_page <- function(site_dir, page, live_url, allow, ...) {
 #' @param live_url Address of the published site; "" means: do not replace.
 #' @param on_first Called with the first result before anything is fetched, so a
 #'   run that is stopped during the download leaves the right answer behind.
+#' @param budget Seconds that all fetching together may take. When they are over, a
+#'   page that is still broken counts as a page without a good copy.
 #' @param now,... Time of this build; passed to `restore_page()`.
 #' @return The result of [scan_pages()] for the site as it is now, with `older`
 #'   (data frame `page`, `built`), `replaced` (the faults of the pages that were
@@ -173,8 +228,11 @@ restore_page <- function(site_dir, page, live_url, allow, ...) {
 #' @noRd
 scan_and_keep_good <- function(site_dir, live_url = "",
                                allow_path = system.file("page_scan", "allow.tsv", package = "irishbuoys"),
-                               on_first = function(res) NULL, now = Sys.time(), ...) {
+                               on_first = function(res) NULL, now = Sys.time(), budget = 300, ...) {
+  force(now)
+  live_url <- sub("/+$", "", live_url)
   res <- scan_pages(site_dir, allow_path)
+  deadline <- Sys.time() + budget
   older <- data.frame(page = character(), built = character())
   no_copy <- character()
   why <- res$findings[res$findings$blocks, , drop = FALSE]
@@ -184,7 +242,7 @@ scan_and_keep_good <- function(site_dir, live_url = "",
     for (page in unique(why$page)) {
       cli::cli_alert_info("{page} is broken; looking for its last good copy")
       one <- tryCatch(
-        restore_page(site_dir, page, sub("/+$", "", live_url), allow, ...),
+        restore_page(site_dir, page, live_url, allow, now, deadline, ...),
         error = function(e) list(ok = FALSE, reason = paste0(page, ": ", conditionMessage(e)))
       )
       if (one$ok) {
@@ -197,7 +255,19 @@ scan_and_keep_good <- function(site_dir, live_url = "",
   }
   if (res$deploy) {
     core <- with(page_scan_pages(), page[core])
-    write_page_versions(site_dir, core, older, now)
+    # a page that could not be checked is not known to be good (an older copy was
+    # checked when it was put in): its earlier record stays, if there is one
+    unchecked <- setdiff(intersect(core, names(res$undecided)), older$page)
+    kept <- NULL
+    if (length(unchecked) > 0L && nzchar(live_url)) {
+      if (nrow(older) == 0L) on_first(res)
+      live <- .live_versions(live_url, deadline)
+      records <- lapply(stats::setNames(unchecked, unchecked), function(page) {
+        if (!is.null(live$versions)) .good_record(live$versions, page, now)$entry
+      })
+      kept <- Filter(Negate(is.null), records)
+    }
+    write_page_versions(site_dir, setdiff(core, unchecked), older, now, kept)
   }
   if (nrow(older) > 0L) res$status <- "fail"
   res$older <- older

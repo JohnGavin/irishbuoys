@@ -16,8 +16,8 @@ scan_pages(
 }
 \value{
 A list with \code{status}, \code{deploy}, \code{findings} (a data frame with \code{page},
-\code{rule}, \code{where}, \code{text}, \code{n} and \code{blocks}), \code{undecided} (texts) and \code{pages}
-(the pages scanned).
+\code{rule}, \code{where}, \code{text}, \code{n} and \code{blocks}), \code{undecided} (texts, named by
+page) and \code{pages} (the pages scanned).
 }
 \description{
 Reads the built pages as a visitor sees them, including the text and data

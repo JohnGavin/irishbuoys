@@ -200,7 +200,7 @@ signature: scan_pages(site_dir = "docs",allow_path = system.file("page_scan", "a
 arguments:
   allow_path: Allow-list, see the file for its columns.
   site_dir: Folder of the built site (it holds index.html).
-returns: A list with status, deploy, findings (a data frame with page, rule, where, text, n and blocks), undecided (texts) and pages (the pages scanned).
+returns: A list with status, deploy, findings (a data frame with page, rule, where, text, n and blocks), undecided (texts, named by page) and pages (the pages scanned).
 ---
 kind: function
 name: download_buoy_data

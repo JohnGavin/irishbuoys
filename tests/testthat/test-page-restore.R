@@ -114,6 +114,94 @@ test_that("without a copy that is known to be good the site is held back, and no
   }
 })
 
+# a port where nobody answers: the connection is made, and nothing comes
+silent_url <- function(env = parent.frame()) {
+  for (port in sample(20000:40000, 20L)) {
+    s <- tryCatch(serverSocket(port), error = function(e) NULL)
+    if (!is.null(s)) {
+      withr::defer(close(s), envir = env)
+      return(sprintf("http://127.0.0.1:%d/site", port))
+    }
+  }
+  skip("no free port")
+}
+
+test_that("fetching has one time limit for all files, and then the site is held back with that reason", {
+  dir <- new_site(with_script("second version", broken))
+  before <- text_of(dir)
+  took <- system.time(res <- suppressMessages(scan_and_keep_good(dir, silent_url(), no_allow(), budget = 2)))
+  expect_lt(took[["elapsed"]], 20)
+  expect_false(res$deploy)
+  expect_match(res$no_copy, "took longer than the time allowed", fixed = TRUE)
+  expect_identical(text_of(dir), before)
+  # the limit also holds between files and for the pauses between tries
+  live <- published()
+  unlink(file.path(live, own))
+  took <- system.time(res <- suppressMessages(scan_and_keep_good(
+    dir, paste0("file://", normalizePath(live)), no_allow(), now = day2, budget = 2, wait = 60
+  )))
+  expect_lt(took[["elapsed"]], 20)
+  expect_match(res$no_copy, "took longer than", fixed = TRUE)
+  # the default leaves room in the 10 minutes of the workflow step
+  expect_equal(formals(scan_and_keep_good)$budget, 300)
+})
+
+test_that("a published site that does not answer is not called a site without a record", {
+  dir <- new_site(with_script("second version", broken))
+  res <- suppressMessages(scan_and_keep_good(dir, "http://127.0.0.1:9/site", no_allow(), now = day2))
+  expect_false(res$deploy)
+  expect_match(res$no_copy, "the published site could not be read", fixed = TRUE)
+  expect_no_match(res$no_copy, "no record", fixed = TRUE)
+})
+
+test_that("a record whose date is not real, or lies in the future, is not used", {
+  dates <- list("2026-13-45T99:00:00Z", "2026-02-30T08:00:00Z", "2026-12-22T08:00:01Z", "2099-01-01T00:00:00Z",
+                "yesterday", list("a", "b"), 5, NULL)
+  for (built in dates) {
+    live <- published()
+    path <- file.path(live, "page_versions.json")
+    v <- jsonlite::fromJSON(path, simplifyVector = FALSE)
+    v[[core]]["built"] <- list(built)
+    jsonlite::write_json(v, path, auto_unbox = TRUE, null = "null")
+    res <- keep_good(new_site(with_script("second version", broken)), live)
+    expect_false(res$deploy, info = format(built))
+    expect_match(res$no_copy, "no usable date", fixed = TRUE, info = format(built))
+  }
+})
+
+test_that("a record in a form nobody planned for is no record, not an R error", {
+  for (text in c("5", "[1,2]", "null", '"x"', "{}", sprintf('{"%s":null}', core), sprintf('{"%s":[1]}', core))) {
+    live <- published()
+    writeLines(text, file.path(live, "page_versions.json"))
+    res <- keep_good(new_site(with_script("second version", broken)), live)
+    expect_false(res$deploy, info = text)
+    expect_match(res$no_copy, "the published site has no record", fixed = TRUE, info = text)
+  }
+})
+
+test_that("a core page that could not be checked is not recorded as good; its earlier record is kept", {
+  odd <- widget(json = '{"x":{"layout":5,"data":[]}}')
+  live <- published()
+  dir <- new_site(with_script("second version", c(dt(), odd)))
+  res <- keep_good(dir, live)
+  expect_equal(res$status, "undecided")
+  expect_true(res$deploy)
+  v <- versions_of(dir)
+  expect_identical(v[[core]], versions_of(live)[[core]])
+  expect_equal(v[["index.html"]]$built, "2026-12-22T08:00:00Z") # the others are new
+  # no earlier record, or no published site to ask: no record
+  for (url in c("", normalizePath(new_site(NULL)))) {
+    dir <- new_site(with_script("second version", c(dt(), odd)))
+    expect_true(keep_good(dir, url)$deploy)
+    expect_setequal(names(versions_of(dir)), c("index.html", "articles/dashboard_static.html"))
+  }
+  # an older copy was checked when it was put in, whatever the new data lacks
+  dir <- new_site(with_script("third version", broken))
+  unlink(file.path(dir, "api"), recursive = TRUE)
+  keep_good(dir, live)
+  expect_equal(versions_of(dir)[[core]]$built, "2026-12-20T08:00:00Z")
+})
+
 test_that("a fault that does not stop a deploy fetches nothing", {
   dir <- new_site(with_script("second version", c(dt(), "<p>Total: NA kn</p>")))
   res <- keep_good(dir, "", on_first = function(res) stop("asked for a copy"))
@@ -121,7 +209,7 @@ test_that("a fault that does not stop a deploy fetches nothing", {
   expect_equal(nrow(res$older), 0L)
 })
 
-test_that("the script says no before it fetches, and yes after a good copy was put in", {
+test_that("the script says yes after a good copy was put in, and no when it is killed before", {
   skip_on_cran()
   root <- normalizePath(testthat::test_path("..", ".."))
   script <- file.path(root, "scripts", "scan_pages.R")
@@ -130,18 +218,38 @@ test_that("the script says no before it fetches, and yes after a good copy was p
   dir <- new_site(with_script("second version", broken))
   out <- withr::local_tempfile()
   log <- withr::with_envvar(
-    c(IRISHBUOYS_ROOT = root, GITHUB_OUTPUT = out),
+    c(IRISHBUOYS_ROOT = root),
     suppressWarnings(system2(
       file.path(R.home("bin"), "Rscript"),
-      c(shQuote(script), "--site", shQuote(dir), "--live", shQuote(paste0("file://", normalizePath(live)))),
+      c(shQuote(script), "--site", shQuote(dir), "--live", shQuote(paste0("file://", normalizePath(live))),
+        "--outputs", shQuote(out)),
       stdout = TRUE, stderr = TRUE
     ))
   )
   expect_equal(attr(log, "status"), 1L)
   said <- readLines(out)
-  # the last value counts: a scan stopped during the download leaves "no" behind
-  expect_equal(grep("^deploy=", said, value = TRUE), c("deploy=no", "deploy=yes"))
+  expect_equal(grep("^deploy=", said, value = TRUE), "deploy=yes")
   expect_equal(
-    grep("^older=", said, value = TRUE), c("older=", "older=articles/wave_analysis.html (built 2026-12-20T08:00:00Z)")
+    grep("^older=", said, value = TRUE), "older=articles/wave_analysis.html (built 2026-12-20T08:00:00Z)"
   )
+
+  # killed while it waits for the published site: the file is there, and whole
+  skip_on_os("windows")
+  dir <- new_site(with_script("second version", broken))
+  killed <- withr::local_tempfile()
+  pid <- withr::local_tempfile()
+  command <- paste(
+    "echo $$ >", shQuote(pid), "; exec", shQuote(file.path(R.home("bin"), "Rscript")), shQuote(script),
+    "--site", shQuote(dir), "--live", shQuote(silent_url()), "--outputs", shQuote(killed)
+  )
+  withr::with_envvar(
+    c(IRISHBUOYS_ROOT = root),
+    system2("bash", c("-c", shQuote(command)), wait = FALSE, stdout = FALSE, stderr = FALSE)
+  )
+  for (i in 1:120) if (file.exists(killed)) break else Sys.sleep(0.5)
+  tools::pskill(as.integer(readLines(pid)), tools::SIGKILL)
+  said <- readLines(killed)
+  expect_equal(grep("^(status|deploy)=", said, value = TRUE), c("status=fail", "deploy=no"))
+  end <- sub("^report<<", "", grep("^report<<", said, value = TRUE))
+  expect_identical(said[length(said)], end)
 })

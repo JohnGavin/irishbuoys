@@ -303,7 +303,7 @@ test_that("rogue-waves.json gains the split and the caution; no key is renamed",
   expect_equal(json$record_type_totals$rogue_waves, c(0L, 1L))
   expect_equal(json$by_record_type$station_id, c("M3", "M3"))
   expect_true(all(c("eligible_hours", "rogue_waves", "rogue_pct") %in% names(json$by_record_type)))
-  expect_match(json$caution, "johngavin.github.io/irishbuoys/.*wave_analysis.html#wave-record-types")
+  expect_match(json$caution, "johngavin.github.io/irishbuoys/articles/wave_analysis.html#wave-record-types", fixed = TRUE)
   expect_true(all(c("method", "return_levels", "ci_comparison", "caution") %in% names(out$api_extremes$data)))
   expect_named(out$api_extremes$data$return_levels$M3, "rogue_wave")
   expect_match(generate_api_methods()$data$rogue_wave_detection$wave_record_types, "two types of wave record")

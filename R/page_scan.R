@@ -20,8 +20,9 @@
 #' in the browser: the id of the script element that holds the data. Tables
 #' without cells are then no fault, but that element must hold valid data.
 #'
-#' A page found in `articles/` that is not listed here is scanned as a non-core
-#' page and reported as not in the list.
+#' Any other page of the site is scanned as a non-core page and reported as not in
+#' the list, wherever it is; only a redirect at an old address (.is_redirect())
+#' is left out.
 #'
 #' @return A data frame with `page`, `core`, `content`, `dated` and `data_script`.
 #' @noRd
@@ -79,13 +80,19 @@ page_scan_rules <- function() {
 # ordinary sentence can hold ("not available", "Error in Hs (m): ...") are not
 # here: this rule can stop a deploy.
 .line_start <- "(?m)^\\s*(?:##\\s*|#>\\s*)?"
+# "Error: 0.12 m" is a chart label, "Error: 2 targets failed" is not: a whole
+# number, a word that is no unit, and more words
+.counted_error <- paste0(
+  "\\d+[ \\t]+(?!(?:knots?|met(?:er|re)s?|(?:milli)?seconds?|minutes?|hours?|days?|months?|years?|",
+  "degrees?|per|percent|standard|sigmas?)\\b)[A-Za-z]{3,}[ \\t]+[A-Za-z]"
+)
 .page_error_patterns <- c(
   "target has not been built", "not found in targets", "(?m)^\\s*Data Not Available\\s*$",
   "Run `?(targets::)?tar_make\\(\\)",
   paste0(.line_start, "Error in `[^`\\n]+`:"),
   paste0(.line_start, "Error in [^\\n]+ : "),
   "Error in [\\w.:$]+\\([^\\n]*\\)\\s*:",
-  paste0(.line_start, "Error:[ \\t]*(?:(?![-+\\d\\s])[^\\n]|\\n\\s*(?:##\\s*|#>\\s*)?!)"),
+  paste0(.line_start, "Error:[ \\t]*(?:(?![-+\\d\\s])[^\\n]|", .counted_error, "|\\n\\s*(?:##\\s*|#>\\s*)?!)"),
   "object ['\u2018][^'\u2019\\n]+['\u2019] not found", "could not find function", "Execution halted"
 )
 
@@ -462,6 +469,18 @@ caption_colour_rules <- function(css) {
   if (all(is.na(time))) none else max(time, na.rm = TRUE)
 }
 
+# ---- pages nobody listed ----
+
+# Is `page` a small file at an old address that leads to the page of the same
+# name in articles/? data-update.yml leaves these in vignettes/.
+.is_redirect <- function(site_dir, page) {
+  path <- file.path(site_dir, page)
+  file.size(path) < 2000 && any(grepl(
+    sprintf("http-equiv=\"refresh\" content=\"0; url=../articles/%s\"", basename(page)),
+    readLines(path, warn = FALSE), fixed = TRUE
+  ))
+}
+
 # ---- one page ----
 
 # Faults (`found`) and open questions (`undecided`) of one page
@@ -590,8 +609,8 @@ read_page_scan_allow <- function(path) {
 #' @param allow_path Allow-list, see the file for its columns.
 #'
 #' @return A list with `status`, `deploy`, `findings` (a data frame with `page`,
-#'   `rule`, `where`, `text`, `n` and `blocks`), `undecided` (texts) and `pages`
-#'   (the pages scanned).
+#'   `rule`, `where`, `text`, `n` and `blocks`), `undecided` (texts, named by
+#'   page) and `pages` (the pages scanned).
 #' @export
 #' @examples
 #' \dontrun{
@@ -605,9 +624,8 @@ scan_pages <- function(site_dir = "docs",
   }
   allow <- read_page_scan_allow(allow_path)
   pages <- page_scan_pages()
-  extra <- setdiff(
-    file.path("articles", list.files(file.path(site_dir, "articles"), "\\.html$")), pages$page
-  )
+  extra <- setdiff(list.files(site_dir, "\\.html?$", recursive = TRUE), pages$page)
+  extra <- extra[!vapply(extra, .is_redirect, NA, site_dir = site_dir)]
   if (length(extra) > 0L) {
     pages <- rbind(
       pages, data.frame(page = extra, core = FALSE, content = FALSE, dated = FALSE, data_script = "")
@@ -632,9 +650,12 @@ scan_pages <- function(site_dir = "docs",
       }
     )
     if (page %in% extra) {
-      one$found <- rbind(one$found, .page_finding("unlisted_page", "page", "add one line for it"))
+      one$found <- rbind(one$found, .page_finding("unlisted_page", "page", "add one line for it, or take it off the site"))
     }
-    if (length(one$undecided) > 0L) undecided <- c(undecided, paste0(page, ": ", one$undecided))
+    if (length(one$undecided) > 0L) {
+      texts <- paste0(page, ": ", one$undecided)
+      undecided <- c(undecided, stats::setNames(texts, rep(page, length(texts))))
+    }
     f <- one$found[!.is_allowed(page, one$found, allow), , drop = FALSE]
     if (nrow(f) == 0L) next
     # One line per rule and place, with an example and a count. A page text is a
@@ -683,8 +704,9 @@ page_scan_lines <- function(res, max_lines = 40L) {
     if (NROW(older) > 0L) sprintf("OLDER VERSION SHOWN | %s | built %s", older$page, older$built),
     say(res$replaced, "WHY THE NEW ONE IS NOT SHOWN"),
     if (length(res$no_copy) > 0L) paste("NO GOOD COPY |", res$no_copy),
-    say(f, if (nrow(f) > 0L) ifelse(f$blocks, "STOPS THE DEPLOY", "report only")),
-    if (length(res$undecided) > 0L) paste("NOT CHECKED |", res$undecided)
+    say(f[f$blocks, ], "STOPS THE DEPLOY"),
+    if (length(res$undecided) > 0L) paste("NOT CHECKED |", res$undecided),
+    say(f[!f$blocks, ], "report only")
   )
   if (length(lines) > max_lines) {
     lines <- c(lines[seq_len(max_lines)], sprintf("... and %d more", length(lines) - max_lines))

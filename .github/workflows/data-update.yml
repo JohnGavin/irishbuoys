@@ -112,11 +112,12 @@ jobs:
       issues: read
       pull-requests: read
     outputs:
-      scan_status: ${{ steps.scan.outputs.status }}
-      scan_deploy: ${{ steps.scan.outputs.deploy }}
-      scan_older: ${{ steps.scan.outputs.older }}
+      scan_status: ${{ steps.scan-result.outputs.status }}
+      scan_deploy: ${{ steps.scan-result.outputs.deploy }}
+      scan_older: ${{ steps.scan-result.outputs.older }}
+      scan_unchecked: ${{ steps.scan-result.outputs.unchecked }}
       scan_outcome: ${{ steps.scan.outcome }}
-      scan_report: ${{ steps.scan.outputs.report }}
+      scan_report: ${{ steps.scan-result.outputs.report }}
       email_status: ${{ steps.email.outputs.status }}
       email_reason: ${{ steps.email.outputs.reason }}
     env:
@@ -322,21 +323,39 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Copy rendered vignettes to pkgdown articles directory
+      # Moved, not copied: all of docs/ is published, and a second copy would go out
+      # unscanned. A small redirect page stays at each old address for bookmarks: its
+      # script keeps ?query and #anchor, the refresh is for a browser without scripts.
+      # docs/vignettes/data/ stays: the Hugging Face job and the API page use it.
+      - name: Move rendered vignettes to pkgdown articles directory
         run: |
           # Quarto outputs to docs/vignettes/ (project _quarto.yml: output-dir: docs)
-          # pkgdown serves articles from docs/articles/ — copy there
-          mkdir -p docs/articles
+          # pkgdown serves articles from docs/articles/ — move them there
+          mkdir -p docs/articles docs/vignettes
           for name in wave_analysis telemetry dashboard_static api-usage; do
             if [ -f "docs/vignettes/${name}.html" ]; then
-              cp "docs/vignettes/${name}.html" "docs/articles/"
-              echo "Copied ${name}.html to docs/articles/"
+              mv "docs/vignettes/${name}.html" "docs/articles/"
+              echo "Moved ${name}.html to docs/articles/"
             fi
             if [ -d "docs/vignettes/${name}_files" ]; then
               rm -rf "docs/articles/${name}_files"
-              cp -r "docs/vignettes/${name}_files" "docs/articles/"
-              echo "Copied ${name}_files/ to docs/articles/"
+              mv "docs/vignettes/${name}_files" "docs/articles/"
+              echo "Moved ${name}_files/ to docs/articles/"
             fi
+            cat > "docs/vignettes/${name}.html" <<REDIRECT_EOF
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8">
+            <meta name="color-scheme" content="light dark">
+            <title>This page has moved</title>
+            <link rel="canonical" href="https://johngavin.github.io/irishbuoys/articles/${name}.html">
+            <script>location.replace("../articles/${name}.html" + location.search + location.hash);</script>
+            <noscript><meta http-equiv="refresh" content="0; url=../articles/${name}.html"></noscript>
+          </head>
+          <body><p>This page has moved to <a href="../articles/${name}.html">its new address</a>.</p></body>
+          </html>
+          REDIRECT_EOF
           done
 
       - name: Generate landing page (docs/index.html)
@@ -437,14 +456,27 @@ jobs:
       #     step): deploy=no, and deploy-pages does not run. Issue, red job;
       #   - any other fault: deployed, with an issue;
       #   - the scan could not decide or did not finish: deployed, with an issue
-      #     and a red job.
+      #     and a red job; also when there are other faults beside it.
       # continue-on-error: the result travels in the outputs. A failure of this
       # job would also stop the Hugging Face copy, which does not use the pages.
       - name: Scan the rendered pages
         id: scan
         continue-on-error: true
-        timeout-minutes: 10 # the scan takes seconds, fetching an older page a minute or two
-        run: nix-shell default.nix -A shell --run "Rscript scripts/scan_pages.R --site docs --live https://johngavin.github.io/irishbuoys"
+        timeout-minutes: 10 # the scan takes seconds; fetching older pages stops after 5 minutes
+        run: nix-shell default.nix -A shell --run "Rscript scripts/scan_pages.R --site docs --live https://johngavin.github.io/irishbuoys --outputs $RUNNER_TEMP/page_scan_outputs"
+
+      # A step of its own, so that the answer of a scan that was killed counts too:
+      # the file says deploy=no while a page known to be broken has no good copy yet.
+      # No file: the scan did not get as far as a result.
+      - name: Publish the result of the page scan
+        id: scan-result
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/page_scan_outputs" ]; then
+            cat "$RUNNER_TEMP/page_scan_outputs" >> "$GITHUB_OUTPUT"
+          else
+            echo "The page scan left no result."
+          fi
 
       # ── Upload built site for Pages deploy (#89: don't commit HTML to main) ──
 
@@ -458,9 +490,9 @@ jobs:
       # A dry run opens no issue and has no alert job, so it says it here: any
       # result but "pass" turns the dry run red. Nothing waits for it.
       - name: Dry run - fail when the page scan did not pass
-        if: needs.mode.outputs.dry_run != 'false' && steps.scan.outputs.status != 'pass'
+        if: needs.mode.outputs.dry_run != 'false' && steps.scan-result.outputs.status != 'pass'
         env:
-          SCAN_STATUS: ${{ steps.scan.outputs.status }}
+          SCAN_STATUS: ${{ steps.scan-result.outputs.status }}
         run: |
           echo "::error title=Page scan::the result is '${SCAN_STATUS:-none, the scan did not finish}'; see the step 'Scan the rendered pages'"
           exit 1
@@ -734,6 +766,7 @@ jobs:
           SCAN_STATUS: ${{ needs.update-data.outputs.scan_status }}
           SCAN_DEPLOY: ${{ needs.update-data.outputs.scan_deploy }}
           SCAN_OLDER: ${{ needs.update-data.outputs.scan_older }}
+          SCAN_UNCHECKED: ${{ needs.update-data.outputs.scan_unchecked }}
           SCAN_REPORT: ${{ needs.update-data.outputs.scan_report }}
           SCAN_OUTCOME: ${{ needs.update-data.outputs.scan_outcome }}
           UPDATE_RESULT: ${{ needs.update-data.result }}

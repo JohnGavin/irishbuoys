@@ -100,6 +100,7 @@ test_that("what cannot be checked is undecided: never a pass, and it does not st
   expect_equal(strange$status, "undecided")
   expect_true(strange$deploy)
   expect_match(strange$undecided, "a form this scan does not know")
+  expect_identical(names(strange$undecided), core) # which page it is about
   # a fault that was seen outranks it
   expect_equal(scan_with(c(dt(), odd, faults$missing_value))$status, "fail")
 })
@@ -135,14 +136,18 @@ test_that("ordinary sentences do not stop a deploy, errors of R and unbuilt resu
     expect_identical(res$findings$rule, "unavailable_text", info = x)
     expect_true(res$deploy, info = x)
   }
-  silent <- c("Error in Hs (m): median 0.12", "Error: 0.12 m", "A new buoy has two sensors.")
+  silent <- c(
+    "Error in Hs (m): median 0.12", "Error: 0.12 m", "Error: 0.12", "Error: 12 m at M6", "Error: 5 knots in gusts",
+    "Error: 2 standard deviations", "Error: 2019-01-21 to 2026-12-20", "A new buoy has two sensors."
+  )
   for (x in silent) expect_equal(scan_with(c(dt(), p(x)))$status, "pass", info = x)
   stops <- c(
     "Error in f(x) : no data", "Error in f(x): no data", "Error in `f()`:\n! no data", "Error: no data",
     "Error:\n! no data", "Error in x + 1 : non-numeric argument to binary operator",
     "## Error in `f()`:\n## ! no data", "## Error: no data", "#&gt; Error in f(x): no data",
     "Error in pkg::f(x) : no data", "object 'x' not found", "object \u2018x\u2019 not found",
-    "RF model not available. Run targets::tar_make()", "The x target has not been built."
+    "RF model not available. Run targets::tar_make()", "The x target has not been built.",
+    "Error: 2 targets failed", "Error: 1 target errored", "## Error: 3 arguments passed to 'sin' which requires 1"
   )
   for (x in stops) {
     res <- scan_with(c(dt(), "<details><summary>More</summary><pre><code>", x, "</code></pre></details>"))
@@ -209,6 +214,27 @@ test_that("a page nobody listed is scanned too, and reported as not in the list"
   faulty <- scan_pages(site(list("articles/new.html" = page("<p>Error: no such thing</p>"))), no_allow())
   expect_setequal(faulty$findings$rule, c("error_text", "unlisted_page"))
   expect_true(faulty$deploy)
+})
+
+test_that("a full page outside the listed places is a fault, a redirect at an old address is not", {
+  put <- function(file, html) {
+    dir <- site()
+    dir.create(dirname(file.path(dir, file)), showWarnings = FALSE)
+    writeLines(html, file.path(dir, file))
+    scan_pages(dir, no_allow())
+  }
+  redirect <- function(to) sprintf('<html><head><meta http-equiv="refresh" content="0; url=%s"></head></html>', to)
+  old <- "vignettes/wave_analysis.html"
+  expect_equal(put(old, redirect("../articles/wave_analysis.html"))$status, "pass")
+  full <- put(old, page(c(dt(), "<p>Error: no such thing</p>")))
+  expect_equal(full$status, "fail")
+  expect_true(full$deploy)
+  expect_setequal(full$findings$rule, c("unlisted_page", "error_text")) # it is read too
+  expect_identical(unique(full$findings$page), old)
+  # only a small page that leads to the listed page of the same name counts as a redirect
+  expect_equal(put(old, redirect("../articles/telemetry.html"))$status, "fail")
+  expect_equal(put(old, c(redirect("../articles/wave_analysis.html"), strrep("x", 5000)))$status, "fail")
+  expect_equal(put("other/deep.html", page(dt()))$findings$rule, "unlisted_page")
 })
 
 test_that("a page that its own script fills needs one line in the list, and its data", {
@@ -310,10 +336,10 @@ run_scan_script <- function(site_dir, live = NULL) {
   skip_if_not(file.exists(script), "scripts/ is not in this checkout")
   out <- withr::local_tempfile()
   log <- withr::with_envvar(
-    c(IRISHBUOYS_ROOT = root, GITHUB_OUTPUT = out),
+    c(IRISHBUOYS_ROOT = root),
     suppressWarnings(system2(
       file.path(R.home("bin"), "Rscript"), c(
-        shQuote(script), "--site", shQuote(site_dir), if (!is.null(live)) c("--live", shQuote(live))
+        shQuote(script), "--site", shQuote(site_dir), "--outputs", shQuote(out), if (!is.null(live)) c("--live", shQuote(live))
       ),
       stdout = TRUE, stderr = TRUE
     ))
@@ -327,17 +353,29 @@ run_scan_script <- function(site_dir, live = NULL) {
 test_that("the script has one exit status per outcome and publishes the answer", {
   skip_on_cran()
   cases <- list(
-    list(site(), 0L, "status=pass", "deploy=yes"),
-    list(site(stats::setNames(list(page(faults$missing_value)), other)), 1L, "status=fail", "deploy=yes"),
-    list(site(stats::setNames(list(page(faults$error_text)), core)), 1L, "status=fail", "deploy=no"),
-    list(site(newest = NULL), 3L, "status=undecided", "deploy=yes")
+    list(site(), 0L, "status=pass", "deploy=yes", "unchecked=no"),
+    list(site(stats::setNames(list(page(faults$missing_value)), other)), 1L, "status=fail", "deploy=yes", "unchecked=no"),
+    list(site(stats::setNames(list(page(faults$error_text)), core)), 1L, "status=fail", "deploy=no", "unchecked=no"),
+    list(site(newest = NULL), 3L, "status=undecided", "deploy=yes", "unchecked=yes"),
+    # a minor fault does not hide that something could not be checked
+    list(
+      site(stats::setNames(list(page(faults$missing_value)), other), newest = NULL),
+      1L, "status=fail", "deploy=yes", "unchecked=yes"
+    )
   )
   for (case in cases) {
     res <- run_scan_script(case[[1]])
     expect_equal(res$exit, case[[2]], info = paste(res$log, collapse = "\n"))
-    expect_true(all(c(case[[3]], case[[4]]) %in% res$outputs), info = case[[3]])
+    expect_true(all(unlist(case[3:5]) %in% res$outputs), info = case[[3]])
   }
   expect_equal(run_scan_script("no-such-folder")$exit, 2L)
+})
+
+test_that("what was not checked is in the report, however many faults there are", {
+  many <- sprintf("<p>Station %d: NA kn</p>", 1:60)
+  lines <- page_scan_lines(scan_pages(site(stats::setNames(list(page(c(dt(), many))), core), newest = NULL), no_allow()))
+  expect_length(lines, 41L)
+  expect_match(lines, "^NOT CHECKED", all = FALSE)
 })
 
 test_that("a page text cannot end the code block of the report", {
@@ -359,8 +397,9 @@ test_that("the scan runs on what will be published, before the upload and the de
   # the result travels in the outputs, so the Hugging Face copy does not wait for the pages
   expect_true(steps[[scan]][["continue-on-error"]])
   outputs <- wf$jobs[["update-data"]]$outputs
-  expect_equal(outputs$scan_deploy, "${{ steps.scan.outputs.deploy }}")
-  expect_equal(outputs$scan_older, "${{ steps.scan.outputs.older }}")
+  expect_equal(outputs$scan_deploy, "${{ steps.scan-result.outputs.deploy }}")
+  expect_equal(outputs$scan_older, "${{ steps.scan-result.outputs.older }}")
+  expect_equal(outputs$scan_unchecked, "${{ steps.scan-result.outputs.unchecked }}")
   expect_equal(outputs$scan_outcome, "${{ steps.scan.outcome }}")
   expect_equal(steps[[scan]][["timeout-minutes"]], 10L)
   # the good copies come from the site this workflow publishes
@@ -368,7 +407,62 @@ test_that("the scan runs on what will be published, before the upload and the de
   expect_match(wf$jobs[["deploy-pages"]][["if"]], "needs.update-data.outputs.scan_deploy != 'no'", fixed = TRUE)
   # a dry run turns red by itself
   dry <- steps[[at("Dry run - fail when the page scan did not pass")]]
-  expect_match(dry[["if"]], "dry_run != 'false' && steps.scan.outputs.status != 'pass'", fixed = TRUE)
+  expect_match(dry[["if"]], "dry_run != 'false' && steps.scan-result.outputs.status != 'pass'", fixed = TRUE)
+})
+
+test_that("a step of its own publishes the result file, so a killed scan cannot lose it", {
+  skip_on_os("windows")
+  steps <- workflow_steps(read_workflow("data-update.yml"), "update-data")
+  ids <- vapply(steps, function(s) s$id %||% "", "")
+  scan <- which(ids == "scan")
+  expect_identical(ids[scan + 1L], "scan-result")
+  step <- steps[[scan + 1L]]
+  expect_equal(step[["if"]], "always()")
+  file <- regmatches(steps[[scan]]$run, regexpr("(?<=--outputs )\\S+?(?=\")", steps[[scan]]$run, perl = TRUE))
+  expect_equal(file, "$RUNNER_TEMP/page_scan_outputs")
+  run <- function(result) {
+    dir <- withr::local_tempdir()
+    if (!is.null(result)) writeLines(result, file.path(dir, "page_scan_outputs"))
+    out <- file.path(dir, "out")
+    file.create(out)
+    withr::with_envvar(c(RUNNER_TEMP = dir, GITHUB_OUTPUT = out), {
+      code <- system2("bash", c("-e", "-c", shQuote(step$run)), stdout = FALSE, stderr = FALSE)
+    })
+    expect_equal(code, 0L)
+    readLines(out)
+  }
+  expect_equal(run(c("status=fail", "deploy=no")), c("status=fail", "deploy=no"))
+  expect_length(run(NULL), 0L) # the scan never got that far: "did not finish"
+})
+
+test_that("the pages are moved, not copied, and a redirect stays at each old address", {
+  skip_on_os("windows")
+  steps <- workflow_steps(read_workflow("data-update.yml"), "update-data")
+  step <- Filter(function(s) grepl("docs/articles", s$run %||% "") && grepl("^Move", s$name %||% ""), steps)
+  expect_length(step, 1L)
+  dir <- withr::local_tempdir()
+  old <- file.path(dir, "docs", "vignettes")
+  dir.create(file.path(old, "wave_analysis_files", "libs"), recursive = TRUE)
+  dir.create(file.path(old, "data"))
+  writeLines("rows", file.path(old, "data", "buoy_data.parquet"))
+  writeLines("the page", file.path(old, "wave_analysis.html"))
+  writeLines("a script", file.path(old, "wave_analysis_files", "libs", "a.js"))
+  writeLines(step[[1]]$run, file.path(dir, "step.sh"))
+  code <- withr::with_dir(dir, system2("bash", c("-e", "step.sh"), stdout = FALSE, stderr = FALSE))
+  expect_equal(code, 0L)
+  new <- file.path(dir, "docs", "articles")
+  expect_equal(readLines(file.path(new, "wave_analysis.html")), "the page")
+  expect_equal(readLines(file.path(new, "wave_analysis_files", "libs", "a.js")), "a script")
+  expect_setequal(list.files(old), c(
+    "data", "wave_analysis.html", "telemetry.html", "dashboard_static.html", "api-usage.html"
+  ))
+  expect_equal(readLines(file.path(old, "data", "buoy_data.parquet")), "rows") # for the Hugging Face job
+  left <- paste(readLines(file.path(old, "wave_analysis.html")), collapse = "\n")
+  # the script keeps ?query and #anchor; the refresh is for a browser without scripts
+  expect_match(left, 'location.replace("../articles/wave_analysis.html" + location.search + location.hash)', fixed = TRUE)
+  expect_match(left, '<noscript><meta http-equiv="refresh" content="0; url=../articles/wave_analysis.html"></noscript>',
+               fixed = TRUE)
+  expect_true(.is_redirect(file.path(dir, "docs"), "vignettes/wave_analysis.html"))
 })
 
 test_that("the workflow renders and links the pages the scan expects", {
@@ -406,7 +500,8 @@ all_labels <- c("page-scan", "page-older-version", "site-held-back", "page-scan-
 # `open` are the labels under which the bot has an open issue; `wrote_today` are
 # those it already wrote on today
 run_scan_alert <- function(status, deploy = "yes", older = "", report = "a fault", open = character(),
-                           wrote_today = character(), outcome = "failure", result = "success") {
+                           wrote_today = character(), outcome = "failure", result = "success",
+                           unchecked = if (status == "undecided") "yes" else "no") {
   skip_on_os("windows")
   need_jq()
   script <- testthat::test_path("..", "..", "scripts", "page_scan_alert.sh")
@@ -426,7 +521,7 @@ run_scan_alert <- function(status, deploy = "yes", older = "", report = "a fault
     'for a in "$@"; do',
     '  if [ "$prev" = "--jq" ]; then jqexpr="$a"; fi',
     '  if [ "$prev" = "--label" ]; then label="$a"; fi',
-    sprintf('  if [ "$prev" = "--body-file" ]; then case "$a" in *body.md) cat "$a" > %s;; esac; fi', shQuote(body)),
+    sprintf('  if [ "$prev" = "--body-file" ]; then case "$a" in *body.md) cat "$a" >> %s;; esac; fi', shQuote(body)),
     '  prev="$a"',
     "done",
     "if [ \"$1 $2\" = 'issue list' ]; then",
@@ -441,7 +536,7 @@ run_scan_alert <- function(status, deploy = "yes", older = "", report = "a fault
     GITHUB_REPOSITORY = "o/r", GITHUB_SERVER_URL = "https://example.org", GITHUB_RUN_ID = "1",
     GITHUB_STEP_SUMMARY = file.path(bin, "summary.md"),
     SCAN_STATUS = status, SCAN_DEPLOY = deploy, SCAN_OLDER = older, SCAN_REPORT = report,
-    SCAN_OUTCOME = outcome, UPDATE_RESULT = result
+    SCAN_OUTCOME = outcome, SCAN_UNCHECKED = unchecked, UPDATE_RESULT = result
   ), suppressWarnings(system2("bash", shQuote(normalizePath(script)), stdout = TRUE, stderr = TRUE)))
   calls <- if (file.exists(log)) readLines(log) else character()
   closed <- as.integer(sub("^issue close (\\d+).*$", "\\1", grep("^issue close", calls, value = TRUE)))
@@ -500,13 +595,34 @@ test_that("an outcome closes the reports it proves wrong, and no other", {
   closed_by <- function(...) run_scan_alert(..., open = all_labels)$closed
   expect_setequal(closed_by("pass"), all_labels)
   expect_setequal(closed_by("fail"), setdiff(all_labels, "page-scan"))
-  expect_setequal(closed_by("fail", report = "NOT CHECKED | x"), c("page-older-version", "site-held-back"))
+  expect_setequal(closed_by("fail", unchecked = "yes"), c("page-older-version", "site-held-back"))
+  expect_setequal(closed_by("fail", unchecked = ""), c("page-older-version", "site-held-back")) # nobody said "no"
   expect_identical(closed_by("fail", older = "x (built y)"), "site-held-back")
   expect_length(closed_by("fail", "no"), 0L)
   expect_length(closed_by("undecided"), 0L)
   expect_length(closed_by("", ""), 0L)
   # nothing was published, so the public site is as it was
   expect_length(closed_by("pass", result = "failure"), 0L)
+})
+
+test_that("a minor fault does not hide that something could not be checked", {
+  # the report is cut off after 40 lines, so its words decide nothing
+  res <- run_scan_alert("fail", unchecked = "yes", report = "report only | telemetry | NA")
+  expect_equal(res$exit, 1L)
+  expect_setequal(res$created, c("page-scan", "page-scan-unfinished"))
+  expect_match(res$body, "nobody knows", fixed = TRUE)
+  # also when the minor fault was written about today, and beside an older page
+  muted <- run_scan_alert("fail", unchecked = "yes", open = "page-scan", wrote_today = "page-scan")
+  expect_identical(muted$created, "page-scan-unfinished")
+  expect_equal(muted$exit, 1L)
+  expect_setequal(
+    run_scan_alert("fail", older = "x (built y)", unchecked = "yes")$created, c("page-older-version", "page-scan-unfinished")
+  )
+  # nothing was published: one issue, whose report names what was not checked
+  expect_identical(run_scan_alert("fail", "no", unchecked = "yes")$created, "site-held-back")
+  expect_identical(run_scan_alert("undecided")$created, "page-scan-unfinished")
+  # words of a page in the report raise nothing
+  expect_identical(run_scan_alert("fail", report = "NOT CHECKED | x")$created, "page-scan")
 })
 
 test_that("a run that never reached the scan says nothing about the pages", {
@@ -533,7 +649,7 @@ test_that("the report is a job of its own that a dry run never starts", {
   step <- Filter(function(s) grepl("page_scan_alert.sh", s$run %||% "", fixed = TRUE), job$steps)
   expect_length(step, 1L)
   env <- step[[1]]$env
-  for (name in c("status", "deploy", "older", "report", "outcome")) {
+  for (name in c("status", "deploy", "older", "report", "outcome", "unchecked")) {
     expect_equal(env[[paste0("SCAN_", toupper(name))]], sprintf("${{ needs.update-data.outputs.scan_%s }}", name))
   }
   expect_equal(env$UPDATE_RESULT, "${{ needs.update-data.result }}")
