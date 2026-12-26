@@ -22,8 +22,11 @@ var or the package default, 48).}
 \item{dry_run}{Logical; if TRUE, saves HTML preview to tempdir instead of sending.}
 }
 \value{
-List with: status ("sent", "no_storms", "preview", "error"),
-n_storms, stations_affected, preview_file (if dry_run), error (if failed).
+List with: status ("sent", "no_storms", "incomplete", "preview",
+"error"), n_storms, stations_affected, stations_missing (stations with no
+forecast), preview_file (if dry_run), error (if failed). "incomplete" means
+that no storm was found but at least one station had no forecast, so a storm
+there cannot be ruled out.
 }
 \description{
 Main orchestrator: fetches forecasts, detects storms, and sends an email alert

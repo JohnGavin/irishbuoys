@@ -31,7 +31,8 @@ A blastula email object.
 }
 \description{
 Composes an HTML email showing forecasts for ALL stations, with
-storm stations highlighted. Stations sorted by max Beaufort descending.
+storm stations highlighted. Stations sorted by max Beaufort descending. A
+station that \code{all_forecasts} has no wind for is named as having no forecast.
 }
 \examples{
 \dontrun{

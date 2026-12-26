@@ -3,7 +3,8 @@ name: Daily Storm Alert
 # Checks Open-Meteo wind forecasts for all Irish buoy stations.
 # Sends email alert ONLY when the forecast sustained wind reaches the storm
 # threshold set in R/storm_alert.R (gusts do not count).
-# No email on calm days.
+# No email on calm days. If some stations have no forecast and no storm is found
+# at the others, the job fails: that is not the same as a calm day.
 #
 # When storms are detected, directly triggers the data update workflow
 # for an immediate data refresh (instead of waiting for the next daily run).
@@ -68,6 +69,7 @@ jobs:
             # Write storm status for subsequent workflow steps
             writeLines(result\$status, \"storm_status.txt\")
             writeLines(as.character(result\$n_storms), \"storm_count.txt\")
+            writeLines(paste(result\$stations_missing, collapse = \", \"), \"storm_missing.txt\")
             # Exit 1 only on error (not on no_storms)
             if (result\$status == \"error\") quit(status = 1)
           '"
@@ -82,6 +84,15 @@ jobs:
             echo "storms_detected=true" >> $GITHUB_OUTPUT
           else
             echo "storms_detected=false" >> $GITHUB_OUTPUT
+          fi
+
+          # No storm found, but some stations had no forecast: not an all-clear.
+          MISSING=$(cat storm_missing.txt 2>/dev/null || echo "")
+          if [ "$STATUS" = "incomplete" ]; then
+            echo "::error title=Storm check incomplete::No forecast for ${MISSING}. No storm at the other stations; a storm at these cannot be ruled out."
+            exit 1
+          elif [ -n "$MISSING" ]; then
+            echo "::warning title=Storm forecast missing::No forecast for ${MISSING}. The storm email says so."
           fi
 
       - name: Trigger data update (storms detected)

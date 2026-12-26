@@ -34,27 +34,76 @@ NULL
 #'
 #' Resolved in order: `threshold_knots`, the `STORM_ALERT_THRESHOLD_KNOTS`
 #' environment variable, then the package default
-#' (`.storm_alert_default_threshold_kn`).
+#' (`.storm_alert_default_threshold_kn`). Only a single positive, finite number
+#' is a threshold: anything else (0 would raise an alarm for every hour) gives a
+#' warning and the package default.
 #'
 #' @param threshold_knots Numeric threshold in knots, or `NULL`.
 #' @return A single number (knots).
 #' @noRd
 storm_alert_threshold <- function(threshold_knots = NULL) {
-  if (!is.null(threshold_knots)) {
-    return(threshold_knots)
-  }
   default <- .storm_alert_default_threshold_kn
+  usable <- function(x) {
+    is.numeric(x) && length(x) == 1L && is.finite(x) && x > 0
+  }
+  if (!is.null(threshold_knots)) {
+    if (usable(threshold_knots)) {
+      return(threshold_knots)
+    }
+    cli::cli_warn(
+      "Invalid storm threshold {.val {threshold_knots}}: it must be one positive number. Using the default {default} knots."
+    )
+    return(default)
+  }
   env_val <- Sys.getenv("STORM_ALERT_THRESHOLD_KNOTS", unset = "")
   if (!nzchar(env_val)) {
     return(default)
   }
-  if (!grepl("^[0-9]+([.][0-9]+)?$", trimws(env_val))) {
+  looks_numeric <- grepl("^[0-9]+([.][0-9]+)?$", trimws(env_val))
+  value <- if (looks_numeric) as.numeric(trimws(env_val)) else NA_real_
+  if (!usable(value)) {
     cli::cli_warn(
       "Invalid STORM_ALERT_THRESHOLD_KNOTS={.val {env_val}}, using default {default} knots"
     )
     return(default)
   }
-  as.numeric(trimws(env_val))
+  value
+}
+
+# How often the buoy data is refreshed, for the email text. The home of the
+# schedule is the cron line of .github/workflows/data-update.yml ('0 6 */2 * *');
+# tests/testthat/test-storm-forecast.R fails when the two part.
+.buoy_update_text <- "updates every second day"
+
+# A forecast fetched longer ago than this is not mailed: it could be a value
+# that the pipeline kept from an earlier run.
+.storm_forecast_max_age_hours <- 6
+
+#' Stations With No Usable Wind Forecast
+#'
+#' @param forecasts Tibble from [fetch_all_forecasts()].
+#' @param station_info Data frame with the `station_id` of every station.
+#' @return Character vector of the stations with no wind value at all, because
+#'   the request failed or came back empty.
+#' @noRd
+stations_without_forecast <- function(forecasts, station_info = get_station_info()) {
+  answered <- forecasts$station_id[!is.na(forecasts$wind_speed_kn)]
+  setdiff(station_info$station_id, answered)
+}
+
+#' Is Any Part of a Forecast Too Old to Mail as New?
+#'
+#' @inheritParams stations_without_forecast
+#' @return `TRUE` when a row was fetched more than
+#'   `.storm_forecast_max_age_hours` ago, or has no fetch time.
+#' @noRd
+storm_forecast_is_stale <- function(forecasts) {
+  fetched <- forecasts$forecast_fetched_at
+  if (is.null(fetched) || anyNA(fetched)) {
+    return(TRUE)
+  }
+  age <- as.numeric(difftime(Sys.time(), fetched, units = "hours"))
+  any(age > .storm_forecast_max_age_hours)
 }
 
 #' Convert Wind Speed in Knots to Beaufort Scale
@@ -670,7 +719,8 @@ fetch_met_eireann_warnings <- function(timeout = 10) {
 #'
 #' @description
 #' Composes an HTML email showing forecasts for ALL stations, with
-#' storm stations highlighted. Stations sorted by max Beaufort descending.
+#' storm stations highlighted. Stations sorted by max Beaufort descending. A
+#' station that `all_forecasts` has no wind for is named as having no forecast.
 #'
 #' @param storm_events Tibble from [detect_storm_events()] (above-threshold events).
 #' @param station_info Data frame from [get_station_info()] (default).
@@ -711,7 +761,26 @@ create_storm_alert_email <- function(storm_events,
     storm_events
   }
 
+  # Stations the forecast service gave nothing for: the email says so, or their
+  # absence from the table would read as calm.
+  no_forecast <- if (!is.null(all_forecasts)) {
+    stations_without_forecast(forecast_data, station_info)
+  } else {
+    character()
+  }
+  no_forecast_note <- if (length(no_forecast) > 0) {
+    paste0(
+      "<p style='background:#fff3cd;padding:12px;border-left:4px solid #d32f2f;'>",
+      "<strong>No forecast for ", paste(no_forecast, collapse = ", "), ".</strong> ",
+      "The request to Open-Meteo failed or returned no wind, so a storm there ",
+      "would not show in this email.</p>"
+    )
+  } else {
+    ""
+  }
+
   station_summary <- forecast_data |>
+    dplyr::filter(!is.na(.data$wind_speed_kn)) |>
     dplyr::mutate(
       beaufort = knots_to_beaufort(.data$wind_speed_kn)
     ) |>
@@ -903,6 +972,8 @@ create_storm_alert_email <- function(storm_events,
     beaufort_to_description(max_beaufort), ")</p>",
     "</div>",
 
+    no_forecast_note,
+
     "<details open style='margin-top:20px;'>",
     "<summary style='cursor:pointer;font-size:1.3em;font-weight:bold;color:#333;'>Station Summary</summary>",
     "<p style='color:#555;font-size:0.9em;margin-bottom:8px;'>",
@@ -913,14 +984,17 @@ create_storm_alert_email <- function(storm_events,
     "<a href='https://en.wikipedia.org/wiki/Knot_(unit)'>knots</a> (1 kn = 0.514 m/s); ",
     "<a href='https://en.wikipedia.org/wiki/Beaufort_scale'>Beaufort</a> ",
     "classifies sea state (8 = Gale, 10 = Storm, 12 = Hurricane Force).<br>\n",
-    "This alert triggers when sustained wind (the hourly mean wind speed) reaches ",
+    "Wind is the forecast sustained wind speed 10 m above the surface: one ",
+    "instantaneous value for each hour, not an average over the hour. ",
+    "Gust is the maximum of the preceding hour.<br>\n",
+    "This alert triggers when sustained wind reaches ",
     "<strong>Beaufort ", threshold_beaufort, " (", threshold_knots, " knots)</strong> or above. ",
     "Gusts are shown for information and do not trigger it. ",
     "Stations exceeding the threshold are highlighted.<br>\n",
     "Hours = forecast hours at or above ", threshold_knots, " kn of sustained wind in the next 7 days.<br>\n",
     "Source: <a href='https://open-meteo.com/'>Open-Meteo</a> hourly forecasts.<br>\n",
     "Storm alerts run daily at 08:00 UTC; ",
-    "buoy observation data updates every 6 hours.",
+    "buoy observation data ", .buoy_update_text, ".",
     "</p>",
     "<table style='border-collapse:collapse;width:100%;'>",
     "<tr style='background:#f5f5f5;'>",
@@ -947,7 +1021,7 @@ create_storm_alert_email <- function(storm_events,
     "(<a href='https://github.com/JohnGavin/irishbuoys'>source on GitHub</a>).<br>",
     "Forecast data: <a href='https://open-meteo.com/'>Open-Meteo</a> | ",
     "Buoy observations: <a href='https://erddap.marine.ie/'>Marine Institute ERDDAP</a><br>",
-    "Schedule: storm alerts daily at 08:00 UTC (Beaufort ", threshold_beaufort, "+ threshold) | buoy data updates every 6 hours",
+    "Schedule: storm alerts daily at 08:00 UTC (Beaufort ", threshold_beaufort, "+ threshold) | buoy data ", .buoy_update_text,
     "</p>",
     "<p style='color:#999;font-size:0.8em;font-style:italic;'>",
     "Disclaimer: irishbuoys is an independent open-source project. ",
@@ -1001,8 +1075,11 @@ create_storm_alert_email <- function(storm_events,
 #' @param sender Email sender (default from `GMAIL_USERNAME` env var).
 #' @param dry_run Logical; if TRUE, saves HTML preview to tempdir instead of sending.
 #'
-#' @return List with: status ("sent", "no_storms", "preview", "error"),
-#'   n_storms, stations_affected, preview_file (if dry_run), error (if failed).
+#' @return List with: status ("sent", "no_storms", "incomplete", "preview",
+#'   "error"), n_storms, stations_affected, stations_missing (stations with no
+#'   forecast), preview_file (if dry_run), error (if failed). "incomplete" means
+#'   that no storm was found but at least one station had no forecast, so a storm
+#'   there cannot be ruled out.
 #' @export
 #' @family storm-alert
 #' @examples
@@ -1029,16 +1106,28 @@ send_storm_alert <- function(threshold_knots = NULL,
 
   if (nrow(forecasts) == 0) {
     cli::cli_alert_warning("No forecast data retrieved")
-    return(list(status = "error", n_storms = 0, error = "No forecast data"))
+    return(list(
+      status = "error", n_storms = 0, error = "No forecast data",
+      stations_missing = get_station_info()$station_id
+    ))
   }
   cli::cli_alert_success("Retrieved {nrow(forecasts)} forecast hours across {length(unique(forecasts$station_id))} stations")
+
+  stations_missing <- stations_without_forecast(forecasts)
+  if (length(stations_missing) > 0) {
+    cli::cli_alert_danger("No forecast for: {paste(stations_missing, collapse = ', ')}")
+  }
 
   # Step 2: Detect storms (threshold already resolved)
   storm_events <- detect_storm_events(forecasts, threshold_knots = threshold_knots)
 
   if (nrow(storm_events) == 0) {
-    cli::cli_alert_success("No storms detected - no alert needed")
-    return(list(status = "no_storms", n_storms = 0, stations_affected = character()))
+    status <- if (length(stations_missing) > 0) "incomplete" else "no_storms"
+    cli::cli_alert_info("No storms detected ({status}) - no alert sent")
+    return(list(
+      status = status, n_storms = 0, stations_affected = character(),
+      stations_missing = stations_missing
+    ))
   }
 
   n_storms <- nrow(storm_events)
@@ -1074,6 +1163,7 @@ send_storm_alert <- function(threshold_knots = NULL,
       status = "preview",
       n_storms = n_storms,
       stations_affected = stations_affected,
+      stations_missing = stations_missing,
       preview_file = preview_file
     ))
   }
@@ -1086,6 +1176,7 @@ send_storm_alert <- function(threshold_knots = NULL,
       status = "preview",
       n_storms = n_storms,
       stations_affected = stations_affected,
+      stations_missing = stations_missing,
       preview_file = preview_file
     ))
   }
@@ -1111,7 +1202,8 @@ send_storm_alert <- function(threshold_knots = NULL,
     list(
       status = "sent",
       n_storms = n_storms,
-      stations_affected = stations_affected
+      stations_affected = stations_affected,
+      stations_missing = stations_missing
     )
   }, error = function(e) {
     cli::cli_alert_danger("Failed to send storm alert: {e$message}")
@@ -1121,6 +1213,7 @@ send_storm_alert <- function(threshold_knots = NULL,
       status = "error",
       n_storms = n_storms,
       stations_affected = stations_affected,
+      stations_missing = stations_missing,
       error = e$message,
       preview_file = preview_file
     )

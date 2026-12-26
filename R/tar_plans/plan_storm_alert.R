@@ -13,10 +13,22 @@ plan_storm_alert <- list(
     }
   ),
 
-  # Fetch wind forecasts for all stations
+  # Fetch wind forecasts for all stations.
+  # Kept between runs on purpose: data-update.yml runs this pipeline too, and a
+  # new forecast there would send a second storm email. But whatever rebuilds the
+  # events or the email must start from a new forecast, so the functions they
+  # use are dependencies of this target. storm_alert_sent also refuses an old
+  # forecast, for a rebuild that this list does not foresee.
   targets::tar_target(
     storm_forecasts,
-    fetch_all_forecasts(station_info = storm_station_info, forecast_days = 7)
+    {
+      list(
+        detect_storm_events, create_storm_alert_email, stations_without_forecast,
+        fetch_all_marine_forecasts, summarise_forecast_rogue_risk,
+        fetch_met_eireann_warnings
+      )
+      fetch_all_forecasts(station_info = storm_station_info, forecast_days = 7)
+    }
   ),
 
   # Detect storm events above threshold
@@ -51,9 +63,24 @@ plan_storm_alert <- list(
   targets::tar_target(
     storm_alert_sent,
     {
+      stations_missing <- stations_without_forecast(storm_forecasts, storm_station_info)
+      if (length(stations_missing) > 0) {
+        cli::cli_warn("No storm forecast for {paste(stations_missing, collapse = ', ')}")
+      }
       if (nrow(storm_events) == 0) {
-        cli::cli_alert_success("No storms detected - skipping email")
-        return(list(status = "no_storms", n_storms = 0, time = Sys.time()))
+        status <- if (length(stations_missing) > 0) "incomplete" else "no_storms"
+        cli::cli_alert_info("No storms detected ({status}) - skipping email")
+        return(list(
+          status = status, n_storms = 0, stations_missing = stations_missing,
+          time = Sys.time()
+        ))
+      }
+      if (storm_forecast_is_stale(storm_forecasts)) {
+        cli::cli_warn("The storm forecast is from an earlier run - not sent as new")
+        return(list(
+          status = "stale_forecast", n_storms = nrow(storm_events),
+          stations_missing = stations_missing, time = Sys.time()
+        ))
       }
 
       email <- create_storm_alert_email(
