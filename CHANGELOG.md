@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-26 (page scan)
+
+### Completed
+- The rendered pages are read as a visitor sees them before every deploy ([#105](https://github.com/JohnGavin/irishbuoys/issues/105)): `scan_pages()`, `scripts/scan_pages.R`, step "Scan the rendered pages" of `data-update.yml`. It reads the page text and the data inside tables and charts, and looks for error text, results that were not built, NA/NaN/NULL/Inf/N/A in place of a value, empty tables, columns and charts, raw R output, missing pages, scripts and files, captions with a fixed colour, and a stated data period more than a day off the newest observation in `latest.json`. Outcomes: pass (exit 0), fail (1), could not decide (3).
+- What a fault does: the deploy stops only when the landing page, the dashboard or the wave analysis is missing, shows an error, lacks a script or has no data. Every other fault, and a scan that could not decide, is deployed and reported, because holding the site back also holds back the data. The new job `page-scan-alert` opens or updates one issue labelled `page-scan`, closes it after a clean scan, and is red when the site was held back or the scan could not decide. A dry run opens no issue and turns red itself.
+- Texts that only look like faults are in `inst/page_scan/allow.tsv`; a row without a reason, or for a whole page or rule, is refused.
+- "Invalid GitHub PAT format" on the telemetry page: `gh` 1.5.0 refuses tokens longer than 251 characters, and the tokens of GitHub Actions became longer in 2026 (r-lib/gh#231), so every call failed before it was sent. `github_get()` passes the token on without that check. When GitHub cannot be asked, the page says so in a sentence, and the scan reports it. `data-update.yml` may now read issues, pull requests and workflow runs.
+- "NA seconds" on the telemetry page: a target may not read the metadata of the pipeline it runs in, and that error was swallowed. The page now reads the metadata after the run (`pipeline_run_metrics()`); five targets that could never work are gone.
+- Telemetry: the stated period comes from the data (it always ended today); sections that need log files the build server does not have say so.
+- Table captions were white on a white page. They now follow the page in light and dark mode, and tables opened full screen have a white background. A test over the sources and a rule of the scan catch a fixed caption colour.
+- Hover texts say "no usable reading" where they said "NA kn" or "NA m" (1,937 points in three charts of the wave analysis).
+
+### Known Limitations
+- The scan does not run the page's scripts: a picture that is drawn but wrong, a fault that only appears in the browser, and colours in separate style files go unseen.
+- When a core page stops the deploy, the data files of the site wait too; the Hugging Face copy does not.
+- The commit counts of the telemetry page are too low in CI, because the checkout there holds only the newest commit. Not changed.
+- In dark mode the buttons, search label and page numbers of the telemetry tables are hard to read. Not changed.
+
 ## 2026-12-26 (published numbers)
 
 Figures are for the committed data (January 2019 to June 2026) unless a date is given.

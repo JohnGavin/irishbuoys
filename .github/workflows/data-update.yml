@@ -107,7 +107,14 @@ jobs:
     timeout-minutes: 120  # runs routinely take 79-89 min; 90 was too tight (#89)
     permissions:
       contents: write # the commit step below; held in a dry run too (the step is gated)
+      # read only: the telemetry page counts issues, pull requests and runs
+      actions: read
+      issues: read
+      pull-requests: read
     outputs:
+      scan_status: ${{ steps.scan.outputs.status }}
+      scan_deploy: ${{ steps.scan.outputs.deploy }}
+      scan_report: ${{ steps.scan.outputs.report }}
       email_status: ${{ steps.email.outputs.status }}
       email_reason: ${{ steps.email.outputs.reason }}
     env:
@@ -410,6 +417,25 @@ jobs:
       - name: Check API outputs before upload
         run: nix-shell default.nix -A shell --run "Rscript scripts/check_api_outputs.R"
 
+      # ── Read the pages as a visitor sees them (#105) ─────────
+      # Looks for error text, results that were not built, missing values, empty
+      # tables and charts, missing pages and files, and a stated data period that
+      # does not fit the data. What a fault does (R/page_scan.R has the rules):
+      #   - the landing page, dashboard or wave analysis is missing, shows an
+      #     error or has no data: deploy=no, and deploy-pages does not run, so the
+      #     broken page does not replace the working one;
+      #   - any other fault: the site is deployed, because holding it back would
+      #     freeze the data as well (once unnoticed for six months), and the
+      #     page-scan-alert job opens or updates one issue;
+      #   - the scan could not decide or did not finish: deployed for the same
+      #     reason, with an issue and a red page-scan-alert job.
+      # continue-on-error: the result travels in the outputs. A failure of this
+      # job would also stop the Hugging Face copy, which does not use the pages.
+      - name: Scan the rendered pages
+        id: scan
+        continue-on-error: true
+        run: nix-shell default.nix -A shell --run "Rscript scripts/scan_pages.R --site docs"
+
       # ── Upload built site for Pages deploy (#89: don't commit HTML to main) ──
 
       - name: Upload built site artifact
@@ -418,6 +444,16 @@ jobs:
           name: site
           path: docs
           retention-days: 1
+
+      # A dry run opens no issue and has no alert job, so it says it here: any
+      # result but "pass" turns the dry run red. Nothing waits for it.
+      - name: Dry run - fail when the page scan did not pass
+        if: needs.mode.outputs.dry_run != 'false' && steps.scan.outputs.status != 'pass'
+        env:
+          SCAN_STATUS: ${{ steps.scan.outputs.status }}
+        run: |
+          echo "::error title=Page scan::the result is '${SCAN_STATUS:-none, the scan did not finish}'; see the step 'Scan the rendered pages'"
+          exit 1
 
       # ── Commit Rendered Outputs to main ─────────────────────
 
@@ -546,7 +582,9 @@ jobs:
   # deploy-dashboard.yml to detect the docs/ push.
   deploy-pages:
     needs: [update-data, mode]
-    if: success() && needs.mode.outputs.dry_run == 'false'
+    # Only an explicit "no" of the page scan stops the deploy: a scan that did
+    # not finish is reported by page-scan-alert and must not freeze the site.
+    if: success() && needs.mode.outputs.dry_run == 'false' && needs.update-data.outputs.scan_deploy != 'no'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -661,3 +699,26 @@ jobs:
           EMAIL_STATUS: ${{ needs.update-data.outputs.email_status }}
           EMAIL_REASON: ${{ needs.update-data.outputs.email_reason }}
         run: bash scripts/email_alert.sh
+
+  # ── Faults on the pages are reported ──────────────────────────────────────
+  # Runs after update-data succeeded, in a live run only. One issue under its own
+  # label, page-scan. The job is red when the site was held back or the scan could
+  # not decide. deploy-pages does not wait for it.
+  page-scan-alert:
+    needs: [mode, update-data]
+    if: always() && needs.mode.outputs.dry_run == 'false' && needs.update-data.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # to check out scripts/
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Report faults on the pages, or close the earlier report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCAN_STATUS: ${{ needs.update-data.outputs.scan_status }}
+          SCAN_DEPLOY: ${{ needs.update-data.outputs.scan_deploy }}
+          SCAN_REPORT: ${{ needs.update-data.outputs.scan_report }}
+        run: bash scripts/page_scan_alert.sh

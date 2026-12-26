@@ -10,6 +10,10 @@
 #' - plot_telemetry_* : pre-rendered plots
 #' - code_telemetry_* : code examples as text
 #'
+#' Not here: the metrics of the pipeline itself. targets does not let a target
+#' read the metadata of the pipeline it runs in, so the page asks for them after
+#' the run, with `pipeline_run_metrics()` (R/telemetry_helpers.R).
+#'
 #' @details
 #' This follows the "all code as targets" pattern where vignettes
 #' do NO computation - they only load and display target outputs.
@@ -18,36 +22,26 @@
 # HELPER FUNCTIONS
 # ============================================================================
 
-#' Create a DT datatable with export buttons
-#' @param data Data frame to display
-#' @param caption Table caption
-#' @param pageLength Number of rows per page
+#' One call to the GitHub API, with the token of the build passed on unread
+#'
+#' `gh::gh()` 1.5.0 compares the token with a fixed pattern (a prefix and at most
+#' 251 characters) and stops with "Invalid GitHub PAT format" when it does not
+#' fit. The tokens GitHub gives to its own Actions became longer in 2026, so in
+#' CI every call failed before anything was sent. GitHub asks clients not to
+#' check the form of a token. Here it goes into the request header as it is;
+#' gh 1.6.0 no longer stops, and then this function can go.
+#'
+#' @param endpoint,... Passed to `gh_call`.
+#' @param gh_call Function with the signature of `gh::gh()`.
+#' @param token Token; when empty, gh looks for one itself.
 #' @noRd
-create_telemetry_dt <- function(data, caption = NULL, pageLength = 10) {
-  cap <- if (inherits(caption, "shiny.tag")) {
-    # Already an htmltools tag (e.g., htmltools::tags$caption()) — use as-is
-    caption
-  } else if (!is.null(caption) && is.character(caption) && nzchar(caption)) {
-    # Plain string — wrap in styled caption tag
-    htmltools::tags$caption(
-      style = "caption-side: top; font-size: 0.9em; color: white;",
-      caption
-    )
-  } else {
-    NULL
+github_get <- function(endpoint, ..., gh_call = gh::gh, token = Sys.getenv("GITHUB_PAT")) {
+  if (!nzchar(token)) {
+    return(gh_call(endpoint, ...))
   }
-  DT::datatable(
-    data,
-    caption = cap,
-    extensions = "Buttons",
-    options = list(
-      dom = "Bfrtip",
-      buttons = c("csv", "excel", "print"),
-      pageLength = pageLength,
-      scrollX = TRUE
-    ),
-    rownames = FALSE,
-    class = "display compact"
+  gh_call(
+    endpoint, ...,
+    .token = "", .send_headers = c(Authorization = paste("Bearer", token))
   )
 }
 
@@ -69,7 +63,7 @@ create_telemetry_dt <- function(data, caption = NULL, pageLength = 10) {
 #' @return A list: `ok`, the four counts, `recent_workflows`, `fetched_at`, and
 #'   `error` when `ok` is `FALSE`.
 #' @noRd
-fetch_github_activity <- function(owner, repo, gh_fun = gh::gh) {
+fetch_github_activity <- function(owner, repo, gh_fun = github_get) {
   accept <- "application/vnd.github.v3+json"
 
   count_items <- function(kind, state) {
@@ -130,6 +124,20 @@ fetch_github_activity <- function(owner, repo, gh_fun = gh::gh) {
       )
     }
   )
+}
+
+#' Sentence for the page when GitHub could not be asked
+#'
+#' The reason goes to the build log (a warning of [fetch_github_activity()]), not
+#' to the page. The page scan knows "could not be fetched when this page was
+#' built" and reports it, so a lasting failure is noticed.
+#' @noRd
+github_unavailable_note <- function(what, activity) {
+  htmltools::p(paste0(
+    what, " could not be fetched when this page was built (",
+    format(activity$fetched_at, "%Y-%m-%d %H:%M UTC", tz = "UTC"),
+    "), because GitHub did not answer or refused the request. The next update tries again."
+  ))
 }
 
 # ============================================================================
@@ -313,62 +321,6 @@ plan_telemetry <- list(
   ),
 
   # ==========================================================================
-  # PIPELINE METRICS
-  # ==========================================================================
-
-  # Targets pipeline status
-  targets::tar_target(
-    telemetry_pipeline_status,
-    {
-      # Get target metadata
-      meta <- tryCatch(
-        targets::tar_meta(),
-        error = function(e) NULL
-      )
-
-      if (!is.null(meta) && nrow(meta) > 0) {
-        summary <- meta |>
-          dplyr::group_by(
-            status = dplyr::case_when(
-              !is.na(error) ~ "errored",
-              is.na(time) ~ "never_run",
-              TRUE ~ "completed"
-            )
-          ) |>
-          dplyr::summarise(
-            n_targets = dplyr::n(),
-            .groups = "drop"
-          )
-
-        # Add timing info for completed targets
-        completed <- meta |>
-          dplyr::filter(!is.na(seconds)) |>
-          dplyr::summarise(
-            total_runtime_sec = sum(seconds, na.rm = TRUE),
-            avg_runtime_sec = mean(seconds, na.rm = TRUE),
-            max_runtime_sec = max(seconds, na.rm = TRUE),
-            last_run = max(time, na.rm = TRUE)
-          )
-
-        list(
-          status_summary = summary,
-          timing = completed
-        )
-      } else {
-        list(
-          status_summary = tibble::tibble(status = character(), n_targets = integer()),
-          timing = tibble::tibble(
-            total_runtime_sec = NA_real_,
-            avg_runtime_sec = NA_real_,
-            max_runtime_sec = NA_real_,
-            last_run = as.POSIXct(NA)
-          )
-        )
-      }
-    }
-  ),
-
-  # ==========================================================================
   # QUALITY METRICS
   # ==========================================================================
 
@@ -539,131 +491,6 @@ plan_telemetry <- list(
   ),
 
   # ==========================================================================
-  # TARGET METRICS - count, size, timing grouped by plan
-  # ==========================================================================
-
-  # Comprehensive target metrics grouped by tar_plan
-  targets::tar_target(
-    telemetry_target_metrics,
-    {
-      meta <- tryCatch(targets::tar_meta(), error = function(e) NULL)
-      if (is.null(meta) || nrow(meta) == 0) {
-        return(tibble::tibble(
-          plan = character(),
-          target = character(),
-          n_targets = integer(),
-          total_bytes = numeric(),
-          total_seconds = numeric()
-        ))
-      }
-
-      # Map targets to their source plan files
-      # Based on naming conventions: plan_* targets come from plan_*.R
-      plan_mapping <- list(
-        data_acquisition = c("buoy_data", "station_metadata", "erddap"),
-        quality_control = c("validated", "qc_"),
-        wave_analysis = c("analysis_data", "rogue_", "extreme_", "gev_", "gpd_",
-                          "return_", "stl_", "trend_", "gust_", "plot_"),
-        dashboard = c("dashboard_", "caption_"),
-        doc_examples = c("code_readme_", "code_parsed_", "src_", "readme_examples"),
-        dashboard_captions = c("caption_"),
-        telemetry = c("telemetry_", "table_telemetry_", "plot_telemetry_")
-      )
-
-      # Assign each target to a plan
-      assign_plan <- function(target_name) {
-        for (plan_name in names(plan_mapping)) {
-          patterns <- plan_mapping[[plan_name]]
-          for (pattern in patterns) {
-            if (grepl(pattern, target_name, ignore.case = TRUE)) {
-              return(plan_name)
-            }
-          }
-        }
-        return("other")
-      }
-
-      meta$plan <- sapply(meta$name, assign_plan)
-
-      # Calculate metrics per target
-      target_details <- meta |>
-        dplyr::transmute(
-          plan = plan,
-          target = name,
-          bytes = as.numeric(bytes),
-          seconds = as.numeric(seconds),
-          status = dplyr::case_when(
-            !is.na(error) ~ "error",
-            is.na(time) ~ "not_run",
-            TRUE ~ "completed"
-          )
-        )
-
-      # Group by plan with totals
-      plan_summary <- target_details |>
-        dplyr::group_by(plan) |>
-        dplyr::summarise(
-          n_targets = dplyr::n(),
-          completed = sum(status == "completed", na.rm = TRUE),
-          total_bytes = sum(bytes, na.rm = TRUE),
-          total_mb = round(sum(bytes, na.rm = TRUE) / 1024^2, 2),
-          total_seconds = round(sum(seconds, na.rm = TRUE), 1),
-          avg_seconds = round(mean(seconds, na.rm = TRUE), 2),
-          .groups = "drop"
-        ) |>
-        dplyr::arrange(dplyr::desc(n_targets))
-
-      # Add overall totals row
-      totals <- tibble::tibble(
-        plan = "TOTAL",
-        n_targets = sum(plan_summary$n_targets),
-        completed = sum(plan_summary$completed),
-        total_bytes = sum(plan_summary$total_bytes),
-        total_mb = round(sum(plan_summary$total_bytes) / 1024^2, 2),
-        total_seconds = round(sum(plan_summary$total_seconds), 1),
-        avg_seconds = round(mean(target_details$seconds, na.rm = TRUE), 2)
-      )
-
-      list(
-        by_plan = dplyr::bind_rows(totals, plan_summary),
-        by_target = target_details
-      )
-    }
-  ),
-
-  # Formatted table of target metrics by plan
-  targets::tar_target(
-    table_telemetry_target_metrics,
-    {
-      data <- telemetry_target_metrics$by_plan
-      if (is.null(data) || nrow(data) == 0) {
-        return(htmltools::p("No target metrics available"))
-      }
-
-      # Format with totals row highlighted
-      DT::datatable(
-        data,
-        caption = "Target Metrics by Plan (TOTAL row first)",
-        extensions = "Buttons",
-        options = list(
-          dom = "Bfrtip",
-          buttons = c("csv", "excel", "print"),
-          pageLength = 15,
-          scrollX = TRUE,
-          order = list()  # Preserve row order (totals first)
-        ),
-        rownames = FALSE,
-        class = "display compact"
-      ) |>
-        DT::formatStyle(
-          "plan",
-          target = "row",
-          backgroundColor = DT::styleEqual("TOTAL", "#e8f4f8")
-        )
-    }
-  ),
-
-  # ==========================================================================
   # FORMATTED TABLES FOR DISPLAY
   # ==========================================================================
 
@@ -809,7 +636,8 @@ plan_telemetry <- list(
         db_size_mb = telemetry_db_file_size$size_mb,
         total_observations = sum(telemetry_station_coverage$total_observations, na.rm = TRUE),
         stations_active = nrow(telemetry_station_coverage),
-        pipeline_status = telemetry_pipeline_status,
+        data_from = min(telemetry_station_coverage$earliest_observation),
+        data_to = max(telemetry_station_coverage$latest_observation),
         n_commits_30d = sum(telemetry_commit_frequency$n_commits, na.rm = TRUE)
       )
     }
@@ -1264,8 +1092,8 @@ plan_telemetry <- list(
       DT::datatable(
         data,
         caption = htmltools::tags$caption(
-          style = "caption-side: top; font-size: 0.9em; color: white;",
-          "Test Summary by Category \u2014 files, tests, expectations, and snapshot counts aggregated by test type. TOTAL row highlighted."
+          style = "caption-side: top; font-size: 0.9em;",
+          "Test Summary by Category \u2014 files, tests, expectations, and snapshot counts aggregated by test type. The TOTAL row is in bold."
         ),
         extensions = "Buttons",
         options = list(
@@ -1280,7 +1108,7 @@ plan_telemetry <- list(
         DT::formatStyle(
           "test_type",
           target = "row",
-          backgroundColor = DT::styleEqual("TOTAL", "#e8f4f8")
+          fontWeight = DT::styleEqual("TOTAL", "bold")
         )
     }
   ),
@@ -1321,7 +1149,7 @@ plan_telemetry <- list(
         ) |>
         create_telemetry_dt(
           caption = htmltools::tags$caption(
-            style = "caption-side: top; font-size: 0.9em; color: white;",
+            style = "caption-side: top; font-size: 0.9em;",
             "Weekly commit counts. ",
             "Columns: week start date, ISO week label, commit count, cumulative total. ",
             "Key: Shows development velocity over full project history. ",
@@ -1372,8 +1200,8 @@ plan_telemetry <- list(
     table_telemetry_github_activity,
     {
       ga <- telemetry_github_activity
-      if (!is.null(ga$error)) {
-        return(htmltools::p(paste("GitHub API error:", ga$error)))
+      if (!ga$ok) {
+        return(github_unavailable_note("The numbers of issues and pull requests", ga))
       }
 
       summary_df <- tibble::tibble(
@@ -1384,7 +1212,7 @@ plan_telemetry <- list(
       create_telemetry_dt(
         summary_df,
         caption = htmltools::tags$caption(
-          style = "caption-side: top; font-size: 0.9em; color: white;",
+          style = "caption-side: top; font-size: 0.9em;",
           "GitHub issues and pull requests summary. ",
           "Source: GitHub API via gh::gh(). ",
           "Fetched: ", format(ga$fetched_at, "%Y-%m-%d %H:%M UTC"), "."
@@ -1443,7 +1271,7 @@ plan_telemetry <- list(
     create_telemetry_dt(
       telemetry_codebase_metrics,
       caption = htmltools::tags$caption(
-        style = "caption-side: top; font-size: 0.9em; color: white;",
+        style = "caption-side: top; font-size: 0.9em;",
         "Codebase size and structure metrics. ",
         "LOC excludes blank lines and comments. ",
         "Exports counted from NAMESPACE file. ",
@@ -1453,90 +1281,23 @@ plan_telemetry <- list(
   ),
 
   # ==========================================================================
-  # TOP TARGETS BY SIZE AND TIME
-  # ==========================================================================
-
-  targets::tar_target(
-    table_telemetry_top_size,
-    {
-      data <- telemetry_target_metrics$by_target
-      if (is.null(data) || nrow(data) == 0) {
-        return(htmltools::p("No target metrics available"))
-      }
-      top <- data |>
-        dplyr::filter(!is.na(bytes)) |>
-        dplyr::arrange(dplyr::desc(bytes)) |>
-        utils::head(5) |>
-        dplyr::mutate(
-          size_mb = round(bytes / 1024^2, 2),
-          size_label = dplyr::case_when(
-            bytes >= 1024^2 ~ paste0(round(bytes / 1024^2, 1), " MB"),
-            bytes >= 1024 ~ paste0(round(bytes / 1024, 1), " KB"),
-            TRUE ~ paste0(bytes, " B")
-          )
-        ) |>
-        dplyr::select(plan, target, size_label, size_mb)
-
-      create_telemetry_dt(
-        top,
-        caption = htmltools::tags$caption(
-          style = "caption-side: top; font-size: 0.9em; color: white;",
-          "Top 5 targets by stored object size. ",
-          "Columns: plan source, target name, human-readable size, size in MB. ",
-          "Key: Largest targets dominate _targets/ storage. ",
-          "Source: targets::tar_meta()."
-        )
-      )
-    }
-  ),
-
-  targets::tar_target(
-    table_telemetry_top_time,
-    {
-      data <- telemetry_target_metrics$by_target
-      if (is.null(data) || nrow(data) == 0) {
-        return(htmltools::p("No target metrics available"))
-      }
-      top <- data |>
-        dplyr::filter(!is.na(seconds)) |>
-        dplyr::arrange(dplyr::desc(seconds)) |>
-        utils::head(5) |>
-        dplyr::mutate(
-          time_label = dplyr::case_when(
-            seconds >= 60 ~ paste0(round(seconds / 60, 1), " min"),
-            TRUE ~ paste0(round(seconds, 1), " sec")
-          )
-        ) |>
-        dplyr::select(plan, target, time_label, seconds)
-
-      create_telemetry_dt(
-        top,
-        caption = htmltools::tags$caption(
-          style = "caption-side: top; font-size: 0.9em; color: white;",
-          "Top 5 targets by computation time. ",
-          "Columns: plan source, target name, human-readable duration, seconds. ",
-          "Key: Slowest targets are optimization candidates. ",
-          "Source: targets::tar_meta()."
-        )
-      )
-    }
-  ),
-
-  # ==========================================================================
   # CI WORKFLOW RUNTIMES
   # ==========================================================================
 
   targets::tar_target(
     table_telemetry_ci_workflows,
     {
+      if (!telemetry_github_activity$ok) {
+        return(github_unavailable_note("The list of workflow runs", telemetry_github_activity))
+      }
       wf <- telemetry_github_activity$recent_workflows
-      if (is.null(wf) || nrow(wf) == 0) {
-        return(htmltools::p("No CI workflow data available"))
+      if (nrow(wf) == 0) {
+        return(htmltools::p("GitHub lists no workflow runs."))
       }
       create_telemetry_dt(
         wf,
         caption = htmltools::tags$caption(
-          style = "caption-side: top; font-size: 0.9em; color: white;",
+          style = "caption-side: top; font-size: 0.9em;",
           "Recent CI workflow runs (last 5). ",
           "Columns: workflow name, conclusion/status, created timestamp. ",
           "Source: GitHub Actions API."

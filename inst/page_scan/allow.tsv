@@ -1,0 +1,7 @@
+# Texts that look like a fault to scan_pages() and are not one. Tab-separated.
+# page and rule: exact. where and text: a piece of the text the scan reports ("*" is any, not both).
+# Every row needs a reason; the scan refuses the file otherwise.
+page	rule	where	text	reason
+articles/wave_analysis.html	missing_value	table row: Return Level N/A	N/A	glossary row: a return level comes from a fitted curve, so it has no source column
+articles/telemetry.html	error_text	Recent Git Commits	*	commit messages may quote the very faults they repair
+articles/telemetry.html	missing_value	Recent Git Commits	*	commit messages may quote the very faults they repair
