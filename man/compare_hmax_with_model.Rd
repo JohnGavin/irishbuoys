@@ -8,7 +8,8 @@ compare_hmax_with_model(
   data,
   periods = read_wave_record_periods(),
   coverage = 0.8,
-  min_readings = 100L
+  min_readings = 100L,
+  duration_s = ib_record_duration_s()
 )
 }
 \arguments{
@@ -21,6 +22,10 @@ compare_hmax_with_model(
 \item{coverage}{Share that the middle range should hold.}
 
 \item{min_readings}{With fewer readings the shares are \code{NA}.}
+
+\item{duration_s}{Length of one buoy record in seconds. The default is an
+assumption for the highest wave, see \code{\link[=ib_record_duration_s]{ib_record_duration_s()}}; a longer
+record makes the model expect higher waves.}
 }
 \value{
 Data frame, one row per station and type, then one per type for all
@@ -30,7 +35,7 @@ stations (\code{station_id} \code{"All"}): \code{station_id}, \code{record_type}
 \description{
 For every reading the model (\code{\link[=p_hmax_exceedance]{p_hmax_exceedance()}}, with the reading's own
 significant wave height, mean period and the length of one buoy record,
-\code{\link[=ib_record_duration_s]{ib_record_duration_s()}}) gives a middle range that should hold the highest
+\code{duration_s}) gives a middle range that should hold the highest
 wave in \code{coverage} of the cases, with equal shares below and above. This
 counts how often the measured highest wave was below, within and above it, by
 type of wave record (see \code{?wave_record_type}).

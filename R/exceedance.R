@@ -16,6 +16,13 @@ NULL
 #' The one named home for the length of an observed wave record: 17.5 minutes
 #' (1050 s), the lower bound the Marine Institute uses for the Irish Weather
 #' Buoy Network (see [explain_measurement_period()] in `R/wave_science.R`).
+#'
+#' Source: the comments of `WaveHeight` and `WavePeriod` in the
+#' \href{https://erddap.marine.ie/erddap/info/IWBNetwork/index.html}{ERDDAP description}
+#' of the dataset ("The sensor measures this for 17.5 minutes"). It gives no
+#' length for `Hmax`, and none for each type of wave record; using the same
+#' length there is an assumption.
+#'
 #' The number of waves in a record is `N = duration / mean period`.
 #'
 #' Callers that evaluate [p_hmax_exceedance()] on observed records pass this as

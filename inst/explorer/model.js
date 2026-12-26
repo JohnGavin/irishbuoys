@@ -50,9 +50,10 @@ var WaveModel = (function () {
     return pct.toFixed(0) + "%";
   }
 
-  // "about 1 in 40", to two figures; nothing when it is more likely than not.
+  // "about 1 in 40", to two figures; nothing from 10% up, where whole numbers are
+  // too coarse (40% is not "1 in 3") and the percentage is clear by itself.
   function oneIn(p) {
-    if (!(p > 1e-9) || p >= 0.5) return "";
+    if (!(p > 1e-9) || p >= 0.1) return "";
     return "about 1 in " + count(Number((1 / p).toPrecision(2)));
   }
 
@@ -74,7 +75,8 @@ var WaveModel = (function () {
     }
     return "In this sea about " + count(sea.dur / sea.tz) + " waves pass in " + duration(sea.dur) +
       ". The highest of them is most likely about " + likely.toFixed(1) + " m, " +
-      (likely / sea.hs).toFixed(1) + " times Hs. The chance that at least one wave is higher than " +
+      (likely / sea.hs).toFixed(1) + " times Hs. That is not a ceiling: the chance of a higher one is " +
+      chance(pHigher(likely, sea.hs, sea.tz, sea.dur, m)) + ". The chance that at least one wave is higher than " +
       sea.h.toFixed(1) + " m is " + odds(picked) + ". The chance of a rogue wave, one higher than " +
       limit.toFixed(1) + " m (" + m.rogue_ratio + " times Hs), is " + odds(rogue) + ".";
   }

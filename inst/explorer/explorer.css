@@ -14,6 +14,8 @@ body.dark-mode .wx .wx-hint { color: var(--wx-muted) !important; }
 .wx-slider input { width: 100%; height: 2rem; accent-color: var(--wx-one); cursor: pointer; }
 .wx-sentence { border-left: 4px solid var(--wx-one); padding: 0.4rem 0.8rem; font-size: 1.1rem; min-height: 5.5rem; }
 
+.wx-safety { border: 1px solid var(--wx-two); border-left-width: 4px; padding: 0.4rem 0.8rem; }
+
 .wx :focus-visible { outline: 3px solid var(--wx-two); outline-offset: 2px; }
 
 .wx-curve { height: 300px; }

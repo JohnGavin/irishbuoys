@@ -139,12 +139,24 @@ test_that("a buoy without any reading is on the map, and says so", {
   expect_match(explorer_html(d), "data-station=\"M6\"", fixed = TRUE)
 })
 
-test_that("readings that are not on the hour, repeated hours and no data are errors", {
+test_that("a reading that is not on the hour is dropped with a warning, wherever it is", {
   fix <- explorer_fixture()
   go <- function(x) wave_explorer_data(x, explorer_periods(), get_station_reference())
-  off <- fix
-  off$time[5] <- off$time[5] + 60
-  expect_error(go(off), "hour")
+  # an extra reading in the middle, and one that would be the newest of all
+  extra <- fix[c(5, nrow(fix)), ]
+  extra$time <- extra$time + 60
+  extra$wave_height <- 9
+  expect_warning(got <- go(rbind(fix, extra)), "2 readings .*not on the hour")
+  expect_equal(got, go(fix))
+  expect_no_warning(go(fix))
+  # nothing left is still an error
+  fix$time <- fix$time + 60
+  expect_error(suppressWarnings(go(fix)), "No readings")
+})
+
+test_that("repeated hours and no data are errors", {
+  fix <- explorer_fixture()
+  go <- function(x) wave_explorer_data(x, explorer_periods(), get_station_reference())
   expect_error(go(rbind(fix, fix[1, ])), "more than one")
   expect_error(go(fix[0, ]), "No readings")
 })
@@ -157,6 +169,66 @@ test_that("the recorded periods of each wave height are ranges of the data", {
   expect_equal(c(r$min[at3], r$max[at3], r$n[at3]), c(range(fix$wave_period[near]), sum(near)))
   expect_equal(r$n[r$hs == 0.5], 0L)
   expect_true(is.na(r$min[r$hs == 0.5]))
+})
+
+# Every sea in `data` must be on the sliders, to within half a step.
+unreachable <- function(data, sliders) {
+  sea <- data[!is.na(data$wave_height) & !is.na(data$wave_period), ]
+  half <- sliders$tz$step / 2
+  sum(sea$wave_period < sliders$tz$min - half | sea$wave_period > sliders$tz$max + half |
+        sea$wave_height > sliders$hs$max + half)
+}
+
+test_that("the sliders reach the longest and shortest period and the highest sea recorded", {
+  fix <- explorer_fixture()
+  rare <- fix[c(3, 7), ] # one reading each, far outside the others
+  rare$time <- min(fix$time) - 3600 * 1:2
+  rare$wave_period <- c(15.469, 2.695)
+  rare$wave_height <- c(11.6, 0.2)
+  fix <- rbind(fix, rare)
+  d <- wave_explorer_data(fix, explorer_periods(), get_station_reference())
+  expect_equal(c(d$sliders$tz$min, d$sliders$tz$max), c(2, 16))
+  expect_equal(d$sliders$hs$max, 12)
+  expect_equal(unreachable(fix, d$sliders), 0L)
+  # the lowest setting stands for every lower sea too
+  expect_equal(d$recorded_periods$min[1], 2.695)
+  # the check can go red: a slider that ends at 13 s
+  short <- d$sliders
+  short$tz$max <- 13
+  expect_equal(unreachable(fix, short), 1L)
+})
+
+test_that("in the committed record every sea can be set, and no recorded height is called unrecorded", {
+  path <- testthat::test_path("..", "..", "docs", "vignettes", "data", "buoy_data.parquet")
+  skip_if_not(file.exists(path), "source tree not available")
+  d <- mask_wave_faults(as.data.frame(arrow::read_parquet(path)))
+  hs_max <- ceiling(max(d$wave_height, na.rm = TRUE))
+  settings <- .wave_explorer_settings
+  r <- .recorded_periods(d, seq(settings$step, hs_max, settings$step), settings$step)
+  s <- .explorer_sliders(d, hs_max, r, settings)
+  expect_equal(unreachable(d, s), 0L)
+  expect_gt(sum(d$wave_period > 13, na.rm = TRUE), 0L) # the readings the slider used to miss
+  js <- explorer_engine(explorer_html())
+  js$assign("R", r)
+  js$assign("T", seq(s$tz$min, s$tz$max, s$tz$step))
+  settable <- js$get("R.map(function (r) { return T.some(function (t) { return /have recorded/.test(WaveModel.seaNote(r.hs, t, R)); }); })")
+  expect_equal(settable, r$n > 0)
+  expect_gt(sum(r$n > 0), 20)
+})
+
+# ---- how long is a record? ---------------------------------------------------
+
+test_that("the comparison is repeated for longer records, and a longer one lowers the readings", {
+  withr::local_seed(1)
+  d <- model_readings(4000)
+  at <- function(min) compare_hmax_with_model(d, one_type("newer"), duration_s = min * 60)[1, ]
+  expect_equal(compare_hmax_with_model(d, one_type("newer"))[1, ], at(ib_record_duration_s() / 60))
+  expect_gt(at(30)$below_pct, at(17.5)$below_pct + 5)
+  expect_lt(at(30)$above_pct, at(17.5)$above_pct)
+  expect_gt(at(60)$below_pct, at(30)$below_pct)
+  page <- explorer_fixture_data()$check_lengths
+  expect_equal(unique(page$record_s), c(ib_record_duration_s(), 1800, 3600))
+  expect_equal(unique(page$record_type), c("older", "newer"))
 })
 
 # ---- the pipeline ------------------------------------------------------------

@@ -70,3 +70,19 @@ explorer_engine <- function(html) {
   js$eval(paste0("var D = JSON.parse(", jsonlite::toJSON(explorer_script(html, "wx-data"), auto_unbox = TRUE), ");"))
   js
 }
+
+# Runs the page's own scripts on a stand-in for the browser's document, with or
+# without the chart library, then picks another buoy and other dates. Returns
+# the text and labels the reader would get.
+run_explorer_app <- function(html, library = TRUE) {
+  js <- explorer_engine(html)
+  js$assign("IDS", unique(regmatches(html, gregexpr("(?<= id=\")wx-[a-z0-9-]+", html, perl = TRUE))[[1]]))
+  js$assign("LIBRARY", library)
+  js$eval(paste(readLines(testthat::test_path("fixtures", "fake_document.js"), warn = FALSE), collapse = "\n"))
+  js$eval(explorer_script(html, "wx-app"))
+  read <- function(what) as.list(js$get(paste0("fake.", what, "()")))
+  out <- list(text = read("texts"), label = read("labels"), charts_made = js$get("fake.chartsMade"))
+  js$eval("fake.pick('M2'); fake.press('days');")
+  out$after <- list(about = js$get("fake.texts()['wx-about']"), window = js$get("fake.texts()['wx-window']"))
+  out
+}

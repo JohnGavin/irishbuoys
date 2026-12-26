@@ -102,6 +102,31 @@ wave_explorer_page <- function(data, files = vapply(.wave_explorer_files, wave_e
 
 # ---- 1. the calculator -------------------------------------------------------
 
+.page_minutes <- function(seconds) paste(seconds / 60, "minutes")
+.page_percent <- function(pct) ifelse(is.na(pct), "not known", sprintf("%.0f%%", pct))
+.page_link <- function(href, text) htmltools::tags$a(href = href, text)
+
+# Stands directly under the result: what it must not be used for, and which way
+# the buoys differ from it. The second part is said only when the data show it.
+.page_safety <- function(data) {
+  h <- htmltools::tags
+  newer <- data$check[data$check$station_id == "All" & data$check$record_type == "newer", ]
+  expected <- 100 * (1 - data$settings$coverage) / 2
+  higher <- nrow(newer) == 1L && isTRUE(newer$above_pct > expected)
+  h$p(
+    class = "wx-safety",
+    h$strong("Not for safety decisions."), " For warnings use ",
+    .page_link("https://www.met.ie/warnings", "Met \u00c9ireann"), ".",
+    if (higher) {
+      paste0(
+        " Real waves can be higher than this: in the newer type of buoy record the highest wave was above ",
+        "the calculator's middle range in ", .page_percent(newer$above_pct), " of the hours (",
+        .page_percent(expected), " expected)."
+      )
+    }
+  )
+}
+
 .page_calculator <- function(data) {
   h <- htmltools::tags
   s <- data$sliders
@@ -115,12 +140,14 @@ wave_explorer_page <- function(data, files = vapply(.wave_explorer_files, wave_e
       slider("wx-tz", "Mean wave period",
              "The average time from one wave to the next.", s$tz),
       .page_slider("wx-dur", "Time spent in that sea",
-                   "The shortest choice is the length of one buoy record.",
+                   paste0("The shortest choice, ", .page_minutes(data$model$record_s),
+                          ", is the assumed length of one buoy record."),
                    0, length(data$durations_s) - 1L, 1, data$default_duration),
       slider("wx-h", "A height you choose",
              "How likely is at least one wave higher than this?", s$height)
     ),
     h$p(id = "wx-sentence", class = "wx-sentence", `aria-live` = "polite"),
+    .page_safety(data),
     h$p(id = "wx-sea-note", class = "wx-hint"),
     .page_figure(
       "wx-curve", "Curve of the chance that at least one wave is higher than a given height. It is drawn by the page's script.",
@@ -133,7 +160,8 @@ wave_explorer_page <- function(data, files = vapply(.wave_explorer_files, wave_e
     ),
     .page_table(
       h$caption(paste0(
-        "One buoy record of ", data$model$record_s / 60, " minutes in this sea. The middle value of the ",
+        "One buoy record in this sea, assumed to last ", .page_minutes(data$model$record_s),
+        ". The middle value of the ",
         "highest wave: half of the records are higher, half are lower."
       )),
       h$thead(h$tr(h$th(scope = "col", "Source"), h$th(scope = "col", "Middle value of the highest wave"))),
@@ -150,11 +178,10 @@ wave_explorer_page <- function(data, files = vapply(.wave_explorer_files, wave_e
   h <- htmltools::tags
   m <- data$model
   ratio <- function(x) if (is.na(x)) "not known" else sprintf("%.2f", x)
-  link <- function(href, text) h$a(href = href, text)
+  link <- .page_link
   h$div(
     class = "wx wx-limits",
-    h$p(h$strong("Not for safety decisions."), " For warnings use ",
-        link("https://www.met.ie/warnings", "Met \u00c9ireann"), ". What the calculator leaves out:"),
+    h$p("What the calculator leaves out:"),
     h$ul(
       h$li(h$strong("A steady sea."), " The wave height and period are taken as unchanged for the ",
            "whole time. In a storm that is still growing the highest wave can be higher."),
@@ -168,6 +195,11 @@ wave_explorer_page <- function(data, files = vapply(.wave_explorer_files, wave_e
            ratio(data$ratios$newer), " in the newer (readings with Hs of at least ", m$rogue_min_hs,
            " m). Which is closer to the real sea is not known. ",
            link(paste0("wave_analysis.html#", .wave_record_anchor), "More about the two types"), "."),
+      h$li(h$strong("The length of a buoy record."), " The data provider ",
+           link("https://erddap.marine.ie/erddap/info/IWBNetwork/index.html", "states"), " ",
+           .page_minutes(m$record_s), " for the wave height and period. It states no length for the highest ",
+           "wave, and none for each type of record: we assume the same there. ",
+           link("#check", "What a longer record would change"), "."),
       h$li(h$strong("Rogue waves in a low sea."), " The counts on this site include a rogue wave only when ",
            "Hs is at least ", m$rogue_min_hs, " m. The calculator gives the chance for any Hs.")
     )
@@ -309,10 +341,38 @@ wave_explorer_page <- function(data, files = vapply(.wave_explorer_files, wave_e
         "Hours in which the measured highest wave was lower than, inside or higher than the model's middle ",
         "range, by type of wave record. Used: hours with Hs of at least ", data$model$rogue_min_hs,
         " m; suspected sensor faults and hours of an unclear type are left out. The model is given each hour's own ",
-        "Hs and mean period and a record of ", data$model$record_s / 60, " minutes."
+        "Hs and mean period and a record assumed to last ", .page_minutes(data$model$record_s), "."
       )
     ),
-    h$p(id = "wx-check-text", `aria-live` = "polite")
+    h$p(id = "wx-check-text", `aria-live` = "polite"),
+    .page_lengths(data$check_lengths, inside)
+  )
+}
+
+# The same comparison for longer records, all buoys together.
+.page_lengths <- function(x, inside) {
+  h <- htmltools::tags
+  lengths <- unique(x$record_s)
+  cell <- function(s, type) {
+    r <- x[x$record_s == s & x$record_type == type, ]
+    h$td(if (is.na(r$within_pct)) "not known" else {
+      paste(.page_percent(c(r$below_pct, r$within_pct, r$above_pct)), collapse = " / ")
+    })
+  }
+  tail <- 100 * (1 - inside) / 2
+  .page_table(
+    h$caption(paste0(
+      "If a buoy record were longer than the assumed ", .page_minutes(lengths[1]), ": share of hours in which the ",
+      "highest wave was lower than / inside / higher than the range, all buoys. Expected: ",
+      paste(.page_percent(c(tail, 100 * inside, tail)), collapse = " / "),
+      ". In a longer record the model expects higher waves, so the measured ones move to the lower side."
+    )),
+    h$thead(h$tr(lapply(
+      c("Length of a record", "Older type", "Newer type"), function(t) h$th(scope = "col", t)
+    ))),
+    h$tbody(lapply(lengths, function(s) {
+      h$tr(h$th(scope = "row", paste0(.page_minutes(s), if (s == lengths[1]) " (assumed)")), cell(s, "older"), cell(s, "newer"))
+    }))
   )
 }
 

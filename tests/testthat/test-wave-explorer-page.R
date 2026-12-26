@@ -62,7 +62,9 @@ test_that("chances are worded without false precision", {
   expect_equal(say(0.99999), "more than 99.9%")
   # not js$call(): it would round the number on its way in
   one_in <- function(p) js$get(sprintf("WaveModel.oneIn(%.17g)", p))
-  expect_equal(one_in(0.2), "about 1 in 5")
+  # at 10% and above the percentage is clear, and "1 in 3" for 40% would be wrong
+  expect_equal(vapply(c(0.45, 0.4, 0.2, 0.1), one_in, ""), rep("", 4))
+  expect_equal(one_in(0.099), "about 1 in 10")
   expect_equal(one_in(1 / 12345), "about 1 in 12,000")
   expect_equal(one_in(0.7), "")
   expect_equal(one_in(0), "")
@@ -73,6 +75,10 @@ test_that("the sentence says what the sliders say", {
   txt <- js$get("WaveModel.describe({hs: 5, tz: 7, dur: 3600, h: 8}, D.model)")
   p8 <- p_hmax_exceedance(8, 5, 7, 3600)
   p10 <- p_hmax_exceedance(5 * rogue_wave_rule()$ratio, 5, 7, 3600)
+  above <- p_hmax_exceedance(most_likely_hmax(5, 7, 3600), 5, 7, 3600)
+  expect_match(txt, paste0(
+    "That is not a ceiling: the chance of a higher one is ", js$call("WaveModel.chance", above), "."
+  ), fixed = TRUE)
   expect_match(txt, "about 514 waves pass in 1 hour", fixed = TRUE)
   expect_match(txt, sprintf("most likely about %.1f m", most_likely_hmax(5, 7, 3600)), fixed = TRUE)
   expect_match(txt, paste0("higher than 8.0 m is ", js$call("WaveModel.chance", p8)), fixed = TRUE)
@@ -108,6 +114,31 @@ test_that("both scripts of the page parse, and end no script tag early", {
   expect_false(js$validate("function ( {"))
   expect_false(grepl("<script|<!--", explorer_script(html, "wx-app")))
   expect_false(grepl("</", explorer_script(html, "wx-data"), fixed = TRUE))
+})
+
+# ---- without the chart library ------------------------------------------------
+
+test_that("without the chart library the rest works, and a message stands where the charts would be", {
+  d <- jsonlite::fromJSON(explorer_script(html, "wx-data"))
+  with <- run_explorer_app(html, library = TRUE)
+  without <- run_explorer_app(html, library = FALSE)
+  expect_equal(with$charts_made, 2L)
+  expect_equal(without$charts_made, 0L)
+  for (id in c("wx-waves", "wx-winds")) {
+    expect_match(without$text[[id]], "chart could not be drawn", fixed = TRUE)
+    expect_match(without$label[[id]], "chart could not be drawn", fixed = TRUE)
+    expect_no_match(with$text[[id]], "could not be drawn", fixed = TRUE)
+  }
+  # everything else says the same as with the library
+  for (id in c("wx-sentence", "wx-sea-note", "wx-mid-model", "wx-about", "wx-summary", "wx-check")) {
+    expect_gt(nchar(without$text[[id]]), 3)
+    expect_equal(without$text[[id]], with$text[[id]], info = id)
+  }
+  # and the controls still answer: another buoy, other dates
+  expect_match(without$after$about, "^M2")
+  expect_false(identical(without$after$window, without$text[["wx-window"]]))
+  expect_no_match(without$text[["wx-window"]], "strip under the wind chart", fixed = TRUE)
+  expect_match(with$text[["wx-window"]], "strip under the wind chart", fixed = TRUE)
 })
 
 # ---- markup ------------------------------------------------------------------
@@ -174,8 +205,44 @@ test_that("the limits of the calculator are on the page, with the medians of bot
   expect_match(html, sprintf("%.2f", d$ratios$older), fixed = TRUE)
   expect_match(html, sprintf("%.2f", d$ratios$newer), fixed = TRUE)
   expect_match(html, "steady", fixed = TRUE)
-  expect_match(html, "not for safety decisions", ignore.case = TRUE)
+  # directly after the result, before the chart
+  after <- sub(".*id=\"wx-sentence\"", "", explorer_html(d))
+  before_chart <- sub("id=\"wx-curve\".*", "", after)
+  expect_match(before_chart, "Not for safety decisions", fixed = TRUE)
+  expect_match(before_chart, "met.ie/warnings", fixed = TRUE)
   expect_match(html, "Data to 30 June 2024, 12:00 UTC", fixed = TRUE)
+})
+
+test_that("the page says how often the newer records run higher than the model, from the data", {
+  d <- explorer_fixture_data()
+  all_newer <- which(d$check$station_id == "All" & d$check$record_type == "newer")
+  d$check[all_newer, c("below_pct", "within_pct", "above_pct")] <- c(1, 71.6, 27.4)
+  high <- as.character(wave_explorer_page(d)$calculator)
+  expect_match(high, "in 27% of the hours (10% expected)", fixed = TRUE)
+  # not said when it is not so, or not known
+  d$check$above_pct[all_newer] <- 9
+  expect_no_match(as.character(wave_explorer_page(d)$calculator), "expected)", fixed = TRUE)
+  d$check$above_pct[all_newer] <- NA
+  expect_no_match(as.character(wave_explorer_page(d)$calculator), "expected)", fixed = TRUE)
+})
+
+test_that("the record length is called an assumption at each mention, with its source and its effect", {
+  d <- explorer_fixture_data()
+  page <- wave_explorer_page(d)
+  text <- gsub("<[^>]+>", "", paste(page$calculator, page$limits, page$check))
+  length_text <- paste(ib_record_duration_s() / 60, "minutes")
+  said <- gregexpr(length_text, text, fixed = TRUE)[[1]]
+  expect_gte(length(said), 4L)
+  near <- substring(text, pmax(said - 60, 1), said + 170)
+  expect_true(all(grepl("assume", near)))
+  expect_match(as.character(page$limits), "erddap.marine.ie/erddap/info/IWBNetwork", fixed = TRUE)
+  # the table of longer records: one row per length, shares from the data
+  d$check_lengths$below_pct <- c(18.9, 1, 40.6, 5.2, 66.3, 21.6)
+  d$check_lengths$above_pct <- c(5.1, 23.2, 2.8, 14.6, 1.3, 7.8)
+  d$check_lengths$within_pct <- 100 - d$check_lengths$below_pct - d$check_lengths$above_pct
+  rows <- gsub("<[^>]+>", " ", as.character(wave_explorer_page(d)$check))
+  expect_match(rows, "30 minutes\\s+41% / 57% / 3%\\s+5% / 80% / 15%")
+  expect_match(rows, "60 minutes\\s+66% / 32% / 1%\\s+22% / 71% / 8%")
 })
 
 # ---- the source page and its route to the site --------------------------------

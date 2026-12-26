@@ -175,7 +175,16 @@
     };
   }
 
+  // Without the chart library the table and all controls still work.
+  var NO_CHART = "The chart could not be drawn, because its library did not load. The table below has the highest and last values.";
+  function hasLibrary() { return typeof Dygraph !== "undefined"; }
+
   function chart(id, keys, slider) {
+    if (!hasLibrary()) {
+      make("div", { "class": "wx-empty" }, el(id), NO_CHART);
+      el(id).setAttribute("aria-label", NO_CHART);
+      return;
+    }
     var box = el(id), inner = make("div", { style: "width:100%;height:100%" }, box);
     var tip = make("div", { "class": "wx-tip", hidden: "" }, box);
     var empty = make("div", { "class": "wx-empty", hidden: "" }, box);
@@ -246,7 +255,8 @@
     var from = Math.max(Math.ceil((range[0] - first) / HOUR - 1e-6), 0);
     var to = Math.min(Math.floor((range[1] - first) / HOUR + 1e-6), D.series.n - 1);
     var dates = day(range[0]) + " to " + day(range[1]);
-    el("wx-window").textContent = "Showing " + dates + ". Move the ends of the strip under the wind chart to change the dates, or use the buttons.";
+    el("wx-window").textContent = "Showing " + dates + ". " + (hasLibrary() ?
+      "Move the ends of the strip under the wind chart to change the dates, or use the buttons." : "Use the buttons to change the dates.");
     el("wx-summary-caption").textContent = station + ", " + dates;
     var body = el("wx-summary"), sums = {};
     body.textContent = "";

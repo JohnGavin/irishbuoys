@@ -18,6 +18,8 @@ NULL
   default_months = 3, # what the range slider shows at first
   # Time in the same sea (s), after the length of one buoy record.
   durations_s = c(30, 45, 60, 90, 120, 150, 180) * 60,
+  # Longer records (s) for which the comparison with the buoys is repeated.
+  check_lengths_s = c(30, 60) * 60,
   default_duration_s = 3600,
   default_hs = 5,
   default_height = 8,
@@ -80,7 +82,7 @@ most_likely_hmax <- function(hs, tz, duration_s = 3600,
 #' @description
 #' For every reading the model ([p_hmax_exceedance()], with the reading's own
 #' significant wave height, mean period and the length of one buoy record,
-#' [ib_record_duration_s()]) gives a middle range that should hold the highest
+#' `duration_s`) gives a middle range that should hold the highest
 #' wave in `coverage` of the cases, with equal shares below and above. This
 #' counts how often the measured highest wave was below, within and above it, by
 #' type of wave record (see `?wave_record_type`).
@@ -94,6 +96,9 @@ most_likely_hmax <- function(hs, tz, duration_s = 3600,
 #' @param periods Table from [read_wave_record_periods()].
 #' @param coverage Share that the middle range should hold.
 #' @param min_readings With fewer readings the shares are `NA`.
+#' @param duration_s Length of one buoy record in seconds. The default is an
+#'   assumption for the highest wave, see [ib_record_duration_s()]; a longer
+#'   record makes the model expect higher waves.
 #' @return Data frame, one row per station and type, then one per type for all
 #'   stations (`station_id` `"All"`): `station_id`, `record_type`, `n`,
 #'   `below_pct`, `within_pct`, `above_pct`.
@@ -106,12 +111,13 @@ most_likely_hmax <- function(hs, tz, duration_s = 3600,
 #' )
 #' compare_hmax_with_model(d, min_readings = 1)
 compare_hmax_with_model <- function(data, periods = read_wave_record_periods(),
-                                    coverage = 0.8, min_readings = 100L) {
+                                    coverage = 0.8, min_readings = 100L,
+                                    duration_s = ib_record_duration_s()) {
   .check_record_columns(data, c("station_id", "time", "wave_height", "hmax", "wave_period"))
   use <- !is.na(data$wave_period) & data$wave_period > 0
   data <- .rated_readings(data[use, , drop = FALSE], periods)
   data <- data[data$wave_record_type != "unclear", , drop = FALSE]
-  p <- p_hmax_exceedance(data$hmax, data$wave_height, data$wave_period, ib_record_duration_s())
+  p <- p_hmax_exceedance(data$hmax, data$wave_height, data$wave_period, duration_s)
   tail <- (1 - coverage) / 2
   rated <- data.frame(
     station_id = as.character(data$station_id),
@@ -154,11 +160,12 @@ compare_hmax_with_model <- function(data, periods = read_wave_record_periods(),
 wave_explorer_data <- function(data, periods, stations,
                                ratios = record_type_ratios(data, periods),
                                settings = .wave_explorer_settings) {
+  data <- .on_the_hour(data)
   if (nrow(data) == 0L) {
     cli::cli_abort(c("x" = "No readings to show on the page."))
   }
   hs_max <- ceiling(max(data$wave_height, na.rm = TRUE))
-  sliders <- .explorer_sliders(data, hs_max, settings)
+  recorded <- .recorded_periods(data, seq(settings$step, hs_max, settings$step), settings$step)
   list(
     settings = c(
       settings[c("history_days", "default_months")],
@@ -171,29 +178,53 @@ wave_explorer_data <- function(data, periods, stations,
     )),
     durations_s = c(ib_record_duration_s(), settings$durations_s),
     default_duration = match(settings$default_duration_s, c(ib_record_duration_s(), settings$durations_s)) - 1L,
-    sliders = sliders,
-    recorded_periods = .recorded_periods(data, seq(sliders$hs$min, sliders$hs$max, settings$step), settings$step),
+    sliders = .explorer_sliders(data, hs_max, recorded, settings),
+    recorded_periods = recorded,
     ratios = list(older = .type_ratio(ratios, "older"), newer = .type_ratio(ratios, "newer")),
     stations = .explorer_stations(data, stations, settings$history_days),
     series = .explorer_series(data, stations$station_id, settings$history_days),
-    check = compare_hmax_with_model(data, periods)
+    check = compare_hmax_with_model(data, periods),
+    check_lengths = .check_lengths(data, periods, c(ib_record_duration_s(), settings$check_lengths_s))
   )
+}
+
+# The series has one slot per hour. A reading at another minute is dropped, and
+# said so: one odd time stamp must not stop the whole pipeline.
+.on_the_hour <- function(data) {
+  keep <- (as.numeric(data$time) %% 3600 == 0) %in% TRUE
+  if (!all(keep)) {
+    cli::cli_warn(c(
+      "!" = "{sum(!keep)} reading{?s} {?is/are} not on the hour and left out of the page \"Explore the Waves\".",
+      "i" = "Station{?s}: {unique(data$station_id[!keep])}."
+    ))
+  }
+  data[keep, , drop = FALSE]
+}
+
+# The comparison for all buoys together, one row per record length and type.
+.check_lengths <- function(data, periods, lengths_s) {
+  one <- function(s) {
+    out <- compare_hmax_with_model(data, periods, duration_s = s)
+    out <- out[out$station_id == "All", ]
+    data.frame(record_s = s, record_type = c("older", "newer")) |>
+      dplyr::left_join(out[setdiff(names(out), "station_id")], by = "record_type")
+  }
+  dplyr::bind_rows(lapply(lengths_s, one))
 }
 
 .type_ratio <- function(ratios, type) {
   if (type %in% names(ratios)) round(ratios[[type]], 2) else NA_real_
 }
 
-# Limits of the sliders: what the buoys have recorded, rounded outwards. The
-# period leaves out one reading in a thousand at each end.
-.explorer_sliders <- function(data, hs_max, settings) {
+# Limits of the sliders: what the buoys have recorded, rounded outwards, so that
+# every recorded sea can be set. `recorded` comes from .recorded_periods().
+.explorer_sliders <- function(data, hs_max, recorded, settings) {
   step <- settings$step
   sea <- !is.na(data$wave_height) & data$wave_height >= step & !is.na(data$wave_period)
-  tz <- stats::quantile(data$wave_period[sea], c(0.001, 0.999), names = FALSE)
   near <- sea & abs(data$wave_height - settings$default_hs) <= step
   usual <- stats::median(data$wave_period[if (any(near)) near else sea])
-  tz_min <- floor(tz[1])
-  tz_max <- ceiling(tz[2])
+  tz_min <- floor(min(recorded$min, na.rm = TRUE))
+  tz_max <- ceiling(max(recorded$max, na.rm = TRUE))
   slider <- function(min, max, value) list(min = min, max = max, step = step, value = value)
   list(
     hs = slider(step, hs_max, min(settings$default_hs, hs_max)),
@@ -203,12 +234,13 @@ wave_explorer_data <- function(data, periods, stations,
 }
 
 # Shortest and longest mean period recorded with each wave height of the slider.
+# The lowest setting also stands for every lower sea.
 .recorded_periods <- function(data, hs_values, step) {
   ok <- !is.na(data$wave_height) & !is.na(data$wave_period) & data$wave_period > 0
   hs <- data$wave_height[ok]
   tz <- data$wave_period[ok]
   rows <- lapply(hs_values, function(h) {
-    near <- tz[abs(hs - h) <= step / 2]
+    near <- tz[hs <= h + step / 2 & (hs >= h - step / 2 | h == min(hs_values))]
     none <- length(near) == 0L
     data.frame(
       hs = h, min = if (none) NA_real_ else min(near), max = if (none) NA_real_ else max(near),
@@ -240,19 +272,14 @@ wave_explorer_data <- function(data, periods, stations,
   )
 }
 
-# Hourly values on one common grid; an hour without a reading is NA.
+# Hourly values on one common grid; an hour without a reading is NA. Every time
+# is on the hour (.on_the_hour()).
 .explorer_series <- function(data, ids, days) {
   end <- as.numeric(max(data$time))
   data <- data[data$time >= .window_start(data, days), , drop = FALSE]
   start <- min(as.numeric(data$time))
   n <- as.integer((end - start) / 3600) + 1L
   slot <- (as.numeric(data$time) - start) / 3600 + 1
-  if (any(slot != round(slot))) {
-    cli::cli_abort(c(
-      "x" = "Readings must be a whole number of hours apart.",
-      "i" = "{sum(slot != round(slot))} reading{?s} do not fall on the hour."
-    ))
-  }
   one_station <- function(id) {
     mine <- which(data$station_id == id)
     if (anyDuplicated(slot[mine])) {
