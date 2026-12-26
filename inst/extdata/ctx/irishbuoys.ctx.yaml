@@ -1277,6 +1277,82 @@ arguments:
 returns: List with database statistics
 ---
 kind: function
+name: derive_wave_record_periods
+exported: true
+signature: derive_wave_record_periods(data)
+arguments:
+  data: Data frame with station_id, time (POSIXct), wave_height, tp and sprtp.
+returns: 'Data frame, one row per period in time order within a station: station_id, start and end (first and last reading, UTC; end is NA for the last period, which is open), record_type, n_informative (informative readings) and pct_between (how many of them, in percent, are at an in-between peak period).'
+---
+kind: function
+name: read_wave_record_periods
+exported: true
+signature: read_wave_record_periods(path = wave_record_file("wave_record_periods.csv"))
+arguments:
+  path: CSV file; by default the one shipped with the package.
+returns: Data frame as from \link[=derive_wave_record_periods]{derive_wave_record_periods()}.
+---
+kind: function
+name: label_wave_record_type
+exported: true
+signature: label_wave_record_type(data, periods = read_wave_record_periods())
+arguments:
+  data: Data frame with station_id and time (POSIXct).
+  periods: Table from \link[=read_wave_record_periods]{read_wave_record_periods()}.
+returns: 'data with the column wave_record_type added: "older", "newer" or "unclear".'
+---
+kind: function
+name: check_wave_record_type
+exported: true
+signature: check_wave_record_type(data, periods = read_wave_record_periods())
+arguments:
+  data: Data frame with station_id, time, tp and sprtp.
+  periods: Table from \link[=read_wave_record_periods]{read_wave_record_periods()}.
+returns: 'Data frame, one row per station: station_id, latest (newest reading), n_informative, labelled, observed (NA when there are too few informative readings) and status: "agrees", "differs" or "cannot tell".'
+---
+kind: function
+name: rogue_by_record_type
+exported: true
+signature: rogue_by_record_type(data, periods = read_wave_record_periods())
+arguments:
+  data: Data frame with station_id, time, wave_height and hmax, suspect readings masked (\link[=mask_wave_faults]{mask_wave_faults()}) or marked in wave_fault.
+  periods: Table from \link[=read_wave_record_periods]{read_wave_record_periods()}.
+returns: 'Data frame, one row per station and type, then one row per type for all stations (station_id "All"): station_id, record_type, eligible_hours (readings with an Hmax and Hs at or above the rule''s lower limit), rogue_waves and rogue_pct (rogue waves per 100 eligible hours).'
+---
+kind: function
+name: record_ratio_by_quarter
+exported: true
+signature: record_ratio_by_quarter(data, periods = read_wave_record_periods(),min_readings = 24L)
+arguments:
+  data: Data frame with station_id, time, wave_height and hmax, suspect readings masked (\link[=mask_wave_faults]{mask_wave_faults()}) or marked in wave_fault.
+  min_readings: A quarter with fewer readings of one type is left out.
+  periods: Table from \link[=read_wave_record_periods]{read_wave_record_periods()}.
+returns: Data frame with station_id, quarter (its first day), record_type, n and ratio (median of Hmax / Hs).
+---
+kind: function
+name: read_wave_record_pairs
+exported: true
+signature: read_wave_record_pairs(path = wave_record_file("wave_record_pairs.csv"))
+arguments:
+  pairs: Data frame from read_wave_record_pairs().
+  path: CSV file; by default the one shipped with the package.
+returns: 'read_wave_record_pairs(): data frame with two rows per hour (record_type "older" and "newer").'
+---
+kind: function
+name: summarise_wave_record_pairs
+exported: true
+signature: summarise_wave_record_pairs(pairs)
+---
+kind: function
+name: create_plot_record_ratio
+exported: true
+signature: create_plot_record_ratio(ratios, palette = ib_default_palette())
+arguments:
+  palette: Name of a palette preset, see \link[=ib_palette_names]{ib_palette_names()}.
+  ratios: Data frame from \link[=record_ratio_by_quarter]{record_ratio_by_quarter()}.
+returns: plotly object, or NULL when there is nothing to draw.
+---
+kind: function
 name: fit_gev_annual_maxima
 exported: true
 signature: fit_gev_annual_maxima(data,variable = "wave_height",time_col = "time",min_years = 5)
