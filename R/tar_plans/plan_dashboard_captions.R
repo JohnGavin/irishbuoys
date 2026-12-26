@@ -26,7 +26,7 @@ plan_dashboard_captions <- list(
         "Max Wave (m): largest individual wave per 17.5-min hourly measurement. ",
         "Signif Wave (m): mean of top 1/3 of waves per 17.5-min measurement. ",
         "See [Measurement Window](#reference-measurement-window). ",
-        "Max Wave / Signif Wave > 2.0 indicates rogue wave conditions."
+        "Rogue wave: {rogue_wave_rule_text()}."
       )
     }
   ),
@@ -139,7 +139,7 @@ plan_dashboard_captions <- list(
           "'in_top_third' marks the highest {n_top_third} waves. ",
           "Signif Wave = mean(top 1/3) = {signif_wave} m. ",
           "Max Wave = tallest single wave = {max_wave} m. ",
-          "Ratio = {ratio} (normal range 1.5-1.9; >2.0 = rogue wave). ",
+          "Ratio = {ratio}. ",
           "See [Ratios](#reference-ratios)."
         )
       )

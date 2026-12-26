@@ -374,6 +374,34 @@ annual_trend_note <- function(trend) {
   text
 }
 
+#' Say Which Years Rest on Few Stations
+#'
+#' @param trend List with the fields of [calculate_annual_trends()].
+#' @param max_stations A year with at most this many stations is named.
+#' @return A sentence, or `""` when no year is that thin.
+#' @noRd
+thin_years_note <- function(trend, max_stations = 2L) {
+  thin <- trend$year_effects[trend$year_effects$n_stations <= max_stations, ]
+  if (nrow(thin) == 0L) {
+    return("")
+  }
+  words <- c("one station", "two stations", "three stations", "four stations")
+  parts <- paste(thin$year, "rests on", words[thin$n_stations])
+  if (length(parts) > 1L) {
+    parts[-1] <- sub(" rests on ", " on ", parts[-1], fixed = TRUE)
+    parts <- paste(paste(parts[-length(parts)], collapse = ", "), "and", parts[length(parts)])
+  }
+  paste0(
+    "For ", gsub("_", " ", trend$variable), ", ", parts,
+    " with a whole year of readings, so ",
+    if (nrow(thin) == 1L) "that year says" else "those years say",
+    " more about ", if (all(thin$n_stations == 1L)) "that station" else "those stations",
+    " than about the network, yet ",
+    if (nrow(thin) == 1L) "it counts" else "they count",
+    " as much as the other years in the fitted line."
+  )
+}
+
 #' Calculate Annual Trends
 #'
 #' @description

@@ -26,7 +26,9 @@ plan_dashboard <- list(
         dplyr::select(
           "station_id", "time", "wave_height", "hmax", "wave_period",
           "wind_speed", "gust", "wind_direction", "atmospheric_pressure",
-          "air_temperature", "sea_temperature"
+          "air_temperature", "sea_temperature",
+          # for the stuck-record test of flag_wave_faults()
+          "tp", "mean_wave_direction", "thtp", "sprtp"
         ) |>
         dplyr::arrange(.data$station_id, .data$time) |>
         dplyr::collect()
@@ -34,10 +36,10 @@ plan_dashboard <- list(
       # Convert time
       data$time <- as.POSIXct(data$time, tz = "UTC")
 
-      # Hmax of rows in sensor-fault episodes is set to NA (raw value in
-      # hmax_raw, flag in wave_fault): records, rogue tables and Hmax plots
-      # leave them out and the dashboard says how many. No row is removed.
-      data <- mask_faulty_hmax(data)
+      # Hmax of rows in sensor-fault episodes, and Hs of stuck records, are set
+      # to NA (raw values in hmax_raw and wave_height_raw): records, tables and
+      # plots leave them out and the dashboard says how many. No row is removed.
+      data <- mask_wave_faults(data)
 
       cli::cli_alert_success("Prepared {nrow(data)} records for dashboard")
       data
