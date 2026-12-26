@@ -286,7 +286,14 @@ ui <- navbarPage(
             tags$li(tags$b("1"), " = Good quality data (passed QC checks)"),
             tags$li(tags$b("9"), " = Missing data (sensor offline or invalid)")
           ),
-          p("Current dataset excludes missing data (QC flag = 9).")
+          p("Current dataset excludes missing data (QC flag = 9)."),
+          h4("Suspected Sensor Faults"),
+          checkboxInput(
+            "show_faults",
+            "Show wave readings marked as suspected sensor faults",
+            value = FALSE
+          ),
+          verbatimTextOutput("fault_summary")
         ),
         column(6,
           h4("QC Flag Distribution"),
@@ -319,7 +326,7 @@ ui <- navbarPage(
           tags$tr(
             tags$td(tags$b("hmax")),
             tags$td("meters"),
-            tags$td("Maximum individual wave height recorded during the 17.5 minute measurement window. Typically 1.5-2x the significant wave height. Values >20m indicate extreme storm conditions.")
+            tags$td("Maximum individual wave height recorded during the 17.5 minute measurement window.")
           ),
           tags$tr(
             tags$td(tags$b("wave_period")),
@@ -349,7 +356,7 @@ ui <- navbarPage(
           tags$tr(
             tags$td(tags$b("gust")),
             tags$td("knots"),
-            tags$td("Maximum wind speed measured over any 3-second window during the hour. Typically 1.3-1.5x the mean wind speed.")
+            tags$td("Maximum wind speed measured over any 3-second window during the hour.")
           ),
           tags$tr(
             tags$td(tags$b("wind_direction")),
@@ -369,7 +376,7 @@ ui <- navbarPage(
           tags$tr(
             tags$td(tags$b("atmospheric_pressure")),
             tags$td("hPa (mbar)"),
-            tags$td("Barometric pressure. Normal range 970-1030 hPa. Low pressure (<1000) often associated with storms.")
+            tags$td("Barometric pressure. Low pressure is often associated with storms.")
           ),
           tags$tr(
             tags$td(tags$b("air_temperature")),
@@ -379,17 +386,17 @@ ui <- navbarPage(
           tags$tr(
             tags$td(tags$b("sea_temperature")),
             tags$td("degrees C"),
-            tags$td("Sea surface temperature. Irish Atlantic waters typically 7-17C seasonally.")
+            tags$td("Sea surface temperature.")
           )
         )
       ),
 
       h4("Expected Correlations (Real Data Validation)"),
       tags$ul(
-        tags$li(tags$b("Wind-Wave:"), " Positive correlation (r ~ 0.3-0.5). Higher winds generate larger waves."),
-        tags$li(tags$b("Signif Wave-Max Wave:"), " Strong positive (r > 0.9). Max Wave is derived from same wave record."),
+        tags$li(tags$b("Wind-Wave:"), " Positive correlation. Higher winds generate larger waves."),
+        tags$li(tags$b("Signif Wave-Max Wave:"), " Strong positive. Max Wave is derived from same wave record."),
         tags$li(tags$b("Pressure-Wind:"), " Negative correlation. Low pressure systems bring high winds."),
-        tags$li(tags$b("Gust-Wind:"), " Strong positive (r > 0.9). Gusts are peak values from same period.")
+        tags$li(tags$b("Gust-Wind:"), " Strong positive. Gusts are peak values from same period.")
       ),
       p(tags$em("If correlations appear near zero, the dashboard may be showing fallback sample data instead of real ERDDAP data. Check browser console (F12) for data loading messages.")),
 
@@ -410,7 +417,7 @@ ui <- navbarPage(
       h2("Technical Notes"),
       p("This dashboard runs entirely in your browser using WebR (R compiled to WebAssembly)."),
       p("Built with: Shiny, Plotly, Shinylive, Quarto"),
-      p("Data updates: Every 6 hours via GitHub Actions")
+      p("Data updates: on a schedule, via GitHub Actions")
     )
   )
 )
@@ -419,7 +426,7 @@ server <- function(input, output, session) {
 
   # Load data via HTTP fetch (WebR cannot access bundled files via file.exists)
   # Data is served from GitHub Pages at the same origin as the dashboard
-  buoy_data <- reactive({
+  raw_buoy_data <- reactive({
     data <- NULL
     base_url <- "https://johngavin.github.io/irishbuoys/vignettes"
 
@@ -470,6 +477,23 @@ server <- function(input, output, session) {
            "Check browser console (F12) for network/CORS errors.")
     }
 
+    data
+  })
+
+  # The published file marks suspected sensor faults (wave_fault,
+  # wave_fault_reason, wave_stuck). Unless the reader asks for them, those wave
+  # readings are blanked here; no row is dropped. An older file has no marks:
+  # then nothing can be left out, and the Notes tab says so.
+  has_fault_marks <- reactive({
+    all(c("wave_fault", "wave_fault_reason", "wave_stuck") %in% names(raw_buoy_data()))
+  })
+
+  buoy_data <- reactive({
+    data <- raw_buoy_data()
+    if (has_fault_marks() && !isTRUE(input$show_faults)) {
+      data$hmax[data$wave_fault | data$wave_fault_reason %in% "hmax_floor"] <- NA
+      data$wave_height[data$wave_stuck] <- NA
+    }
     data
   })
 
@@ -713,7 +737,7 @@ server <- function(input, output, session) {
     cor_wind_wave <- if(sum(valid_ww) > 10) round(cor(data$wind_speed[valid_ww], data$wave_height[valid_ww]), 3) else NA
     cor_wave_hmax <- if(sum(valid_wh) > 10) round(cor(data$wave_height[valid_wh], data$hmax[valid_wh]), 3) else NA
 
-    # Data validation: real ERDDAP data has Wind-Wave corr ~0.3, Wave-Max Wave ~0.97
+    # Data validation: in real ERDDAP data both correlations are clearly positive
     # Fallback sample data has correlations ~0
     is_real_data <- !is.na(cor_wind_wave) && cor_wind_wave > 0.15 &&
                     !is.na(cor_wave_hmax) && cor_wave_hmax > 0.8
@@ -732,13 +756,35 @@ server <- function(input, output, session) {
       "Total records: ", format(nrow(data), big.mark = ","), "\n",
       "Stations: ", paste(sort(unique(data$station_id)), collapse = ", "), "\n",
       "\n--- Data Validation ---\n",
-      "Wind-Wave corr: ", ifelse(is.na(cor_wind_wave), "N/A", cor_wind_wave), " (expect ~0.3 for real data)\n",
-      "Signif Wave-Max Wave corr: ", ifelse(is.na(cor_wave_hmax), "N/A", cor_wave_hmax), " (expect >0.9 for real data)\n",
-      "Max Signif in dataset: ", round(max(data$wave_height, na.rm = TRUE), 1), "m (historical max ~15m Signif Wave)\n",
-      "Max Wave in dataset: ", round(max(data$hmax, na.rm = TRUE), 1), "m (historical max ~23m individual wave)\n",
-      "Max Wave/Signif Wave ratio: ", round(max(data$hmax/data$wave_height, na.rm = TRUE), 2), " (>2.0 = rogue wave)\n",
+      "Wind-Wave corr: ", ifelse(is.na(cor_wind_wave), "N/A", cor_wind_wave), " (clearly positive for real data)\n",
+      "Signif Wave-Max Wave corr: ", ifelse(is.na(cor_wave_hmax), "N/A", cor_wave_hmax), " (close to 1 for real data)\n",
+      "Max Signif in dataset: ", round(max(data$wave_height, na.rm = TRUE), 1), " m\n",
+      "Max Wave in dataset: ", round(max(data$hmax, na.rm = TRUE), 1), " m\n",
+      "Max Wave/Signif Wave ratio where Signif Wave is at least 2 m: ",
+      round(max((data$hmax / data$wave_height)[data$wave_height >= 2], na.rm = TRUE), 2),
+      " (rogue wave: Max Wave above 2 times Signif Wave, Signif Wave at least 2 m,\n",
+      "  suspected sensor faults left out)\n",
       "Max wind_speed: ", round(max(data$wind_speed, na.rm = TRUE), 1), " kn\n",
-      "Max gust factor: ", round(max(data$gust/data$wind_speed, na.rm = TRUE), 2), " (typical ~1.3)"
+      "Max gust factor: ", round(max(data$gust/data$wind_speed, na.rm = TRUE), 2)
+    )
+  })
+
+  output$fault_summary <- renderText({
+    data <- raw_buoy_data()
+    if (!has_fault_marks()) {
+      return(paste0(
+        "This data file has no fault marks, so suspect wave readings\n",
+        "could not be left out of any tab."
+      ))
+    }
+    paste0(
+      format(sum(data$wave_fault & !is.na(data$hmax)), big.mark = ","),
+      " Max Wave readings marked as suspected sensor faults\n",
+      format(sum(data$wave_stuck), big.mark = ","),
+      " hours with an unchanged repeat of the wave record (Signif Wave too)\n",
+      format(sum(data$wave_fault_reason %in% "hmax_floor"), big.mark = ","),
+      " Max Wave readings of 0 in calm sea, treated as missing\n",
+      if (isTRUE(input$show_faults)) "All of them are shown." else "They are left out of every tab."
     )
   })
 

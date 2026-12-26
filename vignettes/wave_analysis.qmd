@@ -248,6 +248,9 @@ tryCatch({
     wave_vignette_missing_summary,
     wave_vignette_rogue_table,
     wave_vignette_fault_note,
+    rogue_rule_text,
+    rogue_share_text,
+    typical_ratio_text,
     wave_vignette_rl_wide,
     wave_vignette_gpd_params,
     wave_vignette_threshold_sens,
@@ -258,6 +261,9 @@ tryCatch({
   wave_vignette_missing_summary <<- NULL
   wave_vignette_rogue_table <<- NULL
   wave_vignette_fault_note <<- ""
+  rogue_rule_text <<- irishbuoys::rogue_wave_rule_text()
+  rogue_share_text <<- ""
+  typical_ratio_text <<- list(wave = "not built", gust = "not built")
   wave_vignette_rl_wide <<- NULL
   wave_vignette_gpd_params <<- NULL
   wave_vignette_threshold_sens <<- NULL
@@ -390,8 +396,9 @@ if (!is.null(analysis_summary) && "data_summary" %in% names(analysis_summary)) {
   ))
   start_date <- format(analysis_summary$data_summary$date_range[1], "%Y-%m-%d")
   end_date <- format(analysis_summary$data_summary$date_range[2], "%Y-%m-%d")
-  n_cols <- if (!is.null(analysis_data)) ncol(analysis_data) else 12
-  n_raw_cols <- nrow(get_data_dictionary())
+  # columns from the provider; the flags and raw copies are added by this package
+  n_cols <- sum(!grepl("^wave_(fault|stuck)|_raw$", analysis_summary$data_summary$variables))
+  n_raw_cols <- sum(get_data_dictionary()$category != "derived")
 
   cat(sprintf("- Primary data: %s days\n- %s to %s\n- %d of %d ERDDAP columns selected for analysis",
               fmt_num(round(n_days)), start_date, end_date, n_cols, n_raw_cols))
@@ -407,7 +414,7 @@ if (!is.null(analysis_summary) && "data_summary" %in% names(analysis_summary)) {
 # Build metrics table with hover tooltips linking to definitions
 metrics <- data.frame(
   metric = c(
-    '<abbr title="Events where Max Wave / Signif Wave > 2.0">Rogue Wave Events</abbr>',
+    paste0('<abbr title="', rogue_rule_text, '">Rogue Wave Events</abbr>'),
     '<abbr title="Maximum individual wave height (Hmax) recorded across all stations">Max Indiv Wave</abbr>',
     '<abbr title="Highest Max Wave / Signif Wave ratio observed">Max Rogue Ratio</abbr>',
     '<abbr title="Highest hourly mean wave height (Signif Wave = 4σ)">Max Mean Wave</abbr>',
@@ -441,7 +448,7 @@ DT::datatable(
     "Key Metrics — Rogue wave events, extremes, and analysis period. ",
     "Hover over metric names for definitions. ",
     "See ", htmltools::tags$a(href = "#definitions", "Reference"),
-    " for full glossary."
+    " for full glossary. Rogue wave: ", rogue_rule_text, "."
   ),
   escape = FALSE,
   colnames = c("Metric", "Value", "Units"),
@@ -478,7 +485,7 @@ if (!is.null(wave_vignette_missing_summary)) {
 
 # Rogue Waves
 
-**Rogue Wave Definition:** Max Wave / Signif Wave > 2.0. See [definitions](#definitions) and [methodology](#methodology) for details.
+**Rogue Wave Definition:** `r rogue_rule_text` (Hmax is Max Wave, Hs is Signif Wave). See [definitions](#definitions) and [methodology](#methodology) for details.
 
 `r wave_vignette_fault_note`
 
@@ -551,13 +558,13 @@ targets::tar_read(plot_exceedance_qq)
 
 #### Data Table
 
-**rogue_ratio** = Max Wave / Signif Wave. Values > 2.0 define a rogue wave event.
+**rogue_ratio** = Max Wave / Signif Wave. The table lists the rogue waves: `r rogue_rule_text`.
 **gust_ratio** = Gust / Wind. Values > 1.5 indicate a rogue gust.
 
 ```{r rogue-waves-table}
 if (!is.null(wave_vignette_rogue_table)) {
   create_dt(wave_vignette_rogue_table, paste0(
-    "Rogue Wave Events (rogue_ratio > 2.0). ",
+    format(nrow(rogue_events), big.mark = ","), " Rogue Wave Events (", rogue_rule_text, "). ",
     format(min(rogue_events$time), "%Y-%m-%d"), " to ",
     format(max(rogue_events$time), "%Y-%m-%d")
   ))
@@ -566,7 +573,7 @@ if (!is.null(wave_vignette_rogue_table)) {
 
 # Rogue Gusts
 
-**Rogue Gust Definition:** A rogue gust has **Gust / Wind > 1.5** (ratio of peak gust to [sustained wind](#definitions) speed). See [definitions](#definitions). This parallels the rogue wave definition (Max Wave / Signif Wave > 2.0).
+**Rogue Gust Definition:** A rogue gust has **Gust / Wind > 1.5** (ratio of peak gust to [sustained wind](#definitions) speed). See [definitions](#definitions). This parallels the rogue wave definition (`r rogue_rule_text`).
 
 ## Gust Analysis
 
@@ -619,7 +626,7 @@ if (!is.null(rogue_gust_events) && nrow(rogue_gust_events) > 0) {
 
 #### vs Rogue Waves
 
-Comparing wave rogue events (Max Wave / Signif Wave > 2.0) with gust rogue events (Gust / Wind > 1.5).
+Comparing wave rogue events (`r rogue_rule_text`) with gust rogue events (Gust / Wind > 1.5). A point to the right of the vertical line that is not above the horizontal one is a rogue wave only; readings with a high wave ratio in a small sea are shown only when their gust ratio passes.
 
 ```{r rogue-gusts-vs-waves}
 # Generate plot inline - need analysis_data for this
@@ -629,7 +636,7 @@ create_plot_gusts_vs_waves(analysis_data)
 
 # Gust Factor
 
-**[Gust Factor](#definitions)** = Peak Gust / [Sustained Wind](#definitions). Typical value ~1.3. See [methodology](#methodology) for measurement details.
+**[Gust Factor](#definitions)** = Peak Gust / [Sustained Wind](#definitions). The middle 80% of readings lie between `r typical_ratio_text$gust` (wind of 5 kn or more). See [methodology](#methodology) for measurement details.
 **Rogue Gust** threshold: GF > 1.5 (see [Rogue Gusts](#rogue-gusts) page for detailed analysis).
 
 ## Factor Analysis
@@ -796,11 +803,11 @@ if (!is.null(wave_vignette_threshold_sens) && nrow(wave_vignette_threshold_sens)
 
 #### GEV Pooled (Illustrative)
 
-**Note: Limited sample size (n~8 years).** The pooled GEV analysis below is illustrative only due to few annual maxima. The per-station GPD approach above is preferred.
+**Note: Limited sample size (`r gev_wave_pooled$n_years` years).** The pooled GEV analysis below is illustrative only due to few annual maxima. The per-station GPD approach above is preferred.
 
 ```{r eva-gev-pooled-illustrative}
 if (!is.null(wave_vignette_gev_pooled_params)) {
-  create_dt(wave_vignette_gev_pooled_params, "GEV Parameter Estimates - Pooled (illustrative, n~8)")
+  create_dt(wave_vignette_gev_pooled_params, "GEV Parameter Estimates - Pooled (illustrative; years used are in N_years)")
 } else {
   htmltools::div(class = "alert alert-warning", "GEV fit data not available")
 }
@@ -848,12 +855,12 @@ if (!is.null(worked_signif_wave_example)) {
 
 **Step 2: Identify the highest 1/3 of waves**
 
-Total waves: 100
+Total waves: `r if(!is.null(worked_signif_wave_example)) nrow(worked_signif_wave_example$waves_table) else "N/A"`
 Top 1/3 count: `r if(!is.null(worked_signif_wave_example)) worked_signif_wave_example$n_top_third else "N/A"` waves
 
 **Step 3: Calculate Signif Wave = mean of top 1/3**
 
-Signif Wave = mean(top 34 waves) = **`r if(!is.null(worked_signif_wave_example)) worked_signif_wave_example$signif_wave else "N/A"` m**
+Signif Wave = mean(top `r if(!is.null(worked_signif_wave_example)) worked_signif_wave_example$n_top_third else "N/A"` waves) = **`r if(!is.null(worked_signif_wave_example)) worked_signif_wave_example$signif_wave else "N/A"` m**
 
 **Step 4: Max Wave = tallest single wave**
 
@@ -863,7 +870,7 @@ Max Wave = **`r if(!is.null(worked_signif_wave_example)) worked_signif_wave_exam
 
 Ratio = Max Wave / Signif Wave = `r if(!is.null(worked_signif_wave_example)) paste0(worked_signif_wave_example$max_wave, " / ", worked_signif_wave_example$signif_wave, " = **", worked_signif_wave_example$ratio, "**") else "N/A"`
 
-`r if(!is.null(worked_signif_wave_example) && worked_signif_wave_example$ratio > 2.0) "**Rogue Wave Detected!** Ratio > 2.0" else if(!is.null(worked_signif_wave_example)) "**Normal Sea State.** Ratio in typical range (1.5-1.9)" else ""`
+`r if(!is.null(worked_signif_wave_example) && irishbuoys::is_rogue_wave(worked_signif_wave_example$max_wave, worked_signif_wave_example$signif_wave)) paste0("**Rogue Wave Detected!** ", rogue_rule_text) else if(!is.null(worked_signif_wave_example)) "**Not a rogue wave.**" else ""`
 
 *`r if(!is.null(worked_signif_wave_example)) worked_signif_wave_example$caption else "Worked example not available. Run targets::tar_make()"`*
 
@@ -1355,16 +1362,16 @@ if (has_rf) {
 | Term | Definition | Reference |
 |------|------------|-----------|
 | **Signif Wave = H1/3 = 4σ** | All three mean the same: significant wave height = mean of highest 1/3 of waves = 4 × standard deviation of sea surface. See [worked example](#how-signif-wave-is-calculated). | [Wikipedia](https://en.wikipedia.org/wiki/Significant_wave_height){target="_blank"}, [Longuet-Higgins 1952](https://elischolar.library.yale.edu/journal_of_marine_research/774/){target="_blank"} |
-| **Max Wave** | Maximum individual wave height in 17.5-min measurement period | [NOAA wave background](https://www.weather.gov/key/marine_sigwave){target="_blank"}. Typically Max Wave / Signif Wave ~ 1.5-1.9 |
-| **Rogue Wave** | Wave where **Max Wave / Signif Wave > 2.0** | [Wikipedia](https://en.wikipedia.org/wiki/Rogue_wave){target="_blank"}, [Dysthe 2008](https://doi.org/10.1146/annurev.fluid.40.111406.102203){target="_blank"} |
-| **Rogue Ratio** | = Max Wave / Signif Wave. Values > 2.0 indicate a rogue wave | Used in [Rogue Events](#rogue-events) |
-| **Gust Ratio** | = Peak Gust / Sustained Wind. Typical value ~1.3 | Used in [Rogue Gusts](#rogue-gusts) |
+| **Max Wave** | Maximum individual wave height in 17.5-min measurement period | [NOAA wave background](https://www.weather.gov/key/marine_sigwave){target="_blank"}. Max Wave / Signif Wave is mostly `r typical_ratio_text$wave` |
+| **Rogue Wave** | `r rogue_rule_text` | [Wikipedia](https://en.wikipedia.org/wiki/Rogue_wave){target="_blank"}, [Dysthe 2008](https://doi.org/10.1146/annurev.fluid.40.111406.102203){target="_blank"} |
+| **Rogue Ratio** | = Max Wave / Signif Wave | Used in [Rogue Events](#rogue-events) |
+| **Gust Ratio** | = Peak Gust / Sustained Wind, mostly `r typical_ratio_text$gust` | Used in [Rogue Gusts](#rogue-gusts) |
 | **Rogue Gust** | Observation where **Gust / Wind > 1.5** | Used in [Rogue Gusts](#rogue-gusts) |
 | **Sustained Wind** | 10-minute mean wind speed at ~3m height. Denominator in [gust factor](https://glossary.ametsoc.org/wiki/Gust_factor){target="_blank"}. | [WMO Guide](https://library.wmo.int/idurl/4/41650){target="_blank"} |
 | **GEV** | Generalized Extreme Value distribution for annual maxima | [Wikipedia](https://en.wikipedia.org/wiki/Generalized_extreme_value_distribution){target="_blank"}. Used in [Hourly Max](#hourly-max) |
 | **GPD** | Generalized Pareto Distribution for peaks over threshold | [Wikipedia](https://en.wikipedia.org/wiki/Generalized_Pareto_distribution){target="_blank"}. Used in [Hourly Max](#hourly-max) |
 | **Return Level** | Value expected to be exceeded once per T years | Used in [Hourly Max](#hourly-max) |
-| **Gust Factor** | Peak Gust / Sustained Wind (~1.3 typical) | [AMS Glossary](https://glossary.ametsoc.org/wiki/Gust_factor){target="_blank"}. Used in [Gust Factor](#gust-factor) |
+| **Gust Factor** | Peak Gust / Sustained Wind, mostly `r typical_ratio_text$gust` | [AMS Glossary](https://glossary.ametsoc.org/wiki/Gust_factor){target="_blank"}. Used in [Gust Factor](#gust-factor) |
 | **STL** | Seasonal-Trend decomposition (Loess) | [Wikipedia](https://en.wikipedia.org/wiki/Decomposition_of_time_series){target="_blank"} |
 
 *Terminology used throughout this dashboard. Rogue events are identified when ratios exceed defined thresholds.*
@@ -1375,15 +1382,15 @@ if (has_rf) {
 
 | Event Type | Ratio Formula | Threshold | Interpretation |
 |------------|---------------|-----------|----------------|
-| **Rogue Wave** | Max Wave / Signif Wave | > 2.0 | Individual wave significantly exceeds average sea state |
+| **Rogue Wave** | Max Wave / Signif Wave | `r rogue_rule_text` | Individual wave significantly exceeds average sea state |
 | **Rogue Gust** | Gust / Wind Speed | > 1.5 | Peak gust significantly exceeds sustained wind |
 
-**Normal ranges:**
+**Usual ranges in this record (middle 80% of readings):**
 
-- Wave Ratio: 1.5–1.9 (normal sea state)
-- Gust Ratio: 1.2–1.4 (typical conditions)
+- Wave Ratio: `r typical_ratio_text$wave` (Signif Wave of at least 2 m)
+- Gust Ratio: `r typical_ratio_text$gust` (wind of 5 kn or more)
 
-*Caption: Rogue events are rare extremes. Wave ratios > 2.0 occur in ~1-2% of observations; gust ratios > 1.5 occur in ~3-5%.*
+*Caption: `r rogue_share_text`*
 
 ###### Beaufort Scale
 
