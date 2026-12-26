@@ -189,6 +189,11 @@ Interactive visualization of Irish Weather Buoy Network data.
 
 ### Analysis
 
+**[Explore the
+Waves](https://johngavin.github.io/irishbuoys/articles/explore_waves.html)** -
+How big can one wave get? A calculator, a map with recent readings, and
+a check of one against the other.
+
 **[Wave
 Analysis](https://johngavin.github.io/irishbuoys/articles/wave_analysis.html)** -
 Scientific analysis of wave patterns and extreme value statistics.

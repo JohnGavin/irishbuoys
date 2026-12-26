@@ -454,7 +454,7 @@ test_that("the pages are moved, not copied, and a redirect stays at each old add
   expect_equal(readLines(file.path(new, "wave_analysis.html")), "the page")
   expect_equal(readLines(file.path(new, "wave_analysis_files", "libs", "a.js")), "a script")
   expect_setequal(list.files(old), c(
-    "data", "wave_analysis.html", "telemetry.html", "dashboard_static.html", "api-usage.html"
+    "data", "wave_analysis.html", "explore_waves.html", "telemetry.html", "dashboard_static.html", "api-usage.html"
   ))
   expect_equal(readLines(file.path(old, "data", "buoy_data.parquet")), "rows") # for the Hugging Face job
   left <- paste(readLines(file.path(old, "wave_analysis.html")), collapse = "\n")

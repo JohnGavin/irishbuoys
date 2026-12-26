@@ -1,0 +1,103 @@
+---
+title: "Explore the Waves"
+subtitle: "How big can one wave get?"
+description: "Set a sea and see how high its highest wave is likely to be, look at recent readings from Ireland's weather buoys, and check one against the other."
+lang: en
+format:
+  html:
+    theme: cosmo
+    page-layout: article
+    toc: false
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+#| include: false
+
+# Everything on this page comes from the pipeline (plan_wave_explorer.R).
+# MANDATORY: No inline computation. Every chunk is ONE expression.
+library(targets)
+
+store_path <- if (dir.exists("_targets")) "_targets" else "../_targets"
+targets::tar_config_set(store = store_path)
+
+safe_tar_read <- function(name, part) {
+  tryCatch(
+    targets::tar_read_raw(name)[[part]],
+    error = function(e) {
+      htmltools::div(
+        class = "alert alert-warning",
+        htmltools::h4("Data Not Available"),
+        htmltools::p("The ", htmltools::code(name), " target has not been built.")
+      )
+    }
+  )
+}
+
+# Names the target, so that a change to it renders the page again
+tryCatch(tar_load(wave_explorer), error = function(e) NULL)
+```
+
+The waves in a sea are not all the same height, and the highest one can be far
+above the rest. This page looks at that highest wave in three steps:
+[a calculator](#calculator), [recent readings from the buoys](#buoys) and
+[a test of the calculator against the buoys](#check).
+
+::: {.content-visible when-format="html"}
+<noscript>This page needs JavaScript to draw its charts and to calculate.</noscript>
+:::
+
+## How big can one wave get? {#calculator}
+
+*Significant wave height* (Hs) is the average height of the highest third of the
+waves. It is close to what a person at sea would call the height of the waves.
+A *rogue wave* is a single wave more than twice as high as that. Move the
+sliders to set a sea, and pick a height to ask about.
+
+```{r calculator}
+safe_tar_read("wave_explorer", "calculator")
+```
+
+### What this can and cannot tell you {#limits}
+
+```{r limits}
+safe_tar_read("wave_explorer", "limits")
+```
+
+## What the buoys measured {#buoys}
+
+Weather buoys around Ireland report once an hour. Choose one to see its last
+readings. Suspected sensor faults are left out, as on the
+[other pages](wave_analysis.html).
+
+```{r buoys}
+safe_tar_read("wave_explorer", "buoys")
+```
+
+## Does the calculator match the buoys? {#check}
+
+```{r check}
+safe_tar_read("wave_explorer", "check")
+```
+
+The two types of record are explained on the
+[analysis page](wave_analysis.html#wave-record-types). A gap between the bars does
+not say which side is wrong: the model, the instrument, or the length of the
+record that the model is given.
+
+## More
+
+- [Irish Buoys Explorer](dashboard_static.html): all years, all buoys
+- [Irish Buoys Analysis](wave_analysis.html): rogue waves, extremes and trends
+- [Static Data API](api-usage.html): download the data
+
+Readings are from the [Marine Institute](https://www.marine.ie/). This is an
+independent open-source project ([code](https://github.com/JohnGavin/irishbuoys)),
+not part of the Marine Institute.
+
+```{r scripts}
+safe_tar_read("wave_explorer", "scripts")
+```

@@ -42,8 +42,13 @@ site <- function(change = list(), newest = "2026-12-20T12:00:00", env = parent.f
   dir <- withr::local_tempdir(.local_envir = env)
   dir.create(file.path(dir, "articles"))
   dir.create(file.path(dir, "api", "v1"), recursive = TRUE)
-  pages <- page_scan_pages()$page
+  listed <- page_scan_pages()
+  pages <- listed$page
   content <- stats::setNames(rep(list(page(c(dt(), plotly(), dygraph()))), length(pages)), pages)
+  for (i in which(nzchar(listed$data_script))) {
+    data <- sprintf('<script type="application/json" id="%s">{"a":1}</script>', listed$data_script[i])
+    content[[pages[i]]] <- page(c(dt(), data))
+  }
   content[names(change)] <- change
   for (name in names(content)) {
     if (!is.null(content[[name]])) writeLines(content[[name]], file.path(dir, name))

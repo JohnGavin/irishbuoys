@@ -29,6 +29,24 @@
 - The commit counts of the telemetry page are too low in CI, because the checkout there holds only the newest commit. Not changed.
 - In dark mode the buttons, search label and page numbers of the telemetry tables are hard to read. Not changed.
 
+## 2026-12-26 (explore the waves)
+
+### Completed
+- New page `vignettes/explore_waves.qmd`, "Explore the Waves", linked first on the landing page, in the Dashboards menu and in the README, and rendered and moved by `data-update.yml` like the other pages. About 2 MB with its libraries; it works from a file, by keyboard and at phone width.
+- Part 1, a calculator: the most likely highest wave of a steady sea, the chance of a wave above a chosen height, and the chance of a rogue wave. It runs in the browser (`inst/explorer/model.js`) with the parameters of `p_hmax_exceedance()`, passed on from R. A test runs the page's own script in the V8 engine against that function, slider ends included. New export `most_likely_hmax()`.
+- Part 2, a map and the last year of hourly waves and wind at one buoy, with a range slider that starts at the last 3 months. Hours without a reading are gaps, never joined by a line. Suspected sensor faults are left out and counted. The charts use dygraphs, which the site already had.
+- Part 3, the calculator against the buoys: new export `compare_hmax_with_model()` counts how often the measured highest wave falls in the range that should hold 80% of them. With data to 26 December 2026 it does in 76% of the hours of either type of record, but the older type is lower than the range in 19% and higher in 5%, and the newer type lower in 1% and higher in 23% (10% each expected).
+- `maps` (coastline), `V8` and `xml2` (tests) are in Suggests, in `default.R` and, by running it, in `default.nix`.
+- After review: the mean-period slider covers every recorded period (it stopped at 13 s, and 46 readings are longer). "Not for safety decisions" stands directly under the result, with the chance of a wave above the most likely one and how often the newer buoy records run higher than the model. "About 1 in N" is shown only below 10%. Without the chart library the rest of the page works and a message stands where the charts would be.
+- The calculator's two chances agree. "The chance of a higher one" was for the exact most likely height and is now for the height as shown, so it equals the chance given for the same height on the slider (it could say 60% beside 62%). Tested over all slider settings.
+- A buoy that reports off the full hour is no longer called silent. Its readings stand in the hour they were taken in, with their true time in the text and the table; an hour without a reading stays a gap, and a second reading in an hour is dropped with a warning. The committed data have no such readings.
+- Version 0.5.0.
+- Record length: ERDDAP states 17.5 minutes for `WaveHeight` and `WavePeriod` and nothing for `Hmax`, so the page calls it an assumption and repeats the comparison for 30 and 60 minutes (`compare_hmax_with_model(duration_s = )`). With data to 26 December 2026 the newer type is lower / higher than the range in 1% / 23% of the hours at 17.5 minutes, 5% / 15% at 30 and 22% / 8% at 60; the older type in 19% / 5%, 40% / 3% and 66% / 1%.
+
+### Known Limitations
+- The comparison cannot say whether the model, the instrument or the assumed record length of 17.5 minutes is off.
+- The theme's font comes from Google Fonts, as on the other pages; without a network the page falls back to a system font.
+
 ## 2026-12-26 (published numbers)
 
 Figures are for the committed data (January 2019 to June 2026) unless a date is given.

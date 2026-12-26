@@ -26,6 +26,7 @@ create_plot_record_ratio(record_ratio_by_quarter(analysis_data))
 \seealso{
 Other wave-record-type: 
 \code{\link{check_wave_record_type}()},
+\code{\link{compare_hmax_with_model}()},
 \code{\link{derive_wave_record_periods}()},
 \code{\link{label_wave_record_type}()},
 \code{\link{read_wave_record_pairs}()},

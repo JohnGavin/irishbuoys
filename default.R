@@ -52,6 +52,7 @@ viz_pkgs <- c(
   "scales",         # Scale functions
   "DT",             # Interactive tables
   "dygraphs",       # Time series plots
+  "maps",           # Coastline of the "Explore the Waves" map
   "shiny",          # Shiny web apps
   "shinylive"       # Shinylive deployment
 )
@@ -70,6 +71,8 @@ dev_tools <- c(
   "withr",          # Test helpers
   "here",           # Project root detection
   "covr",           # Test coverage
+  "V8",             # Runs the page's JavaScript in the tests
+  "xml2",           # Reads the page's markup in the tests
   "knitr",          # Vignette engine
   "rmarkdown"       # Document rendering
 )

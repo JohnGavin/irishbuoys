@@ -45,6 +45,7 @@ articles:
   - title: Dashboards
     navbar: Dashboards
     contents:
+      - explore_waves
       - dashboard_static
       - dashboard_perspective
       - wave_analysis
@@ -125,6 +126,7 @@ reference:
       - check_wave_record_type
       - rogue_by_record_type
       - record_ratio_by_quarter
+      - compare_hmax_with_model
       - read_wave_record_pairs
       - create_plot_record_ratio
 
@@ -271,6 +273,7 @@ reference:
       - fetch_open_meteo_marine
       - fetch_all_marine_forecasts
       - p_hmax_exceedance
+      - most_likely_hmax
       - ib_record_duration_s
       - summarise_forecast_rogue_risk
       - detect_storm_events

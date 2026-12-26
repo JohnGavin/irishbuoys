@@ -34,6 +34,7 @@ page_scan_pages <- function() {
     one("index.html", core = TRUE),
     one("articles/dashboard_static.html", core = TRUE, content = TRUE, dated = TRUE),
     one("articles/wave_analysis.html", core = TRUE, content = TRUE, dated = TRUE),
+    one("articles/explore_waves.html", data_script = "wx-data"),
     one("articles/telemetry.html", content = TRUE, dated = TRUE),
     one("articles/api-usage.html", content = TRUE, dated = TRUE),
     one("articles/validation_analysis_data.html"),
