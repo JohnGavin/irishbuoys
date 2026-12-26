@@ -297,6 +297,6 @@ test_that("the email gives the real schedule of the buoy data", {
   skip_if_not_installed("blastula")
   html <- alert_html(station_fc(all_station_ids(), wind = 52))
   expect_no_match(html, "every 6 hours", fixed = TRUE)
-  expect_match(html, "buoy observation data updates every second day", fixed = TRUE)
-  expect_match(html, "buoy data updates every second day", fixed = TRUE)
+  expect_match(html, "Buoy data update: scheduled for every second day (odd days of the month) at 06:00 UTC", fixed = TRUE)
+  expect_match(html, "buoy data update scheduled for every second day", fixed = TRUE)
 })

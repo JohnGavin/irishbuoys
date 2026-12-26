@@ -1,5 +1,5 @@
 # plan_storm_alert.R - Daily storm alert pipeline
-# Fetches wind forecasts from Open-Meteo, detects gale-force events,
+# Fetches wind forecasts from Open-Meteo, detects storms (threshold in R/storm_alert.R),
 # and sends an email alert when storms are forecast.
 # Requires GMAIL_USERNAME and GMAIL_APP_PASSWORD secrets in CI.
 

@@ -616,7 +616,7 @@ jobs:
           {
             echo "- **What:** the scheduled data update did not run, because ERDDAP could not be reached."
             echo "- **Reason:** ${REASON}"
-            echo "- **Effect:** the public site keeps its previous content; nothing was deployed."
+            echo "- **Effect:** the public site keeps its previous content; nothing was deployed. No weekly email was sent by this run either."
             echo "- **Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo ""
             echo "<details>"

@@ -748,6 +748,7 @@ create_storm_alert_email <- function(storm_events,
   threshold_knots <- storm_alert_threshold(threshold_knots)
   threshold_beaufort <- knots_to_beaufort(threshold_knots)
   threshold_desc <- beaufort_to_description(threshold_beaufort)
+  schedule <- storm_schedule_text()
 
   # Build ALL-station summary from full forecasts (or fall back to storm_events only)
   forecast_data <- if (!is.null(all_forecasts) && nrow(all_forecasts) > 0) {
@@ -988,8 +989,8 @@ create_storm_alert_email <- function(storm_events,
     "Stations exceeding the threshold are highlighted.<br>\n",
     "Hours = forecast hours at or above ", threshold_knots, " kn of sustained wind in the next 7 days.<br>\n",
     "Source: <a href='https://open-meteo.com/'>Open-Meteo</a> hourly forecasts.<br>\n",
-    "Storm alerts run daily at 08:00 UTC; ",
-    "buoy observation data updates ", cron_in_words(buoy_update_cron()), ".",
+    "Storm check: ", schedule$storm, ". ",
+    "Buoy data update: ", schedule$data, ".",
     "</p>",
     "<table style='border-collapse:collapse;width:100%;'>",
     "<tr style='background:#f5f5f5;'>",
@@ -1016,7 +1017,8 @@ create_storm_alert_email <- function(storm_events,
     "(<a href='https://github.com/JohnGavin/irishbuoys'>source on GitHub</a>).<br>",
     "Forecast data: <a href='https://open-meteo.com/'>Open-Meteo</a> | ",
     "Buoy observations: <a href='https://erddap.marine.ie/'>Marine Institute ERDDAP</a><br>",
-    "Schedule: storm alerts daily at 08:00 UTC (Beaufort ", threshold_beaufort, "+ threshold) | buoy data updates ", cron_in_words(buoy_update_cron()),
+    "Schedule: storm check (Beaufort ", threshold_beaufort, " or more) ", schedule$storm,
+    " | buoy data update ", schedule$data,
     "</p>",
     "<p style='color:#999;font-size:0.8em;font-style:italic;'>",
     "Disclaimer: irishbuoys is an independent open-source project. ",

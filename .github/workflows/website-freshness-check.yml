@@ -116,7 +116,7 @@ jobs:
           **URL:** https://johngavin.github.io/irishbuoys/articles/dashboard_static.html
           **Detected:** $(date -u +'%Y-%m-%dT%H:%M:%SZ')
 
-          The website deploys daily via data-update.yml → gh-pages. If this is stale, one of these failed:
+          The website is deployed by data-update.yml, after each scheduled data update. If this is stale, one of these failed:
           1. ERDDAP data fetch
           2. targets pipeline (tar_make)
           3. Vignette rendering (quarto render)

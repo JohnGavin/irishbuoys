@@ -1,19 +1,26 @@
 # When the public data is refreshed, in words.
 #
 # The one home of the schedule is the cron line of
-# .github/workflows/data-update.yml. Every sentence about it (storm email, API
-# page, sources.json) is made here from that line; none is typed.
+# .github/workflows/data-update.yml (storm check: storm-alert.yml). Every
+# sentence about it (storm email, API page, sources.json) is made here from that
+# line; none is typed.
+
+# GitHub does not start a scheduled run on time. In December 2026 the data
+# update of 06:00 UTC started between 11:19 and 13:56, the storm check of 08:00
+# between 13:50 and 18:38.
+.schedule_delay_text <- "often starts several hours later"
 
 #' The Cron Line of the Data Update
 #'
 #' @param path Workflow file. By default the one of the source tree the package
 #'   is loaded from (or of the working directory); an installed package has none.
+#' @param workflow File name of the workflow, used when `path` is not given.
 #' @return The cron expression, or `NA` when there is no file or no schedule.
 #' @noRd
-buoy_update_cron <- function(path = NULL) {
+buoy_update_cron <- function(path = NULL, workflow = "data-update.yml") {
   if (is.null(path)) {
     roots <- c(".", getNamespaceInfo("irishbuoys", "path"))
-    path <- file.path(roots, ".github", "workflows", "data-update.yml")
+    path <- file.path(roots, ".github", "workflows", workflow)
   }
   path <- path[file.exists(path)]
   if (length(path) == 0L) {
@@ -96,9 +103,23 @@ cron_hours <- function(field) {
 #' The Update Schedule as a Phrase for a Page or the API
 #'
 #' @param cron Cron expression; by default that of data-update.yml.
-#' @return For example `"Every second day (odd days of the month) at 06:00 UTC"`.
+#' @return For example `"Scheduled for every second day (odd days of the month)
+#'   at 06:00 UTC, often starts several hours later"`, or `"On a schedule"` when
+#'   the cron line is not known.
 #' @noRd
 buoy_update_text <- function(cron = buoy_update_cron()) {
   words <- cron_in_words(cron, times = TRUE)
-  paste0(toupper(substr(words, 1, 1)), substring(words, 2))
+  if (words == cron_in_words(NA)) {
+    return("On a schedule")
+  }
+  paste0("Scheduled for ", words, ", ", .schedule_delay_text)
+}
+
+# The two schedules named in the storm email, as buoy_update_text() words them.
+storm_schedule_text <- function() {
+  small <- function(x) paste0(tolower(substr(x, 1, 1)), substring(x, 2))
+  list(
+    storm = small(buoy_update_text(buoy_update_cron(workflow = "storm-alert.yml"))),
+    data = small(buoy_update_text())
+  )
 }

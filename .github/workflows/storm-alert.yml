@@ -9,7 +9,7 @@ name: Daily Storm Alert
 # reason (for example missing Gmail secrets, which leave only a preview).
 #
 # When storms are detected, directly triggers the data update workflow
-# for an immediate data refresh (instead of waiting for the next daily run).
+# for an immediate data refresh (instead of waiting for the next scheduled one).
 
 on:
   schedule:

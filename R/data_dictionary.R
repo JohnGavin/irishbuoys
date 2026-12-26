@@ -220,7 +220,7 @@ get_variable_docs <- function(variable = NULL) {
       definition = "Maximum 3-second average wind speed in reporting period",
       importance = "Indicates wind variability and potential for damage",
       gust_factor = "Ratio of Gust/WindSpeed typically 1.3-2.0",
-      warning_thresholds = "Gust > 48 knots: gale warning, > 63 knots: storm warning"
+      use_in_this_package = "Gusts are shown for information. Storm classes and the storm alert use the sustained wind (WindSpeed), not the gust"
     ),
 
     DewPoint = list(

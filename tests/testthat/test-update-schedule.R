@@ -36,14 +36,16 @@ test_that("the cron line is read from the workflow, as the YAML parser reads it"
 test_that("the API states the real schedule, and follows a changed one", {
   yml <- workflow_file("data-update.yml")
   skip_if_not(file.exists(yml), "source tree not available")
-  said <- "Every second day (odd days of the month) at 06:00 UTC"
+  said <- "Scheduled for every second day (odd days of the month) at 06:00 UTC, often starts several hours later"
   target <- function(path) {
     eval_target("plan_api.R", "plan_api", "api_update_schedule", list(src_ci_workflow = path))
   }
   expect_equal(target(yml), said)
   expect_equal(generate_api_sources()$data$update_frequency, said)
   changed <- withr::local_tempfile(lines = sub("0 6 */2 * *", "0 9 * * *", readLines(yml), fixed = TRUE))
-  expect_equal(target(changed), "Every day at 09:00 UTC")
+  expect_equal(target(changed), "Scheduled for every day at 09:00 UTC, often starts several hours later")
+  # an installed package has no workflow file: no time is invented
+  expect_equal(buoy_update_text(NA_character_), "On a schedule")
 })
 
 test_that("the storm email follows a changed schedule", {
@@ -53,8 +55,22 @@ test_that("the storm email follows a changed schedule", {
                    wind_gust_kn = 60, forecast_fetched_at = Sys.time())
   withr::local_envvar(c(STORM_ALERT_THRESHOLD_KNOTS = NA))
   html <- paste(as.character(create_storm_alert_email(detect_storm_events(fc), all_forecasts = fc)), collapse = "")
-  expect_match(html, "buoy data updates every day", fixed = TRUE)
+  expect_match(html, "buoy data update scheduled for every day at 09:00 UTC, often starts", fixed = TRUE)
   expect_no_match(html, "every second day", fixed = TRUE)
+})
+
+test_that("the storm email names the storm check's own schedule, and says that it runs late", {
+  skip_if_not_installed("blastula")
+  cron <- workflow_triggers(read_workflow("storm-alert.yml"))$schedule[[1]]$cron
+  expect_equal(buoy_update_cron(workflow = "storm-alert.yml"), cron)
+  fc <- data.frame(station_id = "M2", time = Sys.time() + 3600 * 1:24, wind_speed_kn = 52,
+                   wind_gust_kn = 60, forecast_fetched_at = Sys.time())
+  withr::local_envvar(c(STORM_ALERT_THRESHOLD_KNOTS = NA))
+  html <- paste(as.character(create_storm_alert_email(detect_storm_events(fc), all_forecasts = fc)), collapse = "")
+  expect_match(html, paste0(
+    "Storm check: scheduled for ", cron_in_words(cron, times = TRUE), ", often starts several hours later"
+  ), fixed = TRUE)
+  expect_no_match(html, "daily at", fixed = TRUE)
 })
 
 test_that("nothing published types a schedule of its own", {
