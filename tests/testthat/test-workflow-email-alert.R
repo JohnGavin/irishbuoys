@@ -3,7 +3,8 @@
 #   email-alert   a small job with issues: write runs scripts/email_alert.sh
 # The script runs here for real, with a fake `gh` first on PATH.
 
-run_email_alert <- function(status, reason = "r", open_issue = FALSE, recorded = "true") {
+run_email_alert <- function(status, reason = "r", open_issue = FALSE, recorded = "true",
+                            result = "success", reached = "true") {
   skip_on_os("windows")
   if (!nzchar(Sys.which("jq"))) skip("jq is not installed")
   script <- testthat::test_path("..", "..", "scripts", "email_alert.sh")
@@ -34,7 +35,8 @@ run_email_alert <- function(status, reason = "r", open_issue = FALSE, recorded =
     PATH = paste0(bin, ":", Sys.getenv("PATH")), RUNNER_TEMP = bin,
     GITHUB_REPOSITORY = "o/r", GITHUB_SERVER_URL = "https://example.org", GITHUB_RUN_ID = "1",
     GITHUB_STEP_SUMMARY = file.path(bin, "summary.md"),
-    EMAIL_STATUS = status, EMAIL_REASON = reason, EMAIL_RECORDED = recorded
+    EMAIL_STATUS = status, EMAIL_REASON = reason, EMAIL_RECORDED = recorded,
+    UPDATE_RESULT = result, PIPELINE_REACHED = reached
   ), suppressWarnings(system2("bash", shQuote(normalizePath(script)), stdout = TRUE, stderr = TRUE)))
   list(
     exit = attr(out, "status") %||% 0L, out = out,
@@ -91,7 +93,55 @@ test_that("a sent email that could not be recorded is reported and does not clos
   expect_match(created, "sent but not recorded", fixed = TRUE)
 })
 
+test_that("a run cancelled before the pipeline is not reported; any other end without an email is", {
+  # replaced while it waited, or cancelled early: with or without a status
+  for (status in c("", "not_run", "unknown")) {
+    res <- run_email_alert(status, result = "cancelled", reached = "", open_issue = TRUE)
+    expect_equal(res$exit, 0L)
+    expect_equal(res$calls, character()) # nothing opened, nothing closed
+    expect_false(any(grepl("::error", res$out, fixed = TRUE)))
+    expect_true(any(grepl("^::notice.*cancelled before", res$out)))
+  }
+  # out of time or cancelled later; and a failure before the pipeline
+  for (end in list(c("cancelled", "true"), c("failure", ""), c("failure", "true"), c("success", "true"), c("", ""))) {
+    res <- run_email_alert("", result = end[1], reached = end[2])
+    expect_true(any(grepl("^issue create", res$calls)), info = toString(end))
+    expect_true(any(grepl("^::error", res$out)), info = toString(end))
+  }
+})
+
+test_that("a held email is not promised for the next update", {
+  effect <- function(status) grep("**Effect:**", run_email_alert(status)$body, value = TRUE, fixed = TRUE)
+  expect_match(effect("error"), "the next live data update tries again", fixed = TRUE)
+  expect_no_match(effect("held_unknown"), "the next live data update tries again", fixed = TRUE)
+  expect_match(effect("held_unknown"), "a wrong tag has to be deleted first", fixed = TRUE)
+})
+
+test_that("the code marks of the reason are for the issue only, not for the log", {
+  res <- run_email_alert("held_unknown", "delete it: `git push origin --delete refs/tags/x`")
+  expect_true(any(grepl("`git push origin --delete refs/tags/x`", res$body, fixed = TRUE)))
+  expect_match(grep("^::error", res$out, value = TRUE), "delete it: git push origin --delete refs/tags/x$")
+})
+
 # ---- the wiring ----
+
+test_that("the job says when it reaches the pipeline, just before the live step", {
+  wf <- read_workflow("data-update.yml")
+  job <- wf$jobs[["update-data"]]
+  mark <- which(vapply(job$steps, function(s) grepl("reached=true", s$run %||% "", fixed = TRUE), NA))
+  live <- which(vapply(job$steps, function(s) grepl("secrets.GMAIL", step_text(s), fixed = TRUE), NA))
+  expect_length(mark, 1L)
+  expect_equal(live, mark + 1L)
+  step <- job$steps[[mark]]
+  expect_equal(step[["if"]], job$steps[[live]][["if"]])
+  expect_equal(job$outputs$pipeline_reached, paste0("${{ steps.", step$id, ".outputs.reached }}"))
+  env <- Filter(function(s) grepl("email_alert.sh", s$run %||% ""), workflow_steps(wf, "email-alert"))[[1]]$env
+  expect_equal(env$PIPELINE_REACHED, "${{ needs.update-data.outputs.pipeline_reached }}")
+  expect_equal(env$UPDATE_RESULT, "${{ needs.update-data.result }}")
+  out <- withr::local_tempfile()
+  withr::with_envvar(c(GITHUB_OUTPUT = out), system2("bash", c("-c", shQuote(step$run))))
+  expect_equal(readLines(out), "reached=true")
+})
 
 test_that("the status reaches a job of its own that a dry run never starts", {
   wf <- read_workflow("data-update.yml")

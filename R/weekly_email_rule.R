@@ -61,7 +61,9 @@ weekly_email_last_day <- function(last_sent, today) {
 }
 
 # Why the record is not usable. The script hands on the names of wrong tags as
-# "unknown:<tag> <tag>"; they stay wrong until somebody deletes them.
+# "unknown:<tag> <tag>"; they stay wrong until somebody deletes them. Git allows
+# names that a shell or GitHub would run or format, so any other character than the
+# plain ones is shown as "?", and only a plain name gets a command.
 weekly_email_unknown_reason <- function(last_sent) {
   text <- if (is.character(last_sent) && length(last_sent) == 1L && !is.na(last_sent)) last_sent else ""
   tags <- if (startsWith(text, "unknown:")) {
@@ -72,10 +74,19 @@ weekly_email_unknown_reason <- function(last_sent) {
   if (length(tags) == 0L) {
     return("the day of the last weekly email could not be read, so none was sent; the next live data update tries again")
   }
+  tags <- gsub("[^A-Za-z0-9._/-]", "?", tags, perl = TRUE, useBytes = TRUE)
+  plain <- !grepl("?", tags, fixed = TRUE)
+  remedy <- c(
+    if (any(plain)) paste0("`git push origin --delete ", paste0("refs/tags/", tags[plain], collapse = " "), "`"),
+    if (any(!plain)) {
+      paste0("on the repository's tags page delete ", paste0("`", tags[!plain], "`", collapse = ", "),
+             " (each ? is a character not shown here)")
+    }
+  )
   paste0(
-    "the record of the last weekly email is wrong, so none was sent: ", paste(tags, collapse = ", "),
-    " on the remote does not name a day up to today. No email is sent until it is deleted: git push origin --delete ",
-    paste0("refs/tags/", tags, collapse = " "),
+    "the record of the last weekly email is wrong, so none was sent: ", paste0("`", tags, "`", collapse = ", "),
+    " on the remote does not name a day up to today. No email is sent until it is deleted: ",
+    paste(remedy, collapse = ", and "),
     ". If an email was sent, then record its day: scripts/weekly_email_record.sh record YYYY-MM-DD"
   )
 }

@@ -8,7 +8,8 @@
 #       Writes last_sent=YYYY-MM-DD (the newest tag), last_sent=none (the remote
 #       answered and has no such tag), last_sent=unknown (no answer after 3 tries)
 #       or last_sent=unknown:TAG [TAG ...] (tags that do not name a day up to
-#       today; R/weekly_email_rule.R puts them and the remedy in the issue).
+#       today; R/weekly_email_rule.R puts them and the remedy in the issue; a
+#       character other than A-Z a-z 0-9 . _ / - is written as "?").
 #       Exit status: 0 known, 3 unknown.
 #   weekly_email_record.sh record YYYY-MM-DD
 #       Adds the tag. Writes recorded=true or recorded=false. A tag that is
@@ -30,6 +31,7 @@
 
 set -uo pipefail
 export GIT_TERMINAL_PROMPT=0
+export LC_ALL=C # so that A-Z means these letters only
 
 prefix="weekly-email-sent"
 remote="origin"
@@ -62,31 +64,46 @@ emit() {
   fi
 }
 
-# Names after the prefix, one per line. Non-zero when the remote did not answer,
-# which is not the same as an empty list.
-recorded_days() {
+# Full names of the tags, one per line. Non-zero when the remote did not answer,
+# which is not the same as an empty list. Git matches the pattern at the end of a
+# name too, so x/refs/tags/PREFIX/DAY is listed; read_last() finds it wrong.
+recorded_tags() {
   local refs
-  refs="$(git ls-remote "$remote" "refs/tags/${prefix}/*")" || return 1
-  [ -z "$refs" ] || printf '%s\n' "$refs" | sed -e "s|^.*refs/tags/${prefix}/||" -e 's|\^{}$||'
+  refs="$(git ls-remote --refs --tags "$remote" "refs/tags/${prefix}/*")" || return 1
+  [ -z "$refs" ] || printf '%s\n' "$refs" | cut -f 2 | sed -e 's|^refs/tags/||'
 }
 
 read_last() {
-  local try days day bad=""
+  local try tags tag bad="" plain="" odd="" remedy
   for try in 1 2 3; do
-    if days="$(recorded_days)"; then
-      if [ -z "$days" ]; then
+    if tags="$(recorded_tags)"; then
+      if [ -z "$tags" ]; then
         emit "last_sent=none"
         return 0
       fi
-      while IFS= read -r day; do
-        is_past_day "$day" || bad="${bad}${bad:+ }${prefix}/${day}"
-      done <<<"$days"
+      while IFS= read -r tag; do
+        if [[ "$tag" == "$prefix"/* ]] && is_past_day "${tag#"$prefix"/}"; then
+          continue
+        fi
+        # Git allows names that a shell, the log or GitHub would run or format
+        tag="${tag//[^A-Za-z0-9._\/-]/?}"
+        bad="${bad}${bad:+ }${tag}"
+        case "$tag" in
+          *\?*) odd="${odd}${odd:+ }${tag}" ;;
+          *) plain="${plain} refs/tags/${tag}" ;;
+        esac
+      done <<<"$tags"
       if [ -n "$bad" ]; then
-        echo "::warning title=Weekly email record::not a day up to today: ${bad}. Every email is held back until this is deleted: git push origin --delete ${bad}"
+        remedy="${plain:+git push origin --delete${plain}}"
+        if [ -n "$odd" ]; then
+          remedy="${remedy}${remedy:+, and }on the repository's tags page delete ${odd}"
+        fi
+        echo "::warning title=Weekly email record::not a day up to today: ${bad}. Every email is held back until this is deleted: ${remedy}"
         emit "last_sent=unknown:${bad}"
         return 3
       fi
-      emit "last_sent=$(printf '%s\n' "$days" | sort | tail -n 1)"
+      tag="$(printf '%s\n' "$tags" | sort | tail -n 1)"
+      emit "last_sent=${tag#"$prefix"/}"
       return 0
     fi
     echo "try ${try}: the remote did not answer"
@@ -98,9 +115,9 @@ read_last() {
 }
 
 record_day() {
-  local day="$1" try days tree commit
+  local day="$1" try tags tree commit
   for try in 1 2 3; do
-    if days="$(recorded_days)" && printf '%s\n' "$days" | grep -Fxq "$day"; then
+    if tags="$(recorded_tags)" && printf '%s\n' "$tags" | grep -Fxq "${prefix}/${day}"; then
       emit "recorded=true"
       return 0
     fi

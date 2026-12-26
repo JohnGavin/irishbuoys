@@ -239,6 +239,115 @@ test_that("a wrong tag that is there already is named in the reason, with the wa
   expect_no_match(weekly_email_due("unknown", today = day)$reason, "delete", fixed = TRUE)
 })
 
+# Adds tags to the remote; `annotated` ones carry a message of their own
+add_tags <- function(repo, names, annotated = FALSE) {
+  git <- function(...) system2("git", c("-C", shQuote(file.path(repo, "remote.git")), ...), stdout = TRUE, stderr = TRUE)
+  tree <- git("hash-object", "-t", "tree", "-w", "/dev/null")
+  id <- c("-c", "user.name=t", "-c", "user.email=t@example.org")
+  commit <- git(id, "commit-tree", tree, "-m", "x")
+  for (name in names) {
+    out <- git(id, "tag", if (annotated) c("-a", "-m", "x"), shQuote(name), commit)
+    expect_null(attr(out, "status"), info = name) # git accepts the name
+  }
+}
+
+tags_left <- function(repo) {
+  system2("git", c("-C", shQuote(file.path(repo, "remote.git")), "tag", "--list"), stdout = TRUE)
+}
+
+# Pastes the command of a message into a shell, as a person would. NA: it has none.
+paste_command <- function(repo, text) {
+  command <- regmatches(text, regexpr("git push origin --delete ((?!`|\\. |, and ).)*", text, perl = TRUE))
+  if (length(command) == 0L) return(NA_integer_)
+  withr::with_dir(file.path(repo, "work"), {
+    out <- suppressWarnings(system2("bash", c("-c", shQuote(command)), stdout = TRUE, stderr = TRUE))
+  })
+  attr(out, "status") %||% 0L
+}
+
+read_reason <- function(read) weekly_email_due(sub("^last_sent=", "", read$outputs), today = day)$reason
+the_warning <- function(read) grep("^::warning", read$log, value = TRUE)
+
+test_that("a hostile tag name runs nothing, and breaks neither the log, the output nor the issue", {
+  repo <- record_repo()
+  hostile <- paste0("weekly-email-sent/", c(
+    "x;touch${IFS}PWNED;echo", "$(touch${IFS}PWNED)", "`touch${IFS}PWNED`", "a%0Ab", "</details><img/src=x>", "@someone", "\u00e9|b"
+  ))
+  add_tags(repo, c(hostile, "weekly-email-sent/test"))
+  read <- run_record(repo, "read")
+  expect_equal(read$exit, 3L)
+  expect_length(read$outputs, 1L)
+  expect_match(read$outputs, "^last_sent=unknown:[A-Za-z0-9._/? -]+$")
+  expect_length(the_warning(read), 1L)
+  # handed over as they are, the names are cleaned in R too
+  reasons <- list(the_warning(read), read_reason(read),
+                  weekly_email_due(paste0("unknown:", paste(c(hostile, "weekly-email-sent/test"), collapse = " ")), day)$reason)
+  for (text in reasons) {
+    expect_no_match(text, "[$;%<>@|\u00e9]|``")
+    expect_match(text, "x?touch??IFS?PWNED?echo", fixed = TRUE)
+    expect_match(text, "tags page", fixed = TRUE)
+  }
+  expect_equal(paste_command(repo, reasons[[1]]), 0L)
+  expect_false(file.exists(file.path(repo, "work", "PWNED")))
+  expect_setequal(tags_left(repo), hostile) # the harmless name is gone, nothing else
+  add_tags(repo, "weekly-email-sent/test")
+  expect_equal(paste_command(repo, reasons[[2]]), 0L)
+  expect_false(file.exists(file.path(repo, "work", "PWNED")))
+  expect_setequal(tags_left(repo), hostile)
+  # only hostile names: no command at all
+  left <- run_record(repo, "read")
+  expect_equal(paste_command(repo, the_warning(left)), NA_integer_)
+  expect_equal(paste_command(repo, read_reason(left)), NA_integer_)
+})
+
+test_that("a hostile name alone: pasting what the log or the issue says runs nothing", {
+  repo <- record_repo()
+  add_tags(repo, "weekly-email-sent/x;touch${IFS}PWNED;echo")
+  read <- run_record(repo, "read")
+  for (text in c(the_warning(read), read_reason(read))) {
+    paste_command(repo, text)
+    expect_false(file.exists(file.path(repo, "work", "PWNED")), info = text)
+    unlink(file.path(repo, "work", "PWNED"))
+  }
+})
+
+test_that("the command deletes an annotated tag, also when a branch has the same name", {
+  for (source in c("log", "reason")) {
+    repo <- record_repo()
+    add_tags(repo, "weekly-email-sent/test", annotated = TRUE)
+    remote <- shQuote(file.path(repo, "remote.git"))
+    system2("git", c("-C", remote, "branch", "weekly-email-sent/test", shQuote("refs/tags/weekly-email-sent/test^{commit}")))
+    read <- run_record(repo, "read")
+    expect_equal(read$outputs, "last_sent=unknown:weekly-email-sent/test")
+    text <- if (source == "log") the_warning(read) else read_reason(read)
+    expect_equal(paste_command(repo, text), 0L, info = source)
+    expect_equal(tags_left(repo), character(), info = source)
+    branches <- system2("git", c("-C", remote, "branch", "--list", shQuote("--format=%(refname:short)")), stdout = TRUE)
+    expect_equal(branches, "weekly-email-sent/test")
+  }
+})
+
+test_that("an annotated tag of a day is a record", {
+  repo <- record_repo()
+  add_tags(repo, "weekly-email-sent/2026-12-09", annotated = TRUE)
+  expect_equal(run_record(repo, "read")[c("exit", "outputs")], list(exit = 0L, outputs = "last_sent=2026-12-09"))
+})
+
+test_that("a longer tag that ends like a record is a wrong tag, not a day", {
+  for (tag in c("weekly-email-sent/x/refs/tags/weekly-email-sent/2026-01-02", "x/refs/tags/weekly-email-sent/2026-01-02",
+                "weekly-email-sent/weekly-email-sent/2026-01-02")) {
+    repo <- record_repo()
+    add_tags(repo, tag)
+    read <- run_record(repo, "read")
+    expect_equal(read[c("exit", "outputs")], list(exit = 3L, outputs = paste0("last_sent=unknown:", tag)))
+    # nor does it count as the record of that day
+    run_record(repo, "record", "2026-01-02")
+    expect_true("weekly-email-sent/2026-01-02" %in% tags_left(repo), info = tag)
+    expect_equal(paste_command(repo, read_reason(read)), 0L, info = tag)
+    expect_equal(run_record(repo, "read")$outputs, "last_sent=2026-01-02", info = tag)
+  }
+})
+
 # ---- the pipeline itself: the cache is not trusted ----
 
 test_that("a second pipeline run with nothing changed does not reuse 'sent' and does not send", {

@@ -4,9 +4,12 @@
 #
 # Input (environment): EMAIL_STATUS and EMAIL_REASON from
 # scripts/email_status.R, EMAIL_RECORDED from scripts/weekly_email_record.sh, all
-# by way of the outputs of update-data, and what gh_issue_for_label.sh needs
-# (GH_TOKEN, GITHUB_REPOSITORY).
+# by way of the outputs of update-data; UPDATE_RESULT, the result of that job, and
+# PIPELINE_REACHED, "true" once it got to the pipeline; and what
+# gh_issue_for_label.sh needs (GH_TOKEN, GITHUB_REPOSITORY).
 #
+#   cancelled before the pipeline (replaced while it waited, or by a person)
+#                   a notice only: no email was tried, and one that is due stays due.
 #   sent            and recorded: close an open issue labelled email-not-sent
 #                   (opened by the bot). Not recorded: report it, because the next
 #                   run would send a second email.
@@ -25,6 +28,12 @@ status="${EMAIL_STATUS:-}"
 reason="${EMAIL_REASON:-}"
 run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 body="${RUNNER_TEMP}/email_body.md"
+
+if [ "${UPDATE_RESULT:-}" = "cancelled" ] && [ -z "${PIPELINE_REACHED:-}" ]; then
+  echo "::notice title=Weekly email::the data update was cancelled before it reached the pipeline, so no email was tried; one that is due stays due"
+  echo "Weekly email: the data update was cancelled before it reached the pipeline." >>"$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
 
 if [ "$status" = "not_due" ]; then
   echo "::notice title=Weekly email::not due in this run: ${reason}"
@@ -50,7 +59,10 @@ case "$status" in
     reason="the tag that records it could not be pushed, or the step ran out of time; the log of the step has the error"
     effect="the next live data update may send a second email for the same week. To stop it, run scripts/weekly_email_record.sh record with the day of this run."
     ;;
-  held_unknown) what="the weekly email was held back, because it is not known when the last one was sent." ;;
+  held_unknown)
+    what="the weekly email was held back, because it is not known when the last one was sent."
+    effect="nobody received this report. None is sent until the day of the last one can be read; a wrong tag has to be deleted first. The site does not depend on it."
+    ;;
   held_period) what="the weekly email was held back, because its report was made for other days." ;;
   blocked_stale) what="the weekly email was refused, because the buoy data is too old." ;;
   error) what="the weekly email could not be delivered." ;;
@@ -62,7 +74,7 @@ case "$status" in
     ;;
 esac
 
-echo "::error title=${title}::${what} ${reason}"
+echo "::error title=${title}::${what} ${reason//\`/}"
 {
   echo "- **What:** ${what}"
   echo "- **Reason:** ${reason:-none was recorded (the status is '${status}')}"
