@@ -519,26 +519,46 @@ arguments:
 returns: p with an updatemenus entry added.
 ---
 kind: function
+name: rogue_wave_rule
+exported: true
+signature: rogue_wave_rule()
+arguments:
+  hmax, wave_height: Numeric vectors, in metres.
+  ratio, min_hs: The rule's two limits.
+  wave_fault: Optional logical vector, TRUE for a suspect reading.
+returns: 'rogue_wave_rule(): list with ratio, min_hs (m) and extreme_ratio.'
+---
+kind: function
+name: is_rogue_wave
+exported: true
+signature: is_rogue_wave(hmax, wave_height, wave_fault = NULL,ratio = rogue_wave_rule()$ratio,min_hs = rogue_wave_rule()$min_hs)
+---
+kind: function
+name: rogue_wave_rule_text
+exported: true
+signature: rogue_wave_rule_text()
+---
+kind: function
 name: detect_rogue_waves
 exported: true
-signature: detect_rogue_waves(con,threshold = 2.0,min_wave_height = 2.0,start_date = NULL,end_date = NULL,stations = NULL)
+signature: detect_rogue_waves(con,threshold = rogue_wave_rule()$ratio,min_wave_height = rogue_wave_rule()$min_hs,start_date = NULL,end_date = NULL,stations = NULL)
 arguments:
   con: DBI connection to DuckDB database
   end_date: Optional end date filter
-  min_wave_height: 'Minimum significant wave height to consider (default: 2m)'
+  min_wave_height: Minimum significant wave height to consider, in metres (default:...
   start_date: Optional start date filter
   stations: Optional vector of station IDs to filter
-  threshold: 'Hmax/WaveHeight ratio threshold (default: 2.0)'
+  threshold: 'Hmax/WaveHeight ratio threshold (default: \link[=rogue_wave_rule]{rogue_wave_rule()})'
 returns: Data frame of rogue wave events with associated conditions.
 ---
 kind: function
 name: analyze_rogue_statistics
 exported: true
-signature: analyze_rogue_statistics(con,threshold = 2.0,min_wave_height = 2.0)
+signature: analyze_rogue_statistics(con,threshold = rogue_wave_rule()$ratio,min_wave_height = rogue_wave_rule()$min_hs)
 arguments:
   con: DBI connection to DuckDB database
-  min_wave_height: 'Minimum significant wave height (default: 2m)'
-  threshold: 'Hmax/WaveHeight ratio threshold (default: 2.0)'
+  min_wave_height: 'Minimum significant wave height in metres (default: \link[=rogue_wave_rule]{rogue_wave_rule()})'
+  threshold: 'Hmax/WaveHeight ratio threshold (default: \link[=rogue_wave_rule]{rogue_wave_rule()})'
 returns: List containing rogue wave statistics by station and overall.
 ---
 kind: function
@@ -553,10 +573,10 @@ returns: Wave steepness (dimensionless)
 kind: function
 name: add_wave_metrics
 exported: true
-signature: add_wave_metrics(data, rogue_threshold = 2.0)
+signature: add_wave_metrics(data, rogue_threshold = rogue_wave_rule()$ratio)
 arguments:
   data: Data frame with wave_height, hmax, and wave_period columns
-  rogue_threshold: 'Threshold for rogue wave classification (default: 2.0)'
+  rogue_threshold: 'Threshold for rogue wave classification (default: \link[=rogue_wave_rule]{rogue_wave_rule()})'
 returns: 'Data frame with additional columns: rogue_ratio, is_rogue, steepness, danger_level'
 ---
 kind: function
@@ -571,13 +591,13 @@ returns: Character string with formatted report
 kind: function
 name: test_rogue_propagation
 exported: true
-signature: test_rogue_propagation(data,rogue_threshold = 2.0,min_wave_height = 2.0,station_pairs = NULL,propagation_speed_kmh = 30,n_permutations = 500,station_info = NULL)
+signature: test_rogue_propagation(data,rogue_threshold = rogue_wave_rule()$ratio,min_wave_height = rogue_wave_rule()$min_hs,station_pairs = NULL,propagation_speed_kmh = 30,n_permutations = 500,station_info = NULL)
 arguments:
   data: 'Data frame with columns: time (POSIXct), station_id (character), wave_height (numeric), hmax (numeric).'
-  min_wave_height: 'Minimum significant wave height in metres for a qualifying observation (default: 2.0).'
+  min_wave_height: 'Minimum significant wave height in metres for a qualifying observation (default: \link[=rogue_wave_rule]{rogue_wave_rule()}).'
   n_permutations: 'Number of permutations for the test (default: 500).'
   propagation_speed_kmh: 'Assumed deep-water group velocity in km/h (default: 30).'
-  rogue_threshold: 'Hmax/Hs ratio threshold for rogue classification (default: 2.0).'
+  rogue_threshold: 'Hmax/Hs ratio threshold for rogue classification (default: \link[=rogue_wave_rule]{rogue_wave_rule()}).'
   station_info: Optional data frame from \link[=get_station_info]{get_station_info()}.
   station_pairs: Optional list of character vectors, each of length 2, specifying directed pairs c(source, receiver).
 returns: 'List with: Data frame with columns: station1, station2, distance_km, theoretical_lag_hrs, n_rogue_s1, n_rogue_s2, co_occurrence_count, co_occurrence_rate, marginal_rate, perm_mean_rate, p_value, h3_significant (logical), h3_verdict.'
@@ -1155,7 +1175,7 @@ exported: true
 signature: flag_wave_faults(data)
 arguments:
   data: Data frame with time (POSIXct), station_id, wave_height (Hs, m) and hmax (m).
-returns: 'data with two columns added, in the original row order: wave_fault (logical, TRUE for a row in an episode) and wave_fault_reason (the first test a row fails, one of "ratio", "hmax_zero", "hmax_below_hs", "hs_stuck", or "episode" for a row that is only between or next to symptom rows; NA when not flagged).'
+returns: 'data with three columns added, in the original row order: Logical, TRUE for a row in an episode.'
 ---
 kind: function
 name: mask_faulty_hmax
@@ -1163,15 +1183,20 @@ exported: true
 signature: mask_faulty_hmax(data)
 arguments:
   data: Data frame with time (POSIXct), station_id, wave_height (Hs, m) and hmax (m).
-returns: data with wave_fault, wave_fault_reason and hmax_raw added and hmax set to NA where wave_fault is TRUE.
+returns: data with the columns of \link[=flag_wave_faults]{flag_wave_faults()} and hmax_raw (and, from mask_wave_faults(), wave_height_raw) added.
+---
+kind: function
+name: mask_wave_faults
+exported: true
+signature: mask_wave_faults(data)
 ---
 kind: function
 name: summarise_wave_faults
 exported: true
 signature: summarise_wave_faults(flagged)
 arguments:
-  flagged: Output of \link[=flag_wave_faults]{flag_wave_faults()} or \link[=mask_faulty_hmax]{mask_faulty_hmax()}.
-returns: Data frame with station_id, n_rows, n_fault (rows in an episode), n_episode_only (rows flagged only for lying between or next to symptom rows) and share_fault.
+  flagged: Output of \link[=flag_wave_faults]{flag_wave_faults()}, \link[=mask_faulty_hmax]{mask_faulty_hmax()} or \link[=mask_wave_faults]{mask_wave_faults()}.
+returns: 'Data frame with one row per station: Rows.'
 ---
 kind: function
 name: incremental_update
