@@ -19,10 +19,10 @@ is_live_gated <- function(...) {
 # deploying, opening issues, or sending mail.
 side_effect_pattern <- paste(
   c(
+    "weekly_email_record\\.sh record",
     "git (push|commit)", "actions/deploy-pages", "upload-pages-artifact",
     "configure-pages", "huggingface\\.co", "gh (issue|pr) ", "gh api",
-    "smtp", "secrets\\.GMAIL", "email_alert\\.sh",
-    "weekly_email_record\\.sh record"
+    "smtp", "secrets\\.GMAIL", "email_alert\\.sh"
   ),
   collapse = "|"
 )
