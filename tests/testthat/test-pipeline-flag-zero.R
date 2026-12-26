@@ -14,6 +14,7 @@ flag_zero_db <- function(env = parent.frame()) {
   rows$hmax[30] <- 2.4 * rows$wave_height[30] # one plausible rogue wave
   rows$wave_height[50] <- 16                  # one wave-height outlier
   rows$hmax[50] <- 26
+  rows$wave_period[50] <- 14                  # as long as so high a sea needs
   make_obs_db(rows, env = env)
 }
 

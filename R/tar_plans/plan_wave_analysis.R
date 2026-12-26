@@ -82,8 +82,8 @@ plan_wave_analysis <- list(
         analysis_per_station_M6
       )
       cli::cli_alert_success("Loaded {nrow(data)} observations with a usable quality flag")
-      # Hmax of rows in sensor-fault episodes, and Hs of stuck records, are set
-      # to NA (raw values kept in hmax_raw and wave_height_raw) so rogue-wave
+      # Hmax of rows in sensor-fault episodes, and Hs and mean period of repeated
+      # or impossible records, are set to NA (raw values kept in *_raw) so rogue-wave
       # counts, return levels, lags, trends and records leave them out. No row
       # is removed. See R/wave_faults.R.
       data <- mask_wave_faults(data)
@@ -91,7 +91,7 @@ plan_wave_analysis <- list(
         "{sum(data$wave_fault)} row{?s} in suspected sensor-fault episodes: Hmax left out"
       )
       cli::cli_alert_info(
-        "{sum(data$wave_stuck)} of them repeat the record of the hour before: Hs left out"
+        "{sum(data$wave_hs_fault)} row{?s} with a repeated or impossible record: Hs left out"
       )
       validate_buoy_data(data, "analysis_data", min_rows = 100)
     }

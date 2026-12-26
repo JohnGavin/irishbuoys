@@ -531,14 +531,15 @@ curl -O https://johngavin.github.io/irishbuoys/vignettes/data/buoy_data.parquet
 Read in R with [`arrow::read_parquet()`](https://arrow.apache.org/docs/r/){target="_blank"}
 or in Python with `pandas.read_parquet()`.
 
-The file keeps every reading as recorded, sensor faults included. Three columns
+The file keeps every reading as recorded, sensor faults included. Four columns
 added by this package let you leave suspect readings out, as the published
 figures do (the [data dictionary](#data-dictionary) describes them):
 
 ```r
 d <- arrow::read_parquet("buoy_data.parquet")
 d$hmax[d$wave_fault | d$wave_fault_reason %in% "hmax_floor"] <- NA
-d$wave_height[d$wave_stuck] <- NA
+d$wave_height[d$wave_hs_fault] <- NA
+d$wave_period[d$wave_hs_fault] <- NA
 ```
 
 ```{r bulk-validate}

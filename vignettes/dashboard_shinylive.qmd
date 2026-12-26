@@ -481,18 +481,20 @@ server <- function(input, output, session) {
   })
 
   # The published file marks suspected sensor faults (wave_fault,
-  # wave_fault_reason, wave_stuck). Unless the reader asks for them, those wave
+  # wave_fault_reason, wave_stuck, wave_hs_fault). Unless the reader asks for them, those wave
   # readings are blanked here; no row is dropped. An older file has no marks:
   # then nothing can be left out, and the Notes tab says so.
   has_fault_marks <- reactive({
-    all(c("wave_fault", "wave_fault_reason", "wave_stuck") %in% names(raw_buoy_data()))
+    all(c("wave_fault", "wave_fault_reason", "wave_stuck", "wave_hs_fault") %in%
+          names(raw_buoy_data()))
   })
 
   buoy_data <- reactive({
     data <- raw_buoy_data()
     if (has_fault_marks() && !isTRUE(input$show_faults)) {
       data$hmax[data$wave_fault | data$wave_fault_reason %in% "hmax_floor"] <- NA
-      data$wave_height[data$wave_stuck] <- NA
+      data$wave_height[data$wave_hs_fault] <- NA
+      data$wave_period[data$wave_hs_fault] <- NA
     }
     data
   })
@@ -782,6 +784,8 @@ server <- function(input, output, session) {
       " Max Wave readings marked as suspected sensor faults\n",
       format(sum(data$wave_stuck), big.mark = ","),
       " hours with an unchanged repeat of the wave record (Signif Wave too)\n",
+      format(sum(data$wave_hs_fault & !data$wave_stuck), big.mark = ","),
+      " more hours with a Signif Wave of zero, one too steep to exist, or a failing sensor\n",
       format(sum(data$wave_fault_reason %in% "hmax_floor"), big.mark = ","),
       " Max Wave readings of 0 in calm sea, treated as missing\n",
       if (isTRUE(input$show_faults)) "All of them are shown." else "They are left out of every tab."

@@ -1247,7 +1247,7 @@ exported: true
 signature: flag_wave_faults(data)
 arguments:
   data: Data frame with time (POSIXct), station_id, wave_height (Hs, m) and hmax (m).
-returns: 'data with three columns added, in the original row order: Logical, TRUE for a row in an episode.'
+returns: 'data with four columns added, in the original row order: Logical, TRUE for a row in an episode.'
 ---
 kind: function
 name: mask_faulty_hmax
@@ -1255,7 +1255,7 @@ exported: true
 signature: mask_faulty_hmax(data)
 arguments:
   data: Data frame with time (POSIXct), station_id, wave_height (Hs, m) and hmax (m).
-returns: data with the columns of \link[=flag_wave_faults]{flag_wave_faults()} and hmax_raw (and, from mask_wave_faults(), wave_height_raw) added.
+returns: data with the columns of \link[=flag_wave_faults]{flag_wave_faults()} and hmax_raw (and, from mask_wave_faults(), wave_height_raw and, when there is a wave_period, wave_period_raw) added.
 ---
 kind: function
 name: mask_wave_faults

@@ -93,12 +93,14 @@ ib_rogue_ratio_thresholds <- function() {
   n_input <- nrow(data)
   raw_hs <- .raw_reading(data, "wave_height")
   raw_hmax <- .raw_reading(data, "hmax")
+  raw_tz <- .raw_reading(data, "wave_period")
   not_recorded <- is.na(data$time) | is.na(data$station_id) | is.na(raw_hs) |
-    is.na(raw_hmax) | is.na(data$wave_period)
-  has_na <- not_recorded | is.na(data$wave_height) | is.na(data$hmax)
+    is.na(raw_hmax) | is.na(raw_tz)
+  has_na <- not_recorded | is.na(data$wave_height) | is.na(data$hmax) |
+    is.na(data$wave_period)
   left_out <- has_na & !not_recorded
   calm <- left_out & (data[["wave_fault_reason"]] %||% rep(NA, n_input)) %in% "hmax_floor"
-  recorded <- !not_recorded & raw_hs > 0 & data$wave_period > 0
+  recorded <- !not_recorded & raw_hs > 0 & raw_tz > 0
   kept <- data[!has_na, , drop = FALSE]
   computable <- kept$wave_height > 0 & kept$wave_period > 0
   n_not_computable <- sum(!computable)

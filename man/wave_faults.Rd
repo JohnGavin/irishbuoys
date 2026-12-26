@@ -20,6 +20,7 @@ they are marked, left out of the \code{Hmax}-based figures, and counted wherever
 such a figure appears.
 }
 \details{
+\strong{Faults of \code{Hmax}, and repeated records.}
 A row shows a \strong{symptom} of a fault when, at one station, it has any of:
 \describe{
 \item{\code{ratio}}{\code{Hmax / Hs} above \code{max_hmax_hs_ratio}. Waves in one sea
@@ -43,6 +44,34 @@ one \strong{episode}. Every row of the station from \code{pad_hours} before the 
 to \code{pad_hours} after the last symptom row of the episode is flagged, so
 the in-between rows (such as the 14:00 row on 2026-10-23, ratio 2.77) go
 with it.
+
+\strong{An \code{Hs} that no sea can have.} Two kinds of false \code{Hs} are marked one by
+one, without the hours beside them, because those are in line with the rest
+of the record:
+\describe{
+\item{\code{steep}}{Steepness (\code{Hs} divided by the wavelength that belongs to
+the mean period, \code{\link[=calculate_wave_steepness]{calculate_wave_steepness()}}) above \code{max_steepness}.
+Waves break long before that. Five hours at M6 in June to August 2019,
+one of them with 15.7 m between hours of 3.1 and 2.9 m. The next highest
+value in the record is 0.096.}
+\item{\code{hs_zero}}{\code{Hs} of exactly 0. The open sea is never flat; the lowest
+other \code{Hs} in the record is 0.08 m, and the wind in these hours was often
+above 10 knots.}
+}
+A jump from the hours beside it is NOT used as a sign of a false \code{Hs}. At M5
+in February 2021 the sensor kept sending an old record, and there the values
+that jump are the real ones.
+
+\strong{Run-down.} A sensor that loses its signal can pass through small false
+values on its way to 0. At M3 on 14 March 2026 \code{Hs} read 2.0, 0.35 and 0.12 m
+in the three hours before 33 hours of 0, with a directional spread of 257 to
+290 degrees (50 to 117 the day before) and 18 knots of wind. A row that is
+in an \code{Hmax} fault episode and at most \code{merge_gap_hours} from an \code{Hs} of 0
+therefore loses its \code{Hs} too.
+
+\code{wave_hs_fault} is \code{TRUE} for every row whose \code{Hs} is to be left out:
+repeated, too steep, 0, or run-down. The mean period of such a row belongs to
+the same bad record and is left out with it.
 
 \strong{Calm sea is not a fault.} The buoy reports \code{Hmax} in steps of 0.1 to
 0.2 m and gives 0 when the waves are too small for it. In the 2019-2026
@@ -75,7 +104,7 @@ chance runs reach 23.
 A run of unchanged \code{Hs} and period in which a direction or the spread still
 changes is never called stuck, however long it is.
 
-The limits are package conventions chosen from the October 2026 fault and
+The limits are package conventions chosen from the faults named here and
 the 2019-2026 record (see \code{tests/testthat/test-wave-faults.R}), not
 published limits.
 }

@@ -10,7 +10,8 @@ wave_plans <- c(
 # M2: the real fault of October 2026 (162 repeated records, Hmax to 22 m).
 # M4: a wave record repeated once, with a would-be rogue wave in it.
 # M5: calm sea with Hmax 0.
-# M6: one genuine rogue wave, and one in a sea below 2 m, which is none.
+# M6: one genuine rogue wave, and one in a sea below 2 m, which is none; an Hs
+#     too steep for its period, and one of exactly 0.
 # M3: hours with wind and no wave reading.
 masking_db <- function(env = parent.frame()) {
   m2 <- read_m2_fault_fixture()
@@ -38,6 +39,8 @@ masking_db <- function(env = parent.frame()) {
   m6$hmax[40] <- 9
   m6$wave_height[80] <- 1.5
   m6$hmax[80] <- 3.6
+  m6[120, c("wave_height", "hmax", "wave_period")] <- c(15.703, NA, 5.977)
+  m6[130, c("wave_height", "hmax")] <- 0
   m3 <- sea("M3")
   m3[1:60, c("wave_height", "hmax", "wave_period")] <- NA_real_
   make_obs_db(rbind(m2, m3, m4, m5, m6), env = env)
@@ -65,6 +68,12 @@ test_that("analysis_data leaves out Hmax in fault episodes and Hs in repeated re
   expect_false(any(m5$wave_fault))
   expect_equal(sum(is.na(m5$hmax)), sum(m5$hmax_raw == 0))
   expect_false(anyNA(m5$wave_height))
+  # an impossible height and a height of 0, with their periods
+  m6 <- a[a$station_id == "M6", ]
+  expect_equal(which(is.na(m6$wave_height)), c(120L, 130L))
+  expect_equal(which(is.na(m6$wave_period)), c(120L, 130L))
+  expect_equal(max(m6$wave_height, na.rm = TRUE), 4)
+  expect_equal(max(m6$wave_height_raw), 15.703)
 })
 
 test_that("an hour with wind and no wave reading counts in the wind results", {
@@ -120,12 +129,14 @@ test_that("the published Parquet file marks faults and keeps every reading", {
   run <- eval(call("function", NULL, as.call(c(quote(`{`), as.list(command)))), env)
   path <- withr::with_dir(dir, normalizePath(suppressMessages(run())))
   p <- as.data.frame(arrow::read_parquet(path))
-  expect_true(all(c("wave_fault", "wave_fault_reason", "wave_stuck") %in% names(p)))
+  expect_true(all(c("wave_fault", "wave_fault_reason", "wave_stuck", "wave_hs_fault") %in% names(p)))
   expect_equal(max(p$hmax, na.rm = TRUE), 21.719)
   expect_equal(sum(p$wave_stuck), 164L)
   # the published advice gives the published figures
   p$hmax[p$wave_fault | p$wave_fault_reason %in% "hmax_floor"] <- NA
   expect_equal(max(p$hmax, na.rm = TRUE), 9)
+  expect_equal(max(p$wave_height, na.rm = TRUE), 15.703)
+  expect_equal(max(p$wave_height[!p$wave_hs_fault], na.rm = TRUE), 4)
   # and the data dictionary describes each added column
   expect_true(all(setdiff(names(p), names(fill_obs_columns(data.frame(time = 1, station_id = "M2")))) %in%
                     get_data_dictionary()$variable))
