@@ -185,7 +185,7 @@ test_that("generate_weekly_summary: valid call with all defaults", {
   expect_named(result, c(
     "current_week", "previous_week", "historical",
     "extreme_events", "ingestion_stats", "data_coverage",
-    "db_stats", "update_result", "report_date", "period"
+    "db_stats", "update_result", "report_date", "period", "suspect_readings"
   ), ignore.order = TRUE)
 })
 
@@ -351,6 +351,7 @@ test_that("create_email_summary: empty current_week (edge case - graceful handli
 
 # generate_and_send_summary() tests
 test_that("generate_and_send_summary: NULL recipient", {
+  local_project_db()
   withr::with_envvar(
     c(GMAIL_USERNAME = "", GMAIL_APP_PASSWORD = ""),
     {
@@ -361,6 +362,7 @@ test_that("generate_and_send_summary: NULL recipient", {
 })
 
 test_that("generate_and_send_summary: empty string recipient", {
+  local_project_db()
   withr::with_envvar(
     c(GMAIL_USERNAME = "", GMAIL_APP_PASSWORD = ""),
     {
@@ -371,6 +373,7 @@ test_that("generate_and_send_summary: empty string recipient", {
 })
 
 test_that("generate_and_send_summary: invalid email format", {
+  local_project_db()
   withr::with_envvar(
     c(GMAIL_USERNAME = "", GMAIL_APP_PASSWORD = ""),
     {
@@ -384,6 +387,7 @@ test_that("generate_and_send_summary: invalid email format", {
 })
 
 test_that("generate_and_send_summary: special characters in email", {
+  local_project_db()
   withr::with_envvar(
     c(GMAIL_USERNAME = "", GMAIL_APP_PASSWORD = ""),
     {
@@ -397,6 +401,7 @@ test_that("generate_and_send_summary: special characters in email", {
 })
 
 test_that("generate_and_send_summary: no credentials (saves to file)", {
+  local_project_db()
   withr::with_envvar(
     c(GMAIL_USERNAME = "", GMAIL_APP_PASSWORD = ""),
     {
@@ -414,6 +419,7 @@ test_that("generate_and_send_summary: no credentials (saves to file)", {
 })
 
 test_that("generate_and_send_summary: valid call with defaults", {
+  local_project_db()
   withr::with_envvar(
     c(GMAIL_USERNAME = "", GMAIL_APP_PASSWORD = ""),
     {
@@ -422,7 +428,8 @@ test_that("generate_and_send_summary: valid call with defaults", {
       expect_named(result, c(
         "current_week", "previous_week", "historical",
         "extreme_events", "ingestion_stats", "data_coverage",
-        "db_stats", "update_result", "report_date", "period"
+        "db_stats", "update_result", "report_date", "period", "suspect_readings",
+        "week_over_week"
       ), ignore.order = TRUE)
     }
   )

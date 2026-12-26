@@ -18,9 +18,16 @@ Data frame with one row per station pair containing:
 \itemize{
 \item station1, station2: station pair
 \item distance_km: distance between stations
-\item optimal_lag: lag with max correlation
+\item optimal_lag: lag with max correlation, positive when station1 leads (see
+\code{\link[=cross_correlation_stations]{cross_correlation_stations()}})
 \item max_correlation: correlation at optimal lag
-\item expected_lag: expected lag based on wave propagation (~30 km/h)
+\item expected_lag: expected travel time (hours) of swell over the straight-line
+distance at the deep-water group velocity for a period of 10 s; \code{NA} when
+the line crosses land or could not be checked
+\item n_obs: hours in which both stations have a reading
+\item n_pairs_optimal: hour pairs behind the correlation at the optimal lag
+\item sea_path: \code{"clear"}, \code{"land"} or \code{"unknown"} (see \code{read_station_paths()})
+\item expected_lag_text: \code{expected_lag}, or why there is none
 }
 }
 \description{

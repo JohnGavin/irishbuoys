@@ -8,7 +8,8 @@
 #' @return A data frame containing the complete data dictionary with columns:
 #' \itemize{
 #'   \item variable: Variable name as used in the dataset
-#'   \item category: Category (dimension, meteorological, oceanographic, quality)
+#'   \item category: Category (dimension, meteorological, oceanographic, quality;
+#'     derived = computed by this package, in the published Parquet file only)
 #'   \item units: Measurement units
 #'   \item data_type: R data type
 #'   \item description: Detailed description of the variable
@@ -50,13 +51,20 @@ get_data_dictionary <- function() {
       "SprTp",
 
       # Quality Control
-      "QC_Flag"
+      "QC_Flag",
+
+      # Added by this package to the published Parquet file
+      "wave_fault",
+      "wave_fault_reason",
+      "wave_stuck",
+      "wave_hs_fault"
     ),
     category = c(
       rep("dimension", 5),
       rep("meteorological", 7),
       rep("oceanographic", 9),
-      "quality"
+      "quality",
+      rep("derived", 4)
     ),
     units = c(
       # Dimension
@@ -71,7 +79,7 @@ get_data_dictionary <- function() {
       "meters", "seconds", "degrees_true", "degrees",
 
       # QC
-      NA
+      NA, NA, NA, NA, NA
     ),
     data_type = c(
       # Dimension
@@ -84,7 +92,7 @@ get_data_dictionary <- function() {
       rep("numeric", 9),
 
       # QC
-      "integer"
+      "integer", "logical", "character", "logical", "logical"
     ),
     description = c(
       # Dimension Variables
@@ -115,7 +123,30 @@ get_data_dictionary <- function() {
       "Directional spreading at spectral peak - wave direction variability",
 
       # Quality Control
-      "Data quality indicator: 0=unknown, 1=good, 9=missing"
+      "Data quality indicator: 0=unknown, 1=good, 9=missing",
+      paste0(
+        "TRUE when the wave reading is in a suspected sensor-fault episode (",
+        wave_fault_rule_text(), "). Computed by this package, not by the data ",
+        "provider. The recorded Hmax and WaveHeight are kept: filter on this ",
+        "column to leave them out"
+      ),
+      paste0(
+        "Why the reading is suspect: ratio, hmax_zero, hmax_below_hs, hs_stuck, ",
+        "hs_zero (Hs of exactly 0), steep (Hs too high for its wave period), ",
+        "or episode (an hour between or next to such readings). hmax_floor marks ",
+        "an Hmax of 0 in calm sea (Hs below ", .wave_fault_rules$hmax_floor_hs,
+        " m): not a fault, but treat that Hmax as missing"
+      ),
+      paste0(
+        "TRUE when the whole wave record is an unchanged repeat of the hour ",
+        "before or after, so that WaveHeight is not a new measurement either"
+      ),
+      paste0(
+        "TRUE when WaveHeight is to be left out: a repeated record (wave_stuck), ",
+        "a height of exactly 0, a height too steep for any sea, or an hour of a ",
+        "fault just before or after a height of 0. WavePeriod, Tp and the wave ",
+        "directions of such an hour are as doubtful"
+      )
     ),
     typical_range = c(
       # Dimension
@@ -146,7 +177,11 @@ get_data_dictionary <- function() {
       "0-180",
 
       # QC
-      "0, 1, 9"
+      "0, 1, 9",
+      "TRUE, FALSE",
+      "ratio, hmax_zero, hmax_below_hs, hs_stuck, hs_zero, steep, episode, hmax_floor, NA",
+      "TRUE, FALSE",
+      "TRUE, FALSE"
     ),
   )
 }
@@ -178,7 +213,7 @@ get_variable_docs <- function(variable = NULL) {
       definition = "Highest individual wave height observed during measurement period",
       calculation = "Direct measurement of largest wave from crest to preceding trough",
       importance = "Critical for structural design and extreme event analysis",
-      rogue_wave_threshold = "Hmax > 2 * WaveHeight indicates potential rogue wave"
+      rogue_wave_threshold = paste0("Rogue wave: ", rogue_wave_rule_text())
     ),
 
     WindSpeed = list(
@@ -194,7 +229,7 @@ get_variable_docs <- function(variable = NULL) {
       definition = "Maximum 3-second average wind speed in reporting period",
       importance = "Indicates wind variability and potential for damage",
       gust_factor = "Ratio of Gust/WindSpeed typically 1.3-2.0",
-      warning_thresholds = "Gust > 48 knots: gale warning, > 63 knots: storm warning"
+      use_in_this_package = "Gusts are shown for information. Storm classes and the storm alert use the sustained wind (WindSpeed), not the gust"
     ),
 
     DewPoint = list(
@@ -220,7 +255,11 @@ get_variable_docs <- function(variable = NULL) {
         "1" = "Good data - passed all QC tests",
         "9" = "Missing value - no data available"
       ),
-      usage = "Filter data using QC_Flag == 1 for highest quality analyses"
+      usage = paste(
+        "Keep rows with flags 0 and 1 (qc_filter_usable() or QC_Flag %in% c(0, 1)).",
+        "Every row from the provider currently carries flag 0, so a filter on",
+        "flag 1 alone returns no rows."
+      )
     )
   )
 

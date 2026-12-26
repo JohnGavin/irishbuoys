@@ -49,7 +49,7 @@ wave_stats <- query_buoy_data(
       MAX(wave_height) as max_wave_height,
       AVG(wave_period) as avg_wave_period
     FROM buoy_data
-    WHERE qc_flag = 1
+    WHERE qc_flag IN (0, 1)
       AND time >= CURRENT_DATE - INTERVAL '7 days'
     GROUP BY station_id
     ORDER BY station_id
@@ -57,29 +57,16 @@ wave_stats <- query_buoy_data(
 )
 print(wave_stats)
 
-# 5. Check for rogue waves
+# 5. Check for rogue waves of the last 30 days. detect_rogue_waves() applies the
+# package's one rule and leaves out suspected sensor faults, which a plain query
+# for Hmax above 2 times Hs would list as rogue waves.
 cli::cli_h2("Rogue Wave Detection")
-rogue_waves <- query_buoy_data(
-  con,
-  sql_query = "
-    SELECT
-      station_id,
-      time,
-      wave_height,
-      hmax,
-      ROUND(hmax / NULLIF(wave_height, 0), 2) as height_ratio
-    FROM buoy_data
-    WHERE hmax > 2 * wave_height
-      AND wave_height > 2
-      AND qc_flag = 1
-      AND time >= CURRENT_DATE - INTERVAL '30 days'
-    ORDER BY height_ratio DESC
-    LIMIT 10
-  "
-)
+rogue_waves <- detect_rogue_waves(con, start_date = Sys.Date() - 30) |>
+  dplyr::select("station_id", "time", "wave_height", "hmax", "rogue_ratio") |>
+  utils::head(10)
 
 if (nrow(rogue_waves) > 0) {
-  cli::cli_alert_warning("Found {nrow(rogue_waves)} potential rogue waves")
+  cli::cli_alert_warning("Rogue waves of the last 30 days, highest ratio first (at most 10 shown)")
   print(rogue_waves)
 } else {
   cli::cli_alert_success("No rogue waves detected")

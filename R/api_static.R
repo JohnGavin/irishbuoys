@@ -2,7 +2,8 @@
 #'
 #' @description
 #' Functions for generating static JSON API files served via GitHub Pages.
-#' These are written to `docs/api/v1/` and updated 6-hourly by CI.
+#' These are written to `docs/api/v1/` and updated on the schedule of
+#' `.github/workflows/data-update.yml`.
 #'
 #' @family api
 #' @name api_static
@@ -80,12 +81,15 @@ generate_api_index <- function(
       list(
         endpoint = "rogue-waves.json",
         url = paste0(base_url, "rogue-waves.json"),
-        description = "Detected rogue wave events (Hmax > 2x significant wave height)"
+        description = paste0("Detected rogue wave events (", rogue_wave_rule_text(), ")")
       ),
       list(
         endpoint = "return-levels.json",
         url = paste0(base_url, "return-levels.json"),
-        description = "GPD return levels per station for 1, 5, 10-year periods (avg wave, rogue wave, avg wind, wind gust)"
+        description = paste0(
+          "GPD return levels per station for 1, 5, 10-year periods: avg_wave (Hs), rogue_wave (the highest single ",
+          "wave of a record, Hmax, over all readings; not only rogue waves), avg_wind, wind_gust"
+        )
       ),
       list(
         endpoint = "data-dictionary.json",
@@ -120,7 +124,7 @@ generate_api_index <- function(
       list(
         endpoint = "trends.json",
         url = paste0(base_url, "trends.json"),
-        description = "Mann-Kendall trend tests and Sen's slope estimates per station/variable"
+        description = "Change per decade with its interval, and Mann-Kendall tests per station/variable"
       ),
       list(
         endpoint = "extremes.json",
@@ -197,9 +201,9 @@ generate_api_latest <- function(
 
 
   # Use window function (row_number) which DuckDB translates natively
-  # Include qc_flag 0 (unchecked) and 1 (good) — ERDDAP data arrives as flag 0
+  # Usable = qc_flag 0 (not checked) or 1 (good): ERDDAP data arrives as flag 0
   result <- buoy_tbl(con) |>
-    dplyr::filter(.data$qc_flag %in% c(0L, 1L)) |>
+    qc_filter_usable() |>
     dplyr::group_by(.data$station_id) |>
     dplyr::arrange(dplyr::desc(.data$time), .by_group = TRUE) |>
     dplyr::mutate(rn = dplyr::row_number()) |>
@@ -226,8 +230,10 @@ generate_api_latest <- function(
 #' update frequency, license, and citation.
 #'
 #' @param update_frequency Character, human-readable update schedule.
-#'   If NULL (default), uses "Every 6 hours (0:00, 6:00, 12:00, 18:00 UTC)".
-#'   Typically supplied dynamically from the `api_update_schedule` target.
+#'   If NULL (default), it is worded from the cron line of
+#'   `.github/workflows/data-update.yml`, or is "On a schedule" when that file is
+#'   not there (an installed package). The pipeline passes the
+#'   `api_update_schedule` target, which is worded the same way.
 #'
 #' @return A list with `_meta` and `data` fields suitable for
 #'   `jsonlite::toJSON()`.
@@ -241,7 +247,7 @@ generate_api_latest <- function(
 #' }
 generate_api_sources <- function(update_frequency = NULL) {
   if (is.null(update_frequency)) {
-    update_frequency <- "Every 6 hours (0:00, 6:00, 12:00, 18:00 UTC)"
+    update_frequency <- buoy_update_text()
   }
   .api_wrap(
     data = list(
@@ -274,12 +280,16 @@ generate_api_sources <- function(update_frequency = NULL) {
 #'
 #' @param dashboard_stats List, output from the `dashboard_stats` target
 #'   containing `station` (tibble) and `overall` (list) elements.
+#' @param parquet_newest Newest observation time inside the bulk Parquet, as
+#'   ISO 8601 UTC text (`"2026-12-23T12:00:00Z"`), published as
+#'   `data.parquet_newest`. `NA` (written as `null`) when it is not known; a
+#'   reader must then treat the Parquet's age as unknown, never as fresh.
 #'
 #' @return A list with `_meta` and `data` fields.
 #'
 #' @family api
 #' @export
-generate_api_status <- function(dashboard_stats) {
+generate_api_status <- function(dashboard_stats, parquet_newest = NA_character_) {
   station_df <- dashboard_stats$station
   overall <- dashboard_stats$overall
 
@@ -302,6 +312,7 @@ generate_api_status <- function(dashboard_stats) {
       n_stations = nrow(station_df),
       total_records = overall$total_records,
       date_range = as.character(overall$date_range),
+      parquet_newest = parquet_newest,
       stations = stations_list
     ),
     endpoint = "status",
@@ -309,19 +320,39 @@ generate_api_status <- function(dashboard_stats) {
   )
 }
 
+#' Annual Trend Fields for the API
+#'
+#' @param trend List from [calculate_annual_trends()].
+#' @return List of the fields shared by the `trends` and `seasonal` endpoints.
+#' @noRd
+api_annual_trend <- function(trend) {
+  list(
+    note = trend$note,
+    trend_supported = trend$trend_supported,
+    trend_per_decade = round(trend$trend_per_decade, 4),
+    p_value = round(trend$p_value, 4),
+    r_squared = round(trend$r_squared, 4),
+    estimate_per_decade = round(trend$estimate_per_decade, 4),
+    ci_low = round(trend$ci_low, 4),
+    ci_high = round(trend$ci_high, 4),
+    conf_level = trend$conf_level,
+    n_years = trend$n_years,
+    first_year = trend$first_year,
+    last_year = trend$last_year
+  )
+}
+
 #' Generate Trends Endpoint
 #'
 #' @description
-#' Returns Mann-Kendall trend tests per station/variable and overall
-#' annual trend statistics for wave height and wind speed.
+#' Returns Mann-Kendall trend tests per station/variable and the change per
+#' decade, with its interval, for wave height and wind speed.
 #'
-#' @param mann_kendall_per_station Named list of per-station Mann-Kendall
-#'   results. Each element is a station, containing named sub-elements
-#'   for each variable (e.g. `wave_height`, `wind_speed`), each with
-#'   `tau`, `p_value`, `trend_direction`.
-#' @param annual_trends_wave List with `annual_stats`, `trend_per_decade`,
-#'   `p_value`, `r_squared`.
-#' @param annual_trends_wind Same structure as `annual_trends_wave`.
+#' @param mann_kendall_per_station Named list of per-station results of
+#'   [mann_kendall_test()]. Each element is a station, containing named
+#'   sub-elements for each variable (e.g. `wave_height`, `wind_speed`).
+#' @param annual_trends_wave,annual_trends_wind Lists from
+#'   [calculate_annual_trends()].
 #'
 #' @return A list with `_meta` and `data` fields.
 #'
@@ -336,20 +367,15 @@ generate_api_trends <- function(
     data = list(
       mann_kendall = mann_kendall_per_station,
       annual_trends = list(
-        wave = list(
-          trend_per_decade = round(annual_trends_wave$trend_per_decade, 4),
-          p_value = round(annual_trends_wave$p_value, 4),
-          r_squared = round(annual_trends_wave$r_squared, 4)
-        ),
-        wind = list(
-          trend_per_decade = round(annual_trends_wind$trend_per_decade, 4),
-          p_value = round(annual_trends_wind$p_value, 4),
-          r_squared = round(annual_trends_wind$r_squared, 4)
-        )
+        wave = api_annual_trend(annual_trends_wave),
+        wind = api_annual_trend(annual_trends_wind)
       )
     ),
     endpoint = "trends",
-    description = "Mann-Kendall trend tests and Sen's slope estimates per station/variable"
+    description = paste(
+      "Change per decade within stations, with its interval, and Mann-Kendall",
+      "tests per station/variable, both on whole years"
+    )
   )
 }
 
@@ -475,6 +501,28 @@ generate_api_decomposition <- function(decomp_per_station) {
   )
 }
 
+#' Return Levels by Station, Variable and Interval Method
+#'
+#' @param ci The `ci_comparison_per_station` table: `station`, `variable`,
+#'   `method`, `return_period` and `return_level`.
+#' @return Nested list, station > variable > method > period (`"1yr"`), or `NULL`
+#'   when there is no comparison.
+#' @noRd
+api_return_level_methods <- function(ci) {
+  if (is.null(ci) || nrow(ci) == 0L) {
+    return(NULL)
+  }
+  ci <- ci[!is.na(ci$return_level), ]
+  by <- function(d, column, f) lapply(split(d, factor(d[[column]], unique(d[[column]]))), f)
+  by(ci, "station", function(st) {
+    by(st, "variable", function(v) {
+      by(v, "method", function(m) {
+        as.list(stats::setNames(round(m$return_level, 2), paste0(m$return_period, "yr")))
+      })
+    })
+  })
+}
+
 #' Generate Spatial Correlations Endpoint
 #'
 #' @description
@@ -513,7 +561,10 @@ generate_api_spatial <- function(pair_wave, pair_wind, pair_hmax) {
       hmax = round_pairs(pair_hmax)
     ),
     endpoint = "spatial",
-    description = "Cross-station correlation matrices for wave height, wind speed, Hmax"
+    description = paste(
+      "Cross-station correlation at the best lag for wave height, wind speed and Hmax.",
+      "optimal_lag is in hours.", lag_sign_note
+    )
   )
 }
 
@@ -599,19 +650,35 @@ generate_api_methods <- function() {
       ),
       mann_kendall = list(
         description = paste(
-          "Non-parametric trend test using Kendall's tau correlation",
-          "between time index and variable values."
+          "Kendall's tau between the year and its within-station,",
+          "within-month effect, one value per whole year, exact p-value."
         ),
         significance_level = 0.05,
+        min_years = trend_rules$min_years,
         trend_classification = list(
-          increasing = "tau > 0 and p < 0.05",
-          decreasing = "tau < 0 and p < 0.05",
-          no_trend = "p >= 0.05"
+          increasing = "tau > 0, p < 0.05 and at least min_years whole years",
+          decreasing = "tau < 0, p < 0.05 and at least min_years whole years",
+          not_established = "anything else; it does not mean that there is no trend"
         ),
         references = c(
           "Mann, H.B. (1945). Nonparametric tests against trend. Econometrica, 13, 245-259.",
           "Kendall, M.G. (1975). Rank Correlation Methods. Griffin, London."
         )
+      ),
+      annual_trend = list(
+        description = paste(
+          "Month means are compared between years at the same station and in the",
+          "same calendar month, giving one effect per year; a straight line is",
+          "fitted through the year effects. The interval comes from the scatter",
+          "of the years about the line, so correlated hours, months and stations",
+          "do not narrow it. It assumes that one year's scatter does not carry",
+          "over to the next."
+        ),
+        min_month_coverage = trend_rules$min_month_coverage,
+        min_year_months = trend_rules$min_year_months,
+        min_years = trend_rules$min_years,
+        conf_level = trend_rules$conf_level,
+        trend_per_decade = "null when there are fewer than min_years whole years"
       ),
       stl_decomposition = list(
         description = paste(
@@ -624,8 +691,19 @@ generate_api_methods <- function() {
         )
       ),
       rogue_wave_detection = list(
-        description = "Rogue waves detected where Hmax exceeds 2x significant wave height (Hs).",
-        criterion = "Hmax / Hs > 2.0",
+        description = paste(
+          "Rogue waves are readings whose highest single wave (Hmax) is much",
+          "higher than the significant wave height (Hs) of the same record."
+        ),
+        criterion = rogue_wave_rule_text(),
+        suspected_faults = paste0("Suspected sensor fault: ", wave_fault_rule_text(), "."),
+        wave_record_types = paste(
+          "The buoys have used two types of wave record. The newer type gives a",
+          "higher Hmax for the same sea, so counts are given by type as well and",
+          "must not be compared between years or buoys without it. The type is",
+          "read from the peak period, not from the wave heights. See",
+          wave_record_link("api")
+        ),
         references = c(
           "Haver, S. (2004). A possible freak wave event measured at the Draupner jacket January 1 1995.",
           "Kharif, C. & Pelinovsky, E. (2003). Physical mechanisms of the rogue wave phenomenon. Eur. J. Mech. B/Fluids, 22, 603-634."
@@ -641,11 +719,17 @@ generate_api_methods <- function() {
       ),
       cross_correlation = list(
         description = paste(
-          "Cross-correlation between station pairs at varying lags,",
-          "used to identify wave propagation patterns."
+          "Pearson correlation between two stations at each lag in hours,",
+          "over the hour pairs in which both have a reading (gaps stay gaps).",
+          "A lag with fewer than min_pairs pairs is not reported."
         ),
+        sign_convention = lag_sign_note,
         max_lag = 48,
-        expected_propagation_speed = "~30 km/h (swell)",
+        min_pairs = lag_min_pairs,
+        expected_propagation_speed = sprintf(
+          "%.1f km/h (deep-water group velocity at T = %g s)",
+          swell_group_velocity(swell_reference_period_s) * 3.6, swell_reference_period_s
+        ),
         references = c(
           "Hasselmann, K. et al. (1973). Measurements of wind-wave growth and swell decay during JONSWAP. Dt. Hydrogr. Z., A8(12), 1-95."
         )

@@ -13,26 +13,32 @@ NULL
 #'
 #' @description
 #' Returns a data frame with station metadata including coordinates and depths.
+#' The values are read from the committed snapshot
+#' `inst/extdata/station_snapshot.csv` (see [get_station_reference()] for the
+#' sources, fetch date and depth status of each value). Reading it needs no
+#' network, so storm alerts work during an ERDDAP outage.
 #'
-#' @return Data frame with columns: station_id, location, lat, lon, depth_m, distance_km
+#' @return Data frame with columns: station_id, location, lat, lon, depth_m,
+#'   distance_km. `location` is the compass area of the ERDDAP position from
+#'   [station_area()], for example `"North-west of Ireland"`; the source's own
+#'   place names are in [get_station_reference()]. `depth_m` is the EMODnet
+#'   modelled seabed depth at the ERDDAP position (metres below Lowest
+#'   Astronomical Tide), not a buoy measurement: see [station_depth_caveat()].
+#'   `distance_km` (distance from shore) is always `NA`: no published source
+#'   gives it, and the values it held before were unsourced. Use
+#'   [station_depth_category()] for depth classes.
 #' @export
 #' @examples
 #' get_station_info()
 get_station_info <- function() {
-
-data.frame(
-    station_id = c("M2", "M3", "M4", "M5", "M6"),
-    location = c(
-      "Southwest Ireland",
-      "Southwest Ireland",
-      "Southeast Ireland",
-      "West Ireland",
-      "Northwest Atlantic"
-    ),
-    lat = c(51.22, 51.22, 51.69, 51.69, 53.07),
-    lon = c(-9.99, -10.55, -6.70, -10.00, -15.93),
-    depth_m = c(155, 155, 62, 70, 3000),
-    distance_km = c(50, 65, 30, 55, 320),
+  ref <- read_station_snapshot()
+  data.frame(
+    station_id = ref$station_id,
+    location = ref$location,
+    lat = ref$lat,
+    lon = ref$lon,
+    depth_m = ref$depth_m,
+    distance_km = NA_real_,
     stringsAsFactors = FALSE
   )
 }
@@ -48,8 +54,11 @@ data.frame(
 #' @return Distance in kilometers
 #' @export
 #' @examples
-#' # Distance from M6 to M2
-#' haversine_distance(53.07, -15.93, 51.22, -9.99)
+#' # Distance from M6 to M2, from the station positions
+#' info <- get_station_info()
+#' m6 <- info[info$station_id == "M6", ]
+#' m2 <- info[info$station_id == "M2", ]
+#' haversine_distance(m6$lat, m6$lon, m2$lat, m2$lon)
 haversine_distance <- function(lat1, lon1, lat2, lon2) {
   # Earth's radius in km
 
@@ -104,29 +113,246 @@ station_distance_matrix <- function(station_info = NULL) {
   round(dist_matrix, 1)
 }
 
+#' Deep-Water Group Velocity of Swell
+#'
+#' The speed at which swell energy travels in deep water: `g * T / (4 * pi)`
+#' for a wave of period `T`. (The phase speed, `g * T / (2 * pi)`, is twice it.)
+#'
+#' @param period_s Wave period in seconds.
+#' @return Velocity in metres per second.
+#' @noRd
+swell_group_velocity <- function(period_s) {
+  9.80665 * period_s / (4 * pi)
+}
+
+#' Expected Swell Lags From Distances and Path Status
+#'
+#' @param dist Straight-line distances (km).
+#' @param status Path status of each (`"clear"`, `"land"`, `"unknown"`).
+#' @param periods_s Swell periods in seconds.
+#' @return Numeric matrix, one row per distance and one column per period, in
+#'   hours; `NA` unless the status is `"clear"`.
+#' @noRd
+expected_lag_values <- function(dist, status, periods_s = swell_periods_s) {
+  out <- vapply(periods_s, function(period) {
+    lag <- dist / (swell_group_velocity(period) * 3.6)
+    ifelse(status == "clear", lag, NA_real_)
+  }, numeric(length(dist)))
+  matrix(out, nrow = length(dist), ncol = length(periods_s))
+}
+
+#' Text for One Expected Lag
+#' @param lag Lag in hours (`NA` when none can be given).
+#' @param status Path status.
+#' @return Character vector: the lag to one decimal, or why there is none.
+#' @noRd
+format_expected_lag <- function(lag, status) {
+  ifelse(
+    status == "clear" & !is.na(lag), sprintf("%.1f", lag),
+    ifelse(status == "land", lag_text_land, lag_text_unknown)
+  )
+}
+
+#' Expected Travel Time of Swell From One Station to the Others
+#'
+#' @description
+#' For each other station, the straight-line distance from `from` (taken from the
+#' distance matrix) and the time swell of each period takes to cover it at its
+#' deep-water group velocity (`swell_group_velocity()`). A pair whose line crosses
+#' land gets no lag ("no direct path (land between)"), and a pair whose line could
+#' not be checked gets none either; see `read_station_paths()`. Rows run from the
+#' nearest station to the farthest, so the order and the lags both follow from
+#' the data; nothing in a document needs typing.
+#'
+#' @param dist_matrix Matrix from [station_distance_matrix()].
+#' @param from Station the swell starts at (default `"M6"`).
+#' @param periods_s Swell periods in seconds.
+#' @param paths Data frame from `read_station_paths()`.
+#' @return Data frame with `Target`, `Straight-line distance (km)` and one
+#'   `Lag (T=<period> s, h)` column per period (character: hours, or the reason
+#'   there is none).
+#' @noRd
+expected_lag_table <- function(dist_matrix, from = "M6", periods_s = swell_periods_s,
+                               paths = read_station_paths()) {
+  if (!from %in% rownames(dist_matrix)) {
+    cli::cli_abort(c("x" = "Station {.val {from}} is not in the distance matrix."))
+  }
+  dist <- dist_matrix[from, setdiff(colnames(dist_matrix), from)]
+  dist <- sort(dist)
+  status <- station_path_status(paths, rep(from, length(dist)), names(dist))
+  lags <- expected_lag_values(unname(dist), status, periods_s)
+  out <- data.frame(
+    Target = names(dist),
+    `Straight-line distance (km)` = round(unname(dist), 0),
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+  for (k in seq_along(periods_s)) {
+    out[[sprintf("Lag (T=%g s, h)", periods_s[k])]] <- format_expected_lag(lags[, k], status)
+  }
+  out
+}
+
+#' Sentence Summarising the Expected Lags From One Station
+#'
+#' @description
+#' The range of the lags in `expected_lag_table()`, and which stations have none,
+#' derived from the same data.
+#'
+#' @inheritParams expected_lag_table
+#' @return Character string.
+#' @noRd
+expected_lag_summary <- function(dist_matrix, from = "M6", periods_s = swell_periods_s,
+                                 paths = read_station_paths()) {
+  dist <- sort(dist_matrix[from, setdiff(colnames(dist_matrix), from)])
+  status <- station_path_status(paths, rep(from, length(dist)), names(dist))
+  lags <- expected_lag_values(unname(dist), status, periods_s)
+  parts <- character()
+  if (any(status == "clear")) {
+    parts <- c(parts, sprintf(
+      "Where the straight line from %s to a station stays over water (%s), swell of the periods above needs between %.1f and %.1f hours to cover it.",
+      from, paste(names(dist)[status == "clear"], collapse = ", "),
+      min(lags, na.rm = TRUE), max(lags, na.rm = TRUE)
+    ))
+  } else {
+    parts <- c(parts, sprintf("No straight line from %s stays over water, so no travel time is given.", from))
+  }
+  if (any(status == "land")) {
+    parts <- c(parts, sprintf(
+      "For %s the line crosses land, so there is no direct path and no travel time is given.",
+      paste(names(dist)[status == "land"], collapse = ", ")
+    ))
+  }
+  if (any(status == "unknown")) {
+    parts <- c(parts, sprintf(
+      "For %s the line could not be checked, so no travel time is given.",
+      paste(names(dist)[status == "unknown"], collapse = ", ")
+    ))
+  }
+  paste(parts, collapse = " ")
+}
+
+#' Sentence Stating the Group Velocities Used for Expected Lags
+#'
+#' @param periods_s Swell periods in seconds.
+#' @param paths Data frame from `read_station_paths()`, or `NULL` to leave out the
+#'   sentence about the land check.
+#' @return Character string, built from `swell_group_velocity()` (and, with
+#'   `paths`, the source and fetch date of the land check).
+#' @noRd
+expected_lag_note <- function(periods_s = swell_periods_s, paths = NULL) {
+  v <- swell_group_velocity(periods_s)
+  note <- paste0(
+    "Deep-water group velocity g \u00d7 T / (4\u03c0): ",
+    paste0("T = ", periods_s, " s: ", sprintf("%.1f", v), " m/s (",
+           sprintf("%.1f", v * 3.6), " km/h)", collapse = "; "),
+    ". Distances are straight lines."
+  )
+  if (!is.null(paths)) {
+    fetched <- sort(unique(stats::na.omit(paths$fetched)))
+    note <- paste0(
+      note, " Whether a line crosses land is read from EMODnet Bathymetry elevations ",
+      "sampled along it",
+      if (length(fetched) > 0) paste0(" (fetched ", paste(fetched, collapse = ", "), ")") else "",
+      "; a pair whose line crosses land has no direct path, so no lag is given."
+    )
+  }
+  note
+}
+
+# Fewest hour pairs a lag needs before its correlation is reported: 30 days of
+# hourly readings. Neighbouring hours are nearly copies of each other, so 720
+# pairs hold far fewer than 720 independent sea states.
+lag_min_pairs <- 720L
+
+# The one sign convention for a lag between two stations, as shown on the page
+# and in the API.
+lag_sign_note <- paste(
+  "A positive lag means the first station leads: its reading now goes with the",
+  "second station's reading that many hours later. A negative lag means the",
+  "second station leads."
+)
+
+#' Put Two Stations on One Full Hourly Grid
+#'
+#' Every hour from the first to the last reading of either station gets a
+#' position, and an hour without a reading is `NA`. A shift of k positions is
+#' then always k hours, however long the gaps are.
+#'
+#' @param data Data frame with `time`, `station_id` and `variable`.
+#' @param station1,station2 Station IDs.
+#' @param variable Variable name.
+#' @return List with `value1` and `value2`, numeric vectors of equal length.
+#' @noRd
+station_hour_grid <- function(data, station1, station2, variable) {
+  one <- function(station) {
+    d <- data[data$station_id == station & !is.na(data[[variable]]), ]
+    hour <- as.numeric(d$time) / 3600
+    off <- hour != round(hour)
+    if (any(off)) {
+      cli::cli_alert_info(
+        "{station}: {sum(off)} reading{?s} off the hour left out of the lag estimate"
+      )
+    }
+    if (anyDuplicated(hour[!off]) > 0) {
+      cli::cli_abort(c(
+        "x" = "Station {.val {station}} has more than one reading in the same hour.",
+        "i" = "Lags need one {.field {variable}} value per station and hour."
+      ))
+    }
+    list(hour = hour[!off], value = d[[variable]][!off])
+  }
+  s1 <- one(station1)
+  s2 <- one(station2)
+  hours <- c(s1$hour, s2$hour)
+  if (length(hours) == 0) return(list(value1 = numeric(), value2 = numeric()))
+  first <- min(hours)
+  size <- max(hours) - first + 1
+  fill <- function(s) replace(rep(NA_real_, size), s$hour - first + 1, s$value)
+  list(value1 = fill(s1), value2 = fill(s2))
+}
+
 #' Calculate Cross-Correlation Between Two Stations
 #'
 #' @description
-#' Computes cross-correlation function (CCF) between two stations for a given variable,
-#' identifying the optimal lag for prediction.
+#' Correlation between two stations at each lag from `-max_lag` to `max_lag`
+#' hours, and the lag at which it is strongest.
+#'
+#' Both series are put on a full hourly grid, with `NA` where there is no
+#' reading, so a lag is a number of hours even where the record has gaps. The
+#' value at a lag is the Pearson correlation over the hour pairs in which both
+#' stations have a reading. A lag with fewer than `min_pairs` pairs is refused:
+#' its correlation is `NA` and it cannot be the optimal lag.
+#'
+#' **Sign of a lag.** A positive lag means `station1` leads: its reading at hour
+#' t is paired with the reading of `station2` at hour t + lag. Every lag in this
+#' package has this sign.
 #'
 #' @param data Data frame with columns: time, station_id, and the variable
 #' @param station1,station2 Station IDs to compare
 #' @param variable Variable to analyze (default: "wave_height")
 #' @param max_lag Maximum lag in hours to test (default: 48)
+#' @param min_pairs Fewest hour pairs a lag needs (default: 720, 30 days of
+#'   hourly readings)
 #'
 #' @return List with:
-#'   - ccf: cross-correlation values at each lag
-#'   - optimal_lag: lag (hours) with maximum correlation
+#'   - ccf: correlation at each lag, `NA` for a refused lag
+#'   - lag_hours: the lags (hours)
+#'   - n_pairs: hour pairs behind each lag
+#'   - optimal_lag: lag (hours) with the largest absolute correlation
 #'   - max_correlation: correlation at optimal lag
-#'   - lag_hours: vector of lag values
+#'   - n_pairs_optimal: hour pairs at the optimal lag
+#'   - n_obs: hours in which both stations have a reading
+#'
+#'   If every lag is refused, `optimal_lag` and `max_correlation` are `NA` and
+#'   there is an `error` element.
 #'
 #' @examples
 #' \dontrun{
 #' data <- data.frame(
-#'   time = rep(seq(as.POSIXct("2024-01-01"), by = "hour", length.out = 100), 2),
-#'   station_id = rep(c("M2", "M3"), each = 100),
-#'   wave_height = c(rnorm(100, 3, 1), rnorm(100, 2.5, 0.8))
+#'   time = rep(seq(as.POSIXct("2024-01-01"), by = "hour", length.out = 1000), 2),
+#'   station_id = rep(c("M2", "M3"), each = 1000),
+#'   wave_height = c(rnorm(1000, 3, 1), rnorm(1000, 2.5, 0.8))
 #' )
 #' cross_correlation_stations(data, "M2", "M3")
 #' }
@@ -136,62 +362,52 @@ cross_correlation_stations <- function(
     station1,
     station2,
     variable = "wave_height",
-    max_lag = 48
+    max_lag = 48,
+    min_pairs = lag_min_pairs
 ) {
-  # Filter to each station
-  data1 <- data[data$station_id == station1, c("time", variable)]
-  data2 <- data[data$station_id == station2, c("time", variable)]
+  grid <- station_hour_grid(data, station1, station2, variable)
+  size <- length(grid$value1)
+  lag_hours <- seq.int(-as.integer(max_lag), as.integer(max_lag))
 
-  names(data1) <- c("time", "value1")
-  names(data2) <- c("time", "value2")
+  # Positive lag k: station1 at hour t with station2 at hour t + k
+  at_lag <- vapply(lag_hours, function(k) {
+    i <- seq_len(max(size - abs(k), 0))
+    x <- grid$value1[i + max(-k, 0)]
+    y <- grid$value2[i + max(k, 0)]
+    both <- !is.na(x) & !is.na(y)
+    n <- sum(both)
+    varies <- n > 1 && stats::sd(x[both]) > 0 && stats::sd(y[both]) > 0
+    c(n, if (n >= min_pairs && varies) stats::cor(x[both], y[both]) else NA_real_)
+  }, numeric(2))
+  n_pairs <- at_lag[1, ]
+  correlations <- at_lag[2, ]
 
-  # Merge on time to align observations
-  merged <- merge(data1, data2, by = "time", all = FALSE)
-
-  if (nrow(merged) < max_lag * 2) {
-    cli::cli_alert_warning(
-      "Insufficient overlapping data between {station1} and {station2}"
-    )
-    return(list(
-      ccf = NULL,
-      optimal_lag = NA,
-      max_correlation = NA,
-      n_obs = nrow(merged),
-      error = "Insufficient data"
-    ))
-  }
-
-  # Remove NAs
-  merged <- merged[complete.cases(merged), ]
-
-  # Compute CCF
-  # Positive lag means station2 leads station1 (station2 predicts station1)
-  ccf_result <- stats::ccf(
-    merged$value1,
-    merged$value2,
-    lag.max = max_lag,
-    plot = FALSE
-  )
-
-  # Extract results
-  lag_hours <- ccf_result$lag[, 1, 1]
-  correlations <- ccf_result$acf[, 1, 1]
-
-  # Find optimal lag (maximum absolute correlation)
-  optimal_idx <- which.max(abs(correlations))
-  optimal_lag <- lag_hours[optimal_idx]
-  max_corr <- correlations[optimal_idx]
-
-  list(
+  result <- list(
     ccf = correlations,
     lag_hours = lag_hours,
-    optimal_lag = optimal_lag,
-    max_correlation = max_corr,
-    n_obs = nrow(merged),
+    n_pairs = n_pairs,
+    optimal_lag = NA_integer_,
+    max_correlation = NA_real_,
+    n_pairs_optimal = NA_real_,
+    n_obs = n_pairs[lag_hours == 0],
     station1 = station1,
     station2 = station2,
     variable = variable
   )
+
+  if (all(is.na(correlations))) {
+    cli::cli_alert_warning(
+      "Insufficient overlapping data between {station1} and {station2}"
+    )
+    result$error <- "Insufficient data"
+    return(result)
+  }
+
+  best <- which.max(abs(correlations))
+  result$optimal_lag <- lag_hours[best]
+  result$max_correlation <- correlations[best]
+  result$n_pairs_optimal <- n_pairs[best]
+  result
 }
 
 #' Analyze All Station Pairs
@@ -206,9 +422,16 @@ cross_correlation_stations <- function(
 #' @return Data frame with one row per station pair containing:
 #'   - station1, station2: station pair
 #'   - distance_km: distance between stations
-#'   - optimal_lag: lag with max correlation
+#'   - optimal_lag: lag with max correlation, positive when station1 leads (see
+#'     [cross_correlation_stations()])
 #'   - max_correlation: correlation at optimal lag
-#'   - expected_lag: expected lag based on wave propagation (~30 km/h)
+#'   - expected_lag: expected travel time (hours) of swell over the straight-line
+#'     distance at the deep-water group velocity for a period of 10 s; `NA` when
+#'     the line crosses land or could not be checked
+#'   - n_obs: hours in which both stations have a reading
+#'   - n_pairs_optimal: hour pairs behind the correlation at the optimal lag
+#'   - sea_path: `"clear"`, `"land"` or `"unknown"` (see `read_station_paths()`)
+#'   - expected_lag_text: `expected_lag`, or why there is none
 #'
 #' @examples
 #' \dontrun{
@@ -228,6 +451,7 @@ analyze_station_pairs <- function(
   stations <- sort(unique(data$station_id))
   station_info <- get_station_info()
   dist_matrix <- station_distance_matrix(station_info)
+  paths <- read_station_paths()
 
   # Generate all unique pairs
   pairs <- utils::combn(stations, 2, simplify = FALSE)
@@ -239,9 +463,10 @@ analyze_station_pairs <- function(
 
     dist_km <- dist_matrix[pair[1], pair[2]]
 
-    # Expected lag assuming wave propagation speed of ~30 km/h (swell)
-    # This is approximate - actual speed varies with wave period
-    expected_lag_hours <- dist_km / 30
+    # Expected lag: straight-line distance at the group velocity of the
+    # reference swell period; none where the line crosses land
+    sea_path <- station_path_status(paths, pair[1], pair[2])
+    expected_lag_hours <- expected_lag_values(dist_km, sea_path, swell_reference_period_s)[1, 1]
 
     data.frame(
       station1 = pair[1],
@@ -251,6 +476,9 @@ analyze_station_pairs <- function(
       max_correlation = ccf_result$max_correlation,
       expected_lag = round(expected_lag_hours, 1),
       n_obs = ccf_result$n_obs,
+      n_pairs_optimal = ccf_result$n_pairs_optimal,
+      sea_path = sea_path,
+      expected_lag_text = format_expected_lag(expected_lag_hours, sea_path),
       stringsAsFactors = FALSE
     )
   })
@@ -261,20 +489,30 @@ analyze_station_pairs <- function(
 #' Predict Station from Another with Optimal Lag
 #'
 #' @description
-#' Uses one station to predict another at the optimal lag.
-#' Particularly useful for M6 (offshore) predicting coastal stations.
+#' Straight-line fit of one station on another `lag_hours` earlier, by default at
+#' the lag with the largest correlation. Readings are paired by clock time, so
+#' the lag is in hours whatever gaps the record has.
+#'
+#' `r_squared` and `rmse` are in-sample: the line is fitted to the same hours it
+#' is scored on, and the default lag is chosen on them too. With a negative lag
+#' the target leads, so the fit is not a forecast.
 #'
 #' @param data Data frame with columns: time, station_id, and the variable
 #' @param predictor_station Station to use as predictor (e.g., "M6")
 #' @param target_station Station to predict (e.g., "M2")
 #' @param variable Variable to predict (default: "wave_height")
-#' @param lag_hours Lag in hours (positive = predictor leads target)
+#' @param lag_hours Lag in hours, positive when the predictor leads (see
+#'   [cross_correlation_stations()]). `NULL` uses the optimal lag.
 #'
 #' @return List with:
 #'   - model: lm object
-#'   - r_squared: R-squared of prediction
-#'   - rmse: Root mean squared error
+#'   - r_squared: in-sample R-squared
+#'   - rmse: in-sample root mean squared error
+#'   - lag_hours, n_obs: the lag used and the number of hour pairs
 #'   - predictions: data frame with actual and predicted values
+#'
+#'   With too little data, `error` is set, `lag_hours`, `r_squared` and `rmse`
+#'   are `NA`, and there is no model.
 #'
 #' @examples
 #' \dontrun{
@@ -299,9 +537,11 @@ predict_station_lagged <- function(
       data, predictor_station, target_station, variable
     )
     lag_hours <- ccf_result$optimal_lag
-    cli::cli_alert_info(
-      "Using optimal lag of {lag_hours} hours (r = {round(ccf_result$max_correlation, 3)})"
-    )
+    if (!is.na(lag_hours)) {
+      cli::cli_alert_info(
+        "Using optimal lag of {lag_hours} hours (r = {round(ccf_result$max_correlation, 3)})"
+      )
+    }
   }
 
   # Filter to each station
@@ -329,7 +569,16 @@ predict_station_lagged <- function(
 
   if (nrow(merged) < 100) {
     cli::cli_alert_warning("Insufficient data for prediction model")
-    return(list(error = "Insufficient data"))
+    return(list(
+      r_squared = NA_real_,
+      rmse = NA_real_,
+      lag_hours = lag_hours,
+      predictor_station = predictor_station,
+      target_station = target_station,
+      variable = variable,
+      n_obs = nrow(merged),
+      error = "Insufficient data"
+    ))
   }
 
   # Fit simple linear model
@@ -357,6 +606,48 @@ predict_station_lagged <- function(
       residual = residuals
     )
   )
+}
+
+#' Sentences Summarising the Fits From One Station
+#'
+#' Which target the predictor explains most and least of, with the lags, taken
+#' from the fits themselves, and what the R-squared does not show.
+#'
+#' @param summary Data frame with `target_station`, `lag_hours` and `r_squared`,
+#'   one row per target.
+#' @param predictor Predictor station ID.
+#' @return Character string.
+#' @noRd
+prediction_summary_text <- function(summary, predictor = "M6") {
+  fits <- summary[!is.na(summary$r_squared), ]
+  if (nrow(fits) == 0) {
+    return(paste("Too few hours in common to fit any station from", predictor, "readings."))
+  }
+  one <- function(i) {
+    lag <- fits$lag_hours[i]
+    lead <- if (lag == 0) {
+      "no lead either way"
+    } else {
+      sprintf("%s leading by %d h", if (lag > 0) predictor else fits$target_station[i],
+              as.integer(abs(lag)))
+    }
+    sprintf("%s (%.2f, %s)", fits$target_station[i], fits$r_squared[i], lead)
+  }
+  text <- sprintf("R\u00b2 is largest at %s", one(which.max(fits$r_squared)))
+  if (nrow(fits) > 1) {
+    text <- paste0(text, " and smallest at ", one(which.min(fits$r_squared)))
+  }
+  text <- paste0(
+    text, ". R\u00b2 is in-sample: the line is fitted to, and the lag chosen on, the same ",
+    "hours it is scored on, so it says how closely the two records move together, not ",
+    "how accurate a forecast would be."
+  )
+  no_lead <- fits$target_station[fits$lag_hours <= 0]
+  if (length(no_lead) > 0) {
+    text <- paste0(text, " ", predictor, " does not lead, so the fit is not a forecast at ",
+                   paste(no_lead, collapse = ", "), ".")
+  }
+  text
 }
 
 #' Fit Bivariate Copula for Joint Extremes

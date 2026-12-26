@@ -4,12 +4,13 @@
 \alias{add_wave_metrics}
 \title{Add Wave Metrics to Data}
 \usage{
-add_wave_metrics(data, rogue_threshold = 2)
+add_wave_metrics(data, rogue_threshold = rogue_wave_rule()$ratio)
 }
 \arguments{
 \item{data}{Data frame with wave_height, hmax, and wave_period columns}
 
-\item{rogue_threshold}{Threshold for rogue wave classification (default: 2.0)}
+\item{rogue_threshold}{Threshold for rogue wave classification (default:
+\code{\link[=rogue_wave_rule]{rogue_wave_rule()}})}
 }
 \value{
 Data frame with additional columns: rogue_ratio, is_rogue, steepness, danger_level

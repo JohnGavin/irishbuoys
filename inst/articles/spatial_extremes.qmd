@@ -25,7 +25,8 @@ targets::tar_config_set(store = store_path)
 targets::tar_load(c(
   spatial_evt_results,
   spatial_dependence_table,
-  spatial_rogue_h3_table
+  spatial_rogue_h3_table,
+  spatial_type_caution
 ))
 ```
 
@@ -49,7 +50,7 @@ pairs via Gumbel copula fitting. For a Gumbel copula with parameter $\alpha$:
 
 $$\lambda_U = 2 - 2^{1/\alpha}$$
 
-Bootstrap confidence intervals (100 replicates) determine whether $\lambda_U$
+Bootstrap confidence intervals (`r spatial_evt_results$dependence$n_bootstrap` replicates) determine whether $\lambda_U$
 is significantly greater than zero.
 
 ```{r h1-table}
@@ -85,8 +86,8 @@ extremal dependence ($\lambda_U$ CI > 0).
 ## H3: Rogue Wave Spatial Propagation
 
 Rogue waves are defined as events where $H_{max} > 2.0 \times H_s$ with
-$H_s \geq 2.0$ m. For each directed station pair, a permutation test
-(500 replicates) assesses whether rogue events at the source station are
+$H_s \geq 2.0$ m, suspected sensor faults left out. For each directed station pair, a permutation test
+(`r spatial_evt_results$rogue_propagation$n_permutations` replicates) assesses whether rogue events at the source station are
 followed by rogue events at the receiver station within a propagation
 time window (distance / 30 km/h deep-water group velocity).
 
@@ -123,6 +124,8 @@ if (nrow(spatial_rogue_h3_table) > 0) {
 
 **Result:** `r spatial_evt_results$n_h3_significant` pairs show significant
 spatial clustering of rogue wave events (p < 0.05).
+
+**Caution:** `r spatial_type_caution`
 
 ## Max-Stable Process
 

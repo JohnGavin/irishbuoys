@@ -12,7 +12,7 @@
       args(create_storm_alert_email)
     Output
       function (storm_events, station_info = get_station_info(), all_forecasts = NULL, 
-          threshold_knots = 41, met_warnings = NULL, forecast_rogue_summary = NULL) 
+          threshold_knots = NULL, met_warnings = NULL, forecast_rogue_summary = NULL) 
       NULL
 
 # snapshot: args(detect_storm_events) signature
@@ -86,7 +86,7 @@
     Code
       args(irishbuoys:::add_wave_metrics)
     Output
-      function (data, rogue_threshold = 2) 
+      function (data, rogue_threshold = rogue_wave_rule()$ratio) 
       NULL
 
 # snap3: args(analyze_gust_factor)

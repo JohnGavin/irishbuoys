@@ -64,6 +64,19 @@ test_that("get_variable_docs QC_Flag has values list", {
   expect_type(doc$values, "character")
 })
 
+test_that("the QC_Flag usage advice does not tell users to filter on flag 1 alone", {
+  # Every row from the provider carries flag 0, so QC_Flag == 1 returns no rows.
+  doc <- get_variable_docs("QC_Flag")
+  expect_false(grepl("QC_Flag == 1", doc$usage, fixed = TRUE))
+  # it names the one definition of a usable row instead
+  expect_match(doc$usage, "qc_filter_usable", fixed = TRUE)
+  expect_match(doc$usage, "0 and 1", fixed = TRUE)
+  # and the same advice is what the usable-flag helper really does
+  d <- data.frame(qc_flag = c(0L, 1L, 9L))
+  expect_equal(nrow(qc_filter_usable(d)), 2L)
+  expect_equal(nrow(d[d$qc_flag == 1L, , drop = FALSE]), 1L)
+})
+
 # ── Function signature snapshots (auto-added) ──────────────────────
 # These snapshots lock the exported API surface of functions used in
 # this test file. Any accidental rename / reorder / removal of an

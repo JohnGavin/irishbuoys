@@ -33,6 +33,18 @@ if (!file.exists(parquet_path)) {
   buoy_data <- arrow::read_parquet(parquet_path)
 }
 
+# Leave suspected sensor faults out, as the other pages do. The Parquet marks
+# them in four columns and keeps the readings as recorded; an older file has no
+# marks, and then nothing can be left out.
+fault_columns <- c("wave_fault", "wave_fault_reason", "wave_stuck", "wave_hs_fault")
+has_fault_marks <- all(fault_columns %in% names(buoy_data))
+if (has_fault_marks) {
+  leave_out <- buoy_data$wave_fault | buoy_data$wave_fault_reason %in% "hmax_floor"
+  n_hmax_out <- sum(buoy_data$wave_fault & !is.na(buoy_data$hmax))
+  buoy_data$hmax[leave_out] <- NA
+  buoy_data$wave_height[buoy_data$wave_hs_fault] <- NA
+}
+
 # Pre-aggregate to daily resolution
 buoy_daily <- buoy_data |>
   dplyr::mutate(date = as.Date(time)) |>
@@ -57,6 +69,11 @@ cat(sprintf(
   min(buoy_daily$date, na.rm = TRUE),
   max(buoy_daily$date, na.rm = TRUE)
 ))
+if (has_fault_marks) {
+  cat(format(n_hmax_out, big.mark = ","), "Hmax readings left out as suspected sensor faults\n")
+} else {
+  cat("This data file has no sensor-fault marks: suspect Hmax readings are still in it\n")
+}
 ```
 
 ## Pivot Table

@@ -12,6 +12,7 @@
 #' - dash_vignette_reg_stats   : Wind-wave regression statistics
 #' - dash_vignette_rogue       : Rogue merged events, rogue waves, extreme gusts
 #' - dash_vignette_rl          : Return level tables (1yr, 5yr, 10yr, all wide)
+#' - dash_vignette_station_table / _caption : Station table from the station snapshot
 
 plan_dashboard_vignette <- list(
 
@@ -288,24 +289,27 @@ plan_dashboard_vignette <- list(
     {
       data <- dashboard_buoy_data
 
-      # Rogue merged: storm conditions with rogue waves or gusts
+      # Rogue merged: storm conditions with rogue waves or gusts. The rogue
+      # wave definition is rogue_wave_rule(); suspect readings are already NA.
+      min_hs <- rogue_wave_rule()$min_hs
       rogue_merged <- data |>
         dplyr::filter(
-          !is.na(.data$hmax), !is.na(.data$wave_height), .data$wave_height > 2,
+          !is.na(.data$hmax), !is.na(.data$wave_height), .data$wave_height >= min_hs,
           !is.na(.data$gust), !is.na(.data$wind_speed), .data$wind_speed > 20
         ) |>
         dplyr::mutate(
           wave_ratio = .data$hmax / .data$wave_height,
-          gust_ratio = .data$gust / .data$wind_speed
+          gust_ratio = .data$gust / .data$wind_speed,
+          is_rogue = is_rogue_wave(.data$hmax, .data$wave_height, .data$wave_fault)
         ) |>
-        dplyr::filter(.data$wave_ratio > 2.0 | .data$gust_ratio > 1.8) |>
+        dplyr::filter(.data$is_rogue | .data$gust_ratio > 1.8) |>
         dplyr::mutate(
           `Time (UTC)` = format(.data$time, "%Y-%m-%d %H:%M"),
           Station = .data$station_id,
           `Max Wave (m)` = round(.data$hmax, 2),
           `Signif Wave (m)` = round(.data$wave_height, 2),
           `Wave Ratio` = round(.data$wave_ratio, 2),
-          `Rogue Wave?` = ifelse(.data$wave_ratio > 2.0, "Yes", "No"),
+          `Rogue Wave?` = ifelse(.data$is_rogue, "Yes", "No"),
           `Gust (kn)` = round(.data$gust, 1),
           `Wind (kn)` = round(.data$wind_speed, 1),
           `Gust Ratio` = round(.data$gust_ratio, 2),
@@ -318,13 +322,10 @@ plan_dashboard_vignette <- list(
           "Gust Ratio", "Rogue Wind?"
         )
 
-      # Rogue waves (ratio > 2.0)
+      # Rogue waves: the same list as the rogue_wave_events target
       rogue_waves <- data |>
-        dplyr::filter(
-          !is.na(.data$hmax), !is.na(.data$wave_height), .data$wave_height > 0
-        ) |>
+        dplyr::filter(is_rogue_wave(.data$hmax, .data$wave_height, .data$wave_fault)) |>
         dplyr::mutate(ratio = .data$hmax / .data$wave_height) |>
-        dplyr::filter(.data$ratio > 2.0) |>
         dplyr::arrange(dplyr::desc(.data$ratio)) |>
         dplyr::mutate(
           `Time (UTC)` = format(.data$time, "%Y-%m-%d %H:%M"),
@@ -402,6 +403,24 @@ plan_dashboard_vignette <- list(
         rl_10yr = make_rl_wide(10),
         rl_all = rl_all_wide
       )
+    }
+  ),
+
+  # Station table: positions, depths and names all come from the committed
+  # station snapshot (get_station_reference()); nothing is typed in the vignette
+  targets::tar_target(
+    dash_vignette_station_table,
+    {
+      station_snapshot_file
+      station_display_table(get_station_reference())$table
+    }
+  ),
+
+  targets::tar_target(
+    dash_vignette_station_caption,
+    {
+      station_snapshot_file
+      station_display_table(get_station_reference())$caption
     }
   )
 )

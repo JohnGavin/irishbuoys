@@ -8,7 +8,7 @@ create_storm_alert_email(
   storm_events,
   station_info = get_station_info(),
   all_forecasts = NULL,
-  threshold_knots = 41,
+  threshold_knots = NULL,
   met_warnings = NULL,
   forecast_rogue_summary = NULL
 )
@@ -21,7 +21,8 @@ create_storm_alert_email(
 \item{all_forecasts}{Full forecast tibble from \code{\link[=fetch_all_forecasts]{fetch_all_forecasts()}} for all
 stations (used to show context for calm stations). If NULL, only storm stations shown.}
 
-\item{threshold_knots}{Numeric threshold used for triggering (default 41).}
+\item{threshold_knots}{Numeric threshold used for triggering (default NULL:
+the same resolution as \code{\link[=detect_storm_events]{detect_storm_events()}}).}
 
 \item{met_warnings}{Character vector from \code{\link[=fetch_met_eireann_warnings]{fetch_met_eireann_warnings()}}, or NULL.}
 }
@@ -30,7 +31,8 @@ A blastula email object.
 }
 \description{
 Composes an HTML email showing forecasts for ALL stations, with
-storm stations highlighted. Stations sorted by max Beaufort descending.
+storm stations highlighted. Stations sorted by max Beaufort descending. A
+station that \code{all_forecasts} has no wind for is named as having no forecast.
 }
 \examples{
 \dontrun{
@@ -44,6 +46,7 @@ create_storm_alert_email(events)
 }
 \seealso{
 Other storm-alert: 
+\code{\link{beaufort_scale_table}()},
 \code{\link{beaufort_to_description}()},
 \code{\link{detect_storm_events}()},
 \code{\link{fetch_all_forecasts}()},

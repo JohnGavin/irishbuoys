@@ -33,7 +33,11 @@ not_available_msg <- function(target_name) {
   )
 }
 
+rogue_rule_text <- "see the Irish Buoys Analysis page" # replaced by the rule below
+wave_record_cautions <- list()
 tryCatch({
+  tar_load(rogue_rule_text)
+  tar_load(wave_record_cautions)
   tar_load(telemetry_summary)
   tar_load(telemetry_station_coverage)
   tar_load(telemetry_db_info)
@@ -173,7 +177,9 @@ if (exists("plot_telemetry_qc_trends") && !is.null(plot_telemetry_qc_trends)) {
 
 ### Rogue Wave Frequency {#rogue-events}
 
-Rogue waves: Hmax > 2 x significant wave height. Monthly event counts across full historical period.
+Rogue waves: `r rogue_rule_text`. Hmax is the highest single wave of a record and Hs its significant wave height. The figure shows the events of each month as a percentage of all hourly records, over the full historical period.
+
+**Before you compare months or buoys:** `r wave_record_cautions$rogue_elsewhere`
 
 ```{r}
 #| fig-height: 5

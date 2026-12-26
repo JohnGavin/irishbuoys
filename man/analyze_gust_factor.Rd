@@ -9,7 +9,8 @@ analyze_gust_factor(data, min_wind_speed = 5)
 \arguments{
 \item{data}{Data frame with gust and wind_speed columns}
 
-\item{min_wind_speed}{Minimum sustained wind speed to consider (default: 5 m/s)}
+\item{min_wind_speed}{Minimum sustained wind speed to consider in knots, the
+unit of the buoy wind speed (default: 5 kn)}
 }
 \value{
 List with:

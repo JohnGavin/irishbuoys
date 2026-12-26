@@ -90,7 +90,9 @@ test_that("each table states its threshold from the shared constants", {
                fixed = TRUE)
   expect_match(html, paste0("above ", rules$storm_winds$threshold, " kn"),
                fixed = TRUE)
-  expect_match(html, paste0("more than ", rules$rogue_wave$ratio, " times"),
+  expect_match(html, paste0("more than ", rogue_wave_rule()$ratio, " times"),
+               fixed = TRUE)
+  expect_match(html, paste0("Hs at least ", rogue_wave_rule()$min_hs, " m"),
                fixed = TRUE)
 })
 
@@ -215,4 +217,37 @@ test_that("live dashboard links return HTTP 200 (set IRISHBUOYS_LIVE_LINKS=true)
   for (u in urls) {
     expect_equal(curl::curl_fetch_memory(u)$status_code, 200L, info = u)
   }
+})
+
+# ---- Station block labels (irishbuoys#114) ---------------------------------
+# The block used to say "Maximum Wave Height" for the week's peak Hs, next to a
+# rogue-wave table that lists Hmax values of 12-22 m for the same buoy.
+
+test_that("the station block names Hs as Hs and shows Hmax as its own line", {
+  s <- make_summary(make_events())
+  s$current_week$max_hmax <- 9.3
+  html <- create_email_summary(s)$html_str
+  expect_match(html, "Peak significant wave height (Hs): 5.2 m", fixed = TRUE)
+  expect_match(html, "Highest single wave (Hmax): 9.3 m", fixed = TRUE)
+  expect_no_match(html, "Maximum Wave Height", fixed = TRUE)
+})
+
+test_that("a summary without an Hmax figure says N/A rather than reusing Hs", {
+  html <- email_html(make_events())
+  expect_match(html, "Highest single wave (Hmax): N/A", fixed = TRUE)
+})
+
+test_that("generate_weekly_summary reports the week's peak Hs and highest Hmax separately", {
+  t <- week_times(days = 5)
+  n <- length(t)
+  hs <- c(2 + 0.5 * sin(seq_len(n - 1)), 3.6)  # varies: a constant Hs is a stuck sensor
+  rows <- data.frame(
+    time = t, station_id = "M2", wave_height = hs,
+    hmax = c(1.6 * hs[-n], 6.2), wave_period = 6 + sin(seq_len(n) / 5)
+  )
+  db <- make_obs_db(rows)
+  res <- suppressMessages(generate_weekly_summary(db_path = db))
+  m2 <- res$current_week[res$current_week$station_id == "M2", ]
+  expect_equal(m2$max_wave_height, 3.6)
+  expect_equal(m2$max_hmax, 6.2)
 })

@@ -105,12 +105,28 @@ reference:
       - calculate_hs_from_elevation
       - calculate_rms_wave_height
       - hs_from_rms
+      - rogue_wave_rule
       - detect_rogue_waves
       - analyze_rogue_statistics
       - calculate_wave_steepness
       - add_wave_metrics
       - rogue_wave_report
       - test_rogue_propagation
+      - flag_wave_faults
+      - mask_faulty_hmax
+      - summarise_wave_faults
+
+  - title: "Types of Wave Record"
+    desc: "The two kinds of wave record, which must not be mixed in anything built on Hmax"
+    contents:
+      - derive_wave_record_periods
+      - read_wave_record_periods
+      - label_wave_record_type
+      - check_wave_record_type
+      - rogue_by_record_type
+      - record_ratio_by_quarter
+      - read_wave_record_pairs
+      - create_plot_record_ratio
 
   - title: "Extreme Value Analysis"
     desc: "Functions for fitting extreme value models"
@@ -198,6 +214,12 @@ reference:
       - create_validation_summary
       - detect_outliers_iqr
       - compute_data_coverage
+      - compute_data_version
+      - quality_flags
+      - qc_filter_usable
+      - qc_is_usable
+      - qc_status
+      - qc_summary
 
   - title: "Joint Analysis"
     desc: "Functions for multi-station spatial analysis"
@@ -209,10 +231,16 @@ reference:
       - fit_bivariate_copula
       - fit_spatial_maxstable
       - get_station_info
+      - get_station_reference
       - haversine_distance
       - joint_analysis_summary
       - predict_station_lagged
+      - station_area
+      - station_depth_category
+      - station_depth_caveat
       - station_distance_matrix
+      - write_station_snapshot
+      - check_station_drift
 
   - title: "API"
     desc: "Functions for REST and static JSON API endpoints"
@@ -231,6 +259,7 @@ reference:
       - generate_api_decomposition
       - generate_api_gust_factors
       - generate_api_methods
+      - check_api_outputs
 
   - title: "Storm Alerts"
     desc: "Storm forecast monitoring and email alerts"
@@ -248,6 +277,7 @@ reference:
       - fetch_met_eireann_warnings
       - knots_to_beaufort
       - beaufort_to_description
+      - beaufort_scale_table
 
   - title: "Observation Freshness"
     desc: "Observation-age confidence decay for dashboard risk metrics"

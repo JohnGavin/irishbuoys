@@ -3,13 +3,12 @@
 # the event queries in generate_weekly_summary() use the same thresholds.
 
 # Event rules. Units: Hs and Hmax in metres ("m"), wind speed in knots ("kn");
-# these agree with get_data_dictionary() (checked in tests).
+# these agree with get_data_dictionary() (checked in tests). The rogue-wave
+# limits are not here: they come from rogue_wave_rule().
 .email_rules <- list(
   high_waves = list(event_type = "High Waves", threshold = 8, unit = "m"),
   storm_winds = list(event_type = "Storm Winds", threshold = 48, unit = "kn"),
-  rogue_wave = list(
-    event_type = "Rogue Wave", ratio = 2, min_hs = 2, unit = "m"
-  )
+  rogue_wave = list(event_type = "Rogue Wave", unit = "m")
 )
 
 # Maximum events shown per event table (the email says when rows are cut).
@@ -133,8 +132,9 @@ email_event_table <- function(evt, type_key, max_rows = .email_max_events_per_ta
     ),
     rogue_wave = paste0(
       "Rule: maximum wave height (Hmax, the single highest wave in the ",
-      "measurement period) more than ", rule$ratio, " times the Hs, and Hs ",
-      "above ", rule$min_hs, " ", rule$unit, "."
+      "measurement period) more than ", rogue_wave_rule()$ratio,
+      " times the Hs, and Hs at least ", rogue_wave_rule()$min_hs, " ",
+      rule$unit, "."
     )
   )
 
@@ -218,7 +218,9 @@ email_event_table <- function(evt, type_key, max_rows = .email_max_events_per_ta
 #' @param start_date Start date for analysis
 #' @param end_date End date for analysis
 #'
-#' @return List with `coverage` tibble and `gaps` tibble
+#' @return List with `coverage` tibble (one row per station; 0% for a silent one)
+#'   and `gaps` tibble: 6 hours or more without a reading, counting from the start
+#'   and to the end of the window
 #'
 #' @export
 compute_data_coverage <- function(con, start_date, end_date) {
@@ -250,12 +252,14 @@ compute_data_coverage <- function(con, start_date, end_date) {
       .groups = "drop"
     ) |>
     dplyr::mutate(
-      expected_hours = expected_hours,
-      coverage_pct = round(100 * .data$actual_hours / expected_hours, 1),
-      missing_hours = expected_hours - .data$actual_hours
+      expected_hours = !!expected_hours,
+      coverage_pct = round(100 * .data$actual_hours / !!expected_hours, 1),
+      missing_hours = !!expected_hours - .data$actual_hours
     )
 
-  # Include ALL canonical stations (offline stations show 0% coverage)
+  # Include ALL canonical stations (offline stations show 0% coverage).
+  # After the join `expected_hours` is also a column, NA for a station with no
+  # reading; `!!` takes the number and not that column.
   all_stations <- get_station_info()
   coverage <- all_stations |>
     dplyr::select("station_id") |>
@@ -263,13 +267,22 @@ compute_data_coverage <- function(con, start_date, end_date) {
     dplyr::mutate(
       actual_hours = tidyr::replace_na(.data$actual_hours, 0L),
       n_records = tidyr::replace_na(.data$n_records, 0L),
-      expected_hours = expected_hours,
-      coverage_pct = round(100 * .data$actual_hours / expected_hours, 1),
-      missing_hours = expected_hours - .data$actual_hours
+      expected_hours = !!expected_hours,
+      coverage_pct = round(100 * .data$actual_hours / !!expected_hours, 1),
+      missing_hours = !!expected_hours - .data$actual_hours
     )
 
   # Gap detection: gaps >= 6 hours
-  # Collect first, then truncate to hour in R
+  # Collect first, then truncate to hour in R. Both ends of the window are added
+  # for every station, so a station that was silent all week, or fell silent
+  # during it, has a gap that runs to the edge.
+  window_edges <- tibble::tibble(
+    station_id = rep(all_stations$station_id, times = 2),
+    hour = rep(
+      c(as.POSIXct(start_date, tz = "UTC"), as.POSIXct(end_date, tz = "UTC")),
+      each = nrow(all_stations)
+    )
+  )
   all_obs <- buoy_tbl(con) |>
     dplyr::filter(
       .data$time >= !!as.POSIXct(start_date, tz = "UTC"),
@@ -279,6 +292,8 @@ compute_data_coverage <- function(con, start_date, end_date) {
     dplyr::mutate(
       hour = as.POSIXct(format(.data$time, "%Y-%m-%d %H:00:00"), tz = "UTC")
     ) |>
+    dplyr::select("station_id", "hour") |>
+    dplyr::bind_rows(window_edges) |>
     dplyr::distinct(.data$station_id, .data$hour) |>
     dplyr::arrange(.data$station_id, .data$hour) |>
     dplyr::group_by(.data$station_id) |>
@@ -300,15 +315,110 @@ compute_data_coverage <- function(con, start_date, end_date) {
   list(coverage = coverage, gaps = gaps)
 }
 
+#' How Stale Is the Weekly Email's Data?
+#'
+#' The one rule for "too stale to send": more than half of the stations are
+#' stale. [validate_email_freshness()] refuses on it, and data-update.yml logs it
+#' (`scripts/check_email_freshness.R`).
+#'
+#' @inheritParams validate_email_freshness
+#' @return List: `verdict` (`"fresh"`, `"some_stale"`, `"most_stale"`,
+#'   `"all_stale"` or `"no_data"`), `refused` (would the email be refused?),
+#'   `text` (one line for a log), `age_hours`, `is_stale`, `no_obs`, `n_stale`,
+#'   `n_total` and `stale_ids`.
+#' @noRd
+email_freshness <- function(ingestion_stats, max_stale_hours = 96) {
+  if (is.null(ingestion_stats) || nrow(ingestion_stats) == 0) {
+    return(list(
+      verdict = "no_data", refused = TRUE, n_stale = 0L, n_total = 0L,
+      text = "no ingestion statistics: the age of the data is unknown"
+    ))
+  }
+  age_hours <- as.numeric(difftime(Sys.time(), ingestion_stats$latest, units = "hours"))
+  no_obs <- is.na(age_hours)
+  is_stale <- no_obs | age_hours > max_stale_hours
+  n_stale <- sum(is_stale)
+  n_total <- nrow(ingestion_stats)
+  stale_ids <- ingestion_stats$station_id[is_stale]
+  verdict <- if (n_stale == 0) {
+    "fresh"
+  } else if (n_stale == n_total) {
+    "all_stale"
+  } else if (n_stale > n_total / 2) {
+    "most_stale"
+  } else {
+    "some_stale"
+  }
+  text <- if (n_stale == 0) {
+    paste0("all ", n_total, " stations have data from the last ", max_stale_hours, " hours")
+  } else {
+    paste0(
+      if (n_stale == n_total) paste("all", n_total) else paste(n_stale, "of", n_total),
+      " stations have no data from the last ", max_stale_hours, " hours (",
+      paste(stale_ids, collapse = ", "), ")"
+    )
+  }
+  list(
+    verdict = verdict, refused = verdict %in% c("most_stale", "all_stale"), text = text,
+    age_hours = age_hours, is_stale = is_stale, no_obs = no_obs,
+    n_stale = n_stale, n_total = n_total, stale_ids = stale_ids
+  )
+}
+
+#' Was the Weekly Email Sent in This Run?
+#'
+#' Reads the value of the pipeline target `email_sent`. The result goes into a
+#' public issue, so the mail server's own message, which can name the account,
+#' is not repeated.
+#'
+#' @param result Value of `email_sent`, or anything else if it could not be read.
+#' @param now Current time.
+#' @return List with `status` and `reason` (one line). `"sent"` is the only good
+#'   status. The others are `"blocked_stale"`, `"error"` (the send failed),
+#'   `"preview"` (no credentials), `"not_run"` (the result is more than a day
+#'   old, so from an earlier run) and `"unknown"`.
+#' @noRd
+email_delivery_status <- function(result, now = Sys.time()) {
+  known <- c("sent", "blocked_stale", "error", "preview")
+  status <- if (is.list(result)) result$status
+  if (!is.character(status) || length(status) != 1L || !status %in% known) {
+    return(list(status = "unknown", reason = "the email status could not be read"))
+  }
+  time <- result$time
+  this_run <- inherits(time, "POSIXct") && length(time) == 1L && !is.na(time) &&
+    difftime(now, time, units = "hours") < 24
+  if (status == "sent" && !this_run) {
+    status <- "not_run"
+  }
+  reason <- switch(
+    status,
+    sent = "sent",
+    blocked_stale = as.character(result$reason),
+    error = "the mail server refused the message or could not be reached; the run log has the error",
+    preview = "no mail credentials were available, so only a preview was saved",
+    not_run = "the last recorded send is from an earlier run"
+  )
+  reason <- trimws(gsub("[[:space:]]+", " ", paste(cli::ansi_strip(reason), collapse = " ")))
+  list(status = status, reason = reason)
+}
+
 #' Validate Email Data Freshness
 #'
-#' Checks that the latest observation timestamps in ingestion_stats
-#' are within an acceptable window of the current time.
+#' Checks that the newest observation of each station is recent enough to
+#' send the weekly email. The age of a station is the age of its newest
+#' observation over all time (not just inside the report window). A station
+#' with no observation at all has no age and counts as stale.
 #'
-#' @param ingestion_stats Tibble with `station_id` and `latest` columns
+#' The email is refused (an error) when more than half of the stations are
+#' stale; fewer stale stations give a warning that names them. The guard
+#' stops the email only: callers decide what else happens.
+#'
+#' @param ingestion_stats Tibble with `station_id` and `latest` columns,
+#'   where `latest` is the newest observation of the station (`NA` if none)
 #' @param max_stale_hours Maximum acceptable age of data in hours (default: 96)
 #'
-#' @return ingestion_stats (invisibly), or aborts if ALL stations are stale
+#' @return ingestion_stats (invisibly), or aborts if more than half of the
+#'   stations are stale
 #' @examples
 #' stats <- tibble::tibble(
 #'   station_id = c("M2", "M3"),
@@ -317,36 +427,87 @@ compute_data_coverage <- function(con, start_date, end_date) {
 #' validate_email_freshness(stats)
 #' @export
 validate_email_freshness <- function(ingestion_stats, max_stale_hours = 96) {
-  if (is.null(ingestion_stats) || nrow(ingestion_stats) == 0) {
+  fresh <- email_freshness(ingestion_stats, max_stale_hours)
+  if (fresh$verdict == "no_data") {
     cli::cli_abort(c(
       "x" = "No ingestion statistics available.",
       "i" = "The database may be empty or the lookback window too narrow."
     ))
   }
 
-  now <- Sys.time()
-  stale <- ingestion_stats |>
-    dplyr::mutate(
-      age_hours = as.numeric(difftime(now, .data$latest, units = "hours"))
-    ) |>
-    dplyr::filter(.data$age_hours > max_stale_hours)
+  age_hours <- fresh$age_hours
+  no_obs <- fresh$no_obs
+  n_stale <- fresh$n_stale
+  n_total <- fresh$n_total
+  stale_ids <- fresh$stale_ids
+  detail <- c(
+    "i" = "Stale stations: {paste(stale_ids, collapse = ', ')}",
+    if (any(no_obs)) {
+      c("i" = "No observation at all: {paste(ingestion_stats$station_id[no_obs], collapse = ', ')}")
+    }
+  )
 
-  if (nrow(stale) == nrow(ingestion_stats)) {
+  if (fresh$refused) {
+    headline <- if (fresh$verdict == "all_stale") {
+      "ALL stations have stale data (> {max_stale_hours}h old, or no observation)."
+    } else {
+      "{n_stale} of {n_total} stations have stale data (> {max_stale_hours}h old, or no observation): more than half."
+    }
     cli::cli_abort(c(
-      "x" = "ALL stations have stale data (> {max_stale_hours}h old).",
-      "i" = "Oldest: {round(max(stale$age_hours, na.rm = TRUE), 1)} hours.",
+      "x" = headline,
+      if (any(!no_obs)) {
+        c("i" = "Oldest: {round(max(age_hours, na.rm = TRUE), 1)} hours.")
+      },
+      detail,
       "i" = "Check that data_update target ran successfully before email generation."
     ))
   }
 
-  if (nrow(stale) > 0) {
+  if (n_stale > 0) {
     cli::cli_warn(c(
-      "!" = "{nrow(stale)}/{nrow(ingestion_stats)} stations have data > {max_stale_hours}h old.",
-      "i" = "Stale stations: {paste(stale$station_id, collapse = ', ')}"
+      "!" = "{n_stale}/{n_total} stations have data > {max_stale_hours}h old.",
+      detail
     ))
   }
 
   invisible(ingestion_stats)
+}
+
+#' HTML note naming stations that have stopped reporting
+#'
+#' Computed from the newest observation of each station, never typed: it
+#' lists every station older than `max_stale_hours` (or with no observation)
+#' with the date of its last observation and how long ago that was.
+#'
+#' @param ing `ingestion_stats` from [generate_weekly_summary()].
+#' @param max_stale_hours Age in hours above which a station is an outage.
+#' @return A string of HTML, empty when no station is an outage.
+#' @noRd
+email_outage_note <- function(ing, max_stale_hours = formals(validate_email_freshness)$max_stale_hours) {
+  if (is.null(ing) || nrow(ing) == 0) {
+    return("")
+  }
+  age_h <- as.numeric(difftime(ing$report_composed[1], ing$latest, units = "hours"))
+  out <- is.na(age_h) | age_h > max_stale_hours
+  if (!any(out)) {
+    return("")
+  }
+  items <- vapply(which(out), function(i) {
+    if (is.na(age_h[i])) {
+      paste0("<li><strong>", ing$station_id[i], "</strong>: no observation in the database.</li>")
+    } else {
+      paste0(
+        "<li><strong>No observation from ", ing$station_id[i], " since ",
+        format(ing$latest[i], "%Y-%m-%d"), "</strong> (",
+        floor(age_h[i] / 24), " days ago).</li>"
+      )
+    }
+  }, character(1))
+  paste0(
+    "<p style='color:#dc3545;'><strong>Outage:</strong> ",
+    "stations whose newest observation is more than ", max_stale_hours,
+    " hours old.</p><ul>", paste(items, collapse = ""), "</ul>"
+  )
 }
 
 #' Generate Weekly Summary Statistics
@@ -357,7 +518,8 @@ validate_email_freshness <- function(ingestion_stats, max_stale_hours = 96) {
 #'
 #' @param db_path Path to DuckDB database
 #' @param lookback_days Number of days to analyze (default: 7)
-#' @param qc_filter QC flag filter: 1 = good only, 0 = include unverified, NULL = no filter
+#' @param qc_filter QC flag filter: `1` = flag 1 (good) only, `0` = flag 0 (not
+#'   checked) only, `NULL` (default) = usable rows, i.e. flag 0 or 1 ([qc_is_usable()]).
 #' @param update_result Optional result from incremental_update() containing ingestion stats
 #'
 #' @return List containing summary statistics and comparisons
@@ -382,17 +544,34 @@ generate_weekly_summary <- function(
     if (!is.null(qc)) {
       tbl_ref |> dplyr::filter(.data$qc_flag == !!qc)
     } else {
-      tbl_ref |> dplyr::filter(.data$qc_flag != 9L)
+      qc_filter_usable(tbl_ref)
     }
   }
 
-  # Base filtered reference for the current week
-  base_current <- buoy_tbl(con) |>
-    dplyr::filter(
-      .data$time >= !!as.POSIXct(start_date, tz = "UTC"),
-      .data$time < !!as.POSIXct(current_date, tz = "UTC")
+  # All rows up to the end of the week, with suspected sensor faults left out
+  # (R/wave_faults.R): Hmax is NA in a fault episode, Hs is NA in a repeated
+  # record and where no sea can have it. The whole wave record is read (the periods, directions and spread
+  # too), because without it a repeated record is found only after 24 rows, and
+  # all weeks are flagged together so that an episode is seen from its start.
+  # Rows are only marked, never dropped.
+  start_time <- as.POSIXct(start_date, tz = "UTC")
+  end_time <- as.POSIXct(current_date, tz = "UTC")
+  obs <- buoy_tbl(con) |>
+    dplyr::filter(.data$time < !!end_time) |>
+    apply_qc() |>
+    dplyr::select(
+      "station_id", "time", "wave_height", "wave_period", "hmax", "tp",
+      "mean_wave_direction", "thtp", "sprtp", "wind_speed", "air_temperature",
+      "sea_temperature"
     ) |>
-    apply_qc()
+    dplyr::collect()
+  obs$time <- as.POSIXct(obs$time, tz = "UTC")
+  obs <- mask_wave_faults(obs)
+  week_obs <- dplyr::filter(obs, .data$time >= !!start_time)
+
+  # Mean and highest of the readings there are; NA when there is none
+  avg <- function(x) if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)
+  peak <- function(x) if (all(is.na(x))) NA_real_ else max(x, na.rm = TRUE)
 
   # Current week statistics.
   # MANDATORY: start from canonical station list, left-join data.
@@ -400,19 +579,21 @@ generate_weekly_summary <- function(
   # See rule: never-drop-missing-stations.
   all_stations <- get_station_info()
 
-  current_week_data <- base_current |>
+  current_week_data <- week_obs |>
     dplyr::group_by(.data$station_id) |>
     dplyr::summarise(
-      avg_wave_height = mean(.data$wave_height, na.rm = TRUE),
-      max_wave_height = max(.data$wave_height, na.rm = TRUE),
-      avg_wind_speed = mean(.data$wind_speed, na.rm = TRUE),
-      max_wind_speed = max(.data$wind_speed, na.rm = TRUE),
-      avg_air_temp = mean(.data$air_temperature, na.rm = TRUE),
-      avg_sea_temp = mean(.data$sea_temperature, na.rm = TRUE),
+      avg_wave_height = avg(.data$wave_height),
+      # Peak of the hourly significant wave height (Hs), NOT the highest
+      # single wave; that is `max_hmax`.
+      max_wave_height = peak(.data$wave_height),
+      avg_wind_speed = avg(.data$wind_speed),
+      max_wind_speed = peak(.data$wind_speed),
+      avg_air_temp = avg(.data$air_temperature),
+      avg_sea_temp = avg(.data$sea_temperature),
       n_observations = dplyr::n(),
+      max_hmax = peak(.data$hmax),
       .groups = "drop"
-    ) |>
-    dplyr::collect()
+    )
 
   current_week <- all_stations |>
     dplyr::select("station_id") |>
@@ -423,30 +604,25 @@ generate_weekly_summary <- function(
     )
 
   # Previous week comparison
-  prev_week <- buoy_tbl(con) |>
+  prev_week <- obs |>
     dplyr::filter(
       .data$time >= !!as.POSIXct(start_date - 7, tz = "UTC"),
-      .data$time < !!as.POSIXct(start_date, tz = "UTC")
+      .data$time < !!start_time
     ) |>
-    apply_qc() |>
     dplyr::group_by(.data$station_id) |>
     dplyr::summarise(
-      avg_wave_height = mean(.data$wave_height, na.rm = TRUE),
-      max_wave_height = max(.data$wave_height, na.rm = TRUE),
-      avg_wind_speed = mean(.data$wind_speed, na.rm = TRUE),
-      max_wind_speed = max(.data$wind_speed, na.rm = TRUE),
-      avg_air_temp = mean(.data$air_temperature, na.rm = TRUE),
+      avg_wave_height = avg(.data$wave_height),
+      max_wave_height = peak(.data$wave_height),
+      avg_wind_speed = avg(.data$wind_speed),
+      max_wind_speed = peak(.data$wind_speed),
+      avg_air_temp = avg(.data$air_temperature),
       .groups = "drop"
-    ) |>
-    dplyr::collect()
+    )
 
   # Historical averages for this time of year
-  # Collect historical data, then filter by ISO week in R
   current_week_num <- as.integer(format(current_date, "%W"))
-  historical <- buoy_tbl(con) |>
-    dplyr::filter(.data$time < !!as.POSIXct(start_date, tz = "UTC")) |>
-    apply_qc() |>
-    dplyr::collect() |>
+  historical <- obs |>
+    dplyr::filter(.data$time < !!start_time) |>
     dplyr::mutate(week_num = as.integer(format(.data$time, "%W"))) |>
     dplyr::filter(.data$week_num == !!current_week_num) |>
     dplyr::group_by(.data$station_id) |>
@@ -462,49 +638,56 @@ generate_weekly_summary <- function(
 
   # Check for extreme events — three separate dplyr queries bound together
   # Thresholds and event labels come from `.email_rules` (one home); the
-  # email text is built from the same constants. `value` is the single
+  # email text is built from the same constants. The rogue-wave limits are
+  # those of rogue_wave_rule(). `value` is the single
   # measure of the event type; `hs` is the significant wave height each
   # event was judged against (rogue waves need it to be interpretable).
   hw_threshold <- .email_rules$high_waves$threshold
   sw_threshold <- .email_rules$storm_winds$threshold
-  rogue_ratio <- .email_rules$rogue_wave$ratio
-  rogue_min_hs <- .email_rules$rogue_wave$min_hs
 
-  high_waves <- base_current |>
+  high_waves <- week_obs |>
     dplyr::filter(.data$wave_height > !!hw_threshold) |>
     dplyr::transmute(
       station_id = .data$station_id,
       time = .data$time,
-      event_type = !!.email_rules$high_waves$event_type,
+      event_type = .email_rules$high_waves$event_type,
       value = .data$wave_height,
       hs = .data$wave_height
-    ) |>
-    dplyr::collect()
+    )
 
-  storm_winds <- base_current |>
+  storm_winds <- week_obs |>
     dplyr::filter(.data$wind_speed > !!sw_threshold) |>
     dplyr::transmute(
       station_id = .data$station_id,
       time = .data$time,
-      event_type = !!.email_rules$storm_winds$event_type,
+      event_type = .email_rules$storm_winds$event_type,
       value = .data$wind_speed,
       hs = .data$wave_height
-    ) |>
-    dplyr::collect()
+    )
 
-  rogue_waves <- base_current |>
-    dplyr::filter(
-      .data$hmax > (!!rogue_ratio) * .data$wave_height,
-      .data$wave_height > !!rogue_min_hs
-    ) |>
+  # Rogue waves: the one rule of the package. Hmax is already NA in a
+  # sensor-fault episode, so such a row is counted as left out, never listed.
+  rogue_waves <- week_obs |>
+    dplyr::filter(is_rogue_wave(.data$hmax, .data$wave_height, .data$wave_fault)) |>
     dplyr::transmute(
       station_id = .data$station_id,
       time = .data$time,
-      event_type = !!.email_rules$rogue_wave$event_type,
+      event_type = .email_rules$rogue_wave$event_type,
       value = .data$hmax,
       hs = .data$wave_height
-    ) |>
-    dplyr::collect()
+    )
+
+  # Readings left out, per station: Hmax readings in an episode, those among
+  # them that met the rogue-wave rule, and Hs readings.
+  left_out <- summarise_wave_faults(week_obs)
+  left_out <- left_out[match(all_stations$station_id, left_out$station_id), ]
+  suspect_readings <- data.frame(
+    station_id = all_stations$station_id,
+    n_flagged = dplyr::coalesce(left_out$n_hmax_left_out, 0L),
+    n_rogue_excluded = dplyr::coalesce(left_out$n_rogue_left_out, 0L),
+    n_hs_left_out = dplyr::coalesce(left_out$n_hs_left_out, 0L),
+    stringsAsFactors = FALSE, row.names = NULL
+  )
 
   extremes <- dplyr::bind_rows(high_waves, storm_winds, rogue_waves) |>
     dplyr::arrange(dplyr::desc(.data$time))
@@ -521,14 +704,22 @@ generate_weekly_summary <- function(
     dplyr::summarise(
       new_records = dplyr::n(),
       earliest = min(.data$time, na.rm = TRUE),
-      latest = max(.data$time, na.rm = TRUE),
       .groups = "drop"
     ) |>
+    dplyr::collect()
+
+  # Newest observation of each station over ALL time (irishbuoys#113): a
+  # station silent for months must show as an outage, not as "no data in the
+  # window". A station with no observation at all stays NA.
+  newest_data <- buoy_tbl(con) |>
+    dplyr::group_by(.data$station_id) |>
+    dplyr::summarise(latest = max(.data$time, na.rm = TRUE), .groups = "drop") |>
     dplyr::collect()
 
   ingestion_stats <- all_stations |>
     dplyr::select("station_id") |>
     dplyr::left_join(ingestion_data, by = "station_id") |>
+    dplyr::left_join(newest_data, by = "station_id") |>
     dplyr::mutate(
       new_records = tidyr::replace_na(new_records, 0L),
       report_composed = report_composed,
@@ -542,10 +733,11 @@ generate_weekly_summary <- function(
     ) |>
     dplyr::arrange(.data$station_id)
 
-  # Validate freshness when data exists (abort if ALL stations stale, warn if some)
-  if (nrow(ingestion_stats) > 0) {
-    validate_email_freshness(ingestion_stats, max_stale_hours = 96)
-  } else {
+  # The freshness guard (validate_email_freshness) runs where the email is
+  # sent (plan_email_report.R, generate_and_send_summary(), email_preview.R),
+  # so a refused email never stops this summary, the pipeline or the site. The
+  # email itself names every station that has stopped reporting.
+  if (nrow(ingestion_stats) == 0) {
     cli::cli_warn(c(
       "!" = "No ingestion data found in lookback window.",
       "i" = "Email may contain stale data. Check that the database has recent records."
@@ -573,6 +765,7 @@ generate_weekly_summary <- function(
     previous_week = prev_week,
     historical = historical,
     extreme_events = extremes,
+    suspect_readings = suspect_readings,
     ingestion_stats = ingestion_stats,
     data_coverage = data_coverage,
     db_stats = db_stats,
@@ -612,6 +805,27 @@ generate_weekly_summary <- function(
 #' @export
 create_email_summary <- function(summary) {
 
+  # Readings left out as suspected sensor faults: stated wherever a figure that
+  # depends on them appears (rogue-wave table, highest-Hmax line).
+  suspect <- summary$suspect_readings
+  rogue_left_out <- if (is.null(suspect)) 0L else sum(suspect$n_rogue_excluded)
+  rogue_note <- wave_fault_note(rogue_left_out, "the rogue-wave table")
+  rogue_note <- if (nzchar(rogue_note)) {
+    paste0("<p><small>", rogue_note, "</small></p>")
+  } else {
+    ""
+  }
+  suspect_n <- if (is.null(suspect)) {
+    stats::setNames(integer(), character())
+  } else {
+    stats::setNames(suspect$n_flagged, suspect$station_id)
+  }
+  hs_out_n <- if (is.null(suspect$n_hs_left_out)) {
+    stats::setNames(integer(), character())
+  } else {
+    stats::setNames(suspect$n_hs_left_out, suspect$station_id)
+  }
+
   # Extreme events: one table per event type, each column a single measure
   # with its unit in the header. Newest first, capped at
   # .email_max_events_per_table per table with an explicit "N of M" line.
@@ -634,6 +848,7 @@ create_email_summary <- function(summary) {
       email_event_table(evt, "high_waves"),
       email_event_table(evt, "storm_winds"),
       email_event_table(evt, "rogue_wave"),
+      rogue_note,
       other_note
     )
   } else {
@@ -643,9 +858,9 @@ create_email_summary <- function(summary) {
       .email_rules$high_waves$unit, "; Storm Winds: wind speed above ",
       .email_rules$storm_winds$threshold, " ", .email_rules$storm_winds$unit,
       " (kn = knots); Rogue Wave: maximum wave height, Hmax, more than ",
-      .email_rules$rogue_wave$ratio, " times Hs and Hs above ",
-      .email_rules$rogue_wave$min_hs, " ", .email_rules$rogue_wave$unit,
-      ").</p>"
+      rogue_wave_rule()$ratio, " times Hs and Hs at least ",
+      rogue_wave_rule()$min_hs, " ", .email_rules$rogue_wave$unit,
+      ").</p>", rogue_note
     )
   }
 
@@ -704,13 +919,35 @@ create_email_summary <- function(summary) {
       round(v, digits)
     }
 
+    n_susp <- suspect_n[trimws(as.character(row["station_id"]))]
+    susp_li <- if (length(n_susp) == 1L && !is.na(n_susp) && n_susp > 0L) {
+      paste0(
+        "<li>", wave_fault_note(n_susp, "the highest-Hmax figure"), "</li>"
+      )
+    } else {
+      ""
+    }
+    n_hs <- hs_out_n[trimws(as.character(row["station_id"]))]
+    hs_li <- if (length(n_hs) == 1L && !is.na(n_hs) && n_hs > 0L) {
+      paste0(
+        "<li>", n_hs, " Hs ", if (n_hs == 1L) "reading" else "readings",
+        " left out of the Hs figures (an unchanged repeat of the whole wave ",
+        "record, an Hs of 0, or one too steep for any sea).</li>"
+      )
+    } else {
+      ""
+    }
+
     paste0(
       "<h3>Station ", row["station_id"], "</h3>",
       "<ul>",
       missing_li,
       "<li>Observations: ", n_obs, "</li>",
-      "<li>Maximum Wave Height: ", fmt(row["max_wave_height"]), " m</li>",
+      "<li>Peak significant wave height (Hs): ", fmt(row["max_wave_height"]), " m</li>",
+      "<li>Highest single wave (Hmax): ", fmt(row["max_hmax"]), " m</li>",
+      susp_li,
       "<li>Average Wave Height: ", fmt(row["avg_wave_height"]), " m</li>",
+      hs_li,
       "<li>Average Wind Speed: ", fmt(row["avg_wind_speed"], 1), " knots</li>",
       "<li>Air Temperature: ", fmt(row["avg_air_temp"], 1), " C</li>",
       "<li>Sea Temperature: ", fmt(row["avg_sea_temp"], 1), " C</li>",
@@ -733,8 +970,8 @@ create_email_summary <- function(summary) {
       paste0(
         "<tr><td>", row$station_id, "</td>",
         "<td>", format(row$new_records, big.mark = ","), "</td>",
-        "<td>", format(row$earliest, "%Y-%m-%d %H:%M"), "</td>",
-        "<td>", format(row$latest, "%Y-%m-%d %H:%M"), "</td>",
+        "<td>", if (is.na(row$earliest)) "-" else format(row$earliest, "%Y-%m-%d %H:%M"), "</td>",
+        "<td>", if (is.na(row$latest)) "none" else format(row$latest, "%Y-%m-%d %H:%M"), "</td>",
         "<td>", stale_label, "</td></tr>"
       )
     }, character(1)), collapse = "")
@@ -742,8 +979,9 @@ create_email_summary <- function(summary) {
     composed_ts <- format(ing$report_composed[1], "%Y-%m-%d %H:%M:%S %Z")
     paste0(
       "<p><small>Report composed: <strong>", composed_ts, "</strong>. ",
-      "Staleness = hours since latest observation. ",
+      "Latest = the station's newest observation ever; Staleness = hours since then. ",
       "<span style='color:#dc3545'>Alert</span> if &gt; 18h.</small></p>",
+      email_outage_note(ing),
       "<table border='1' style='border-collapse: collapse;'>",
       "<tr><th>Station</th><th>New Records</th><th>Earliest</th>",
       "<th>Latest</th><th>Staleness</th></tr>",
@@ -804,14 +1042,16 @@ create_email_summary <- function(summary) {
         row <- gaps[i, ]
         paste0(
           "<tr><td>", row$station_id, "</td>",
-          "<td>", row$gap_start, "</td>",
-          "<td>", row$gap_end, "</td>",
+          "<td>", format(row$gap_start, "%Y-%m-%d %H:%M"), "</td>",
+          "<td>", format(row$gap_end, "%Y-%m-%d %H:%M"), "</td>",
           "<td>", row$gap_hours, "h</td></tr>"
         )
       }, character(1)), collapse = "")
 
       paste0(
         "<h3>Significant Gaps (&ge; 6 hours)</h3>",
+        "<p><small>Within the report period; a gap that touches its start or ",
+        "end may be longer.</small></p>",
         "<table border='1' style='border-collapse: collapse;'>",
         "<tr><th>Station</th><th>Gap Start</th><th>Gap End</th><th>Duration</th></tr>",
         gap_rows,
@@ -920,6 +1160,8 @@ create_email_summary <- function(summary) {
 #' @description
 #' Main function to generate summary and send via email.
 #' Requires GMAIL_USERNAME and GMAIL_APP_PASSWORD environment variables.
+#' Stops with an error, and sends nothing, when the data is too old
+#' (see [validate_email_freshness()]).
 #'
 #' @param recipient Email recipient (default from GMAIL_USERNAME env var)
 #' @param sender Email sender (default from GMAIL_USERNAME env var)
@@ -934,6 +1176,9 @@ generate_and_send_summary <- function(
 
   # Generate summary
   summary <- generate_weekly_summary()
+
+  # Refuse stale data before anything is composed or sent
+  validate_email_freshness(summary$ingestion_stats)
 
   # Create email
   email <- create_email_summary(summary)

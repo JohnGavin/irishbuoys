@@ -268,21 +268,10 @@ create_plot_wind_beaufort <- function(rogue_conditions, date_caption = NULL,
     )
   }
 
-  # Classify Beaufort
-  classify_beaufort <- function(ws) {
-    cut(ws,
-      breaks = c(-Inf, 10.7, 17.1, 24.4, 28.4, 32.6, Inf),
-      labels = c(
-        "0-5 (Calm-Fresh)", "6-7 (Strong-Near Gale)",
-        "8-9 (Gale-Severe)", "10 (Storm)",
-        "11 (Violent Storm)", "12 (Hurricane)"
-      ),
-      right = TRUE
-    )
-  }
-
+  # Beaufort group of the wind speed (knots): the classes come from
+  # knots_to_beaufort(), after checking the dictionary unit is knots
   rc <- rogue_conditions
-  rc$beaufort <- classify_beaufort(rc$wind_speed)
+  rc$beaufort <- beaufort_group(buoy_wind_beaufort(rc$wind_speed))
 
   .ib_palette_figure(palette, function(pal) {
     st <- pal$semantic
@@ -565,6 +554,10 @@ create_plot_monthly_wind <- function(seasonal_means_wind, date_caption = NULL,
 
 #' Create Annual Trends Line Plot
 #'
+#' Whole years only, each as its difference from the average year within station
+#' and calendar month (`year_effects` of [calculate_annual_trends()]). The pooled
+#' yearly means are not drawn: they move with the stations that reported.
+#'
 #' @param annual_trends Annual trends from calculate_annual_trends
 #' @param date_caption Date range caption
 #' @param palette Name of a palette preset, see [ib_palette_names()].
@@ -572,10 +565,10 @@ create_plot_monthly_wind <- function(seasonal_means_wind, date_caption = NULL,
 #' @examples
 #' \dontrun{
 #' trends <- list(
-#'   annual_stats = data.frame(
+#'   year_effects = data.frame(
 #'     year = 2018:2024,
-#'     mean = runif(7, 1.5, 3.5),
-#'     sd = runif(7, 0.3, 1.0)
+#'     effect = runif(7, -0.3, 0.3),
+#'     n_stations = 5
 #'   )
 #' )
 #' create_plot_annual_trends(trends)
@@ -583,31 +576,30 @@ create_plot_monthly_wind <- function(seasonal_means_wind, date_caption = NULL,
 #' @export
 create_plot_annual_trends <- function(annual_trends, date_caption = NULL,
                                       palette = ib_default_palette()) {
-  if (is.null(annual_trends) || !"annual_stats" %in% names(annual_trends)) {
+  if (is.null(annual_trends) || !"year_effects" %in% names(annual_trends)) {
     return(NULL)
   }
 
-  annual <- annual_trends$annual_stats
+  annual <- annual_trends$year_effects
 
   .ib_palette_figure(palette, function(pal) {
     st <- pal$semantic
     plotly::plot_ly(
-      annual, x = ~year, y = ~mean,
+      annual, x = ~year, y = ~effect,
       type = "scatter", mode = "lines+markers",
       marker = list(size = 8, color = st$primary),
       line = list(color = st$primary),
-      error_y = list(type = "data", array = ~sd, color = st$neutral_light),
       text = ~paste0(
         "Year: ", year, "<br>",
-        "Mean Hs: ", round(mean, 2), " m<br>",
-        "SD: ", round(sd, 2), " m"
+        "Mean Hs, difference from the average year: ", sprintf("%+.2f", effect), " m<br>",
+        "Stations with a whole year: ", n_stations
       ),
       hoverinfo = "text"
     ) |>
       irishbuoys_layout(
-        title = paste0("Annual Wave Height Trend", if (!is.null(date_caption)) paste0(" (", date_caption, ")") else ""),
+        title = paste0("Wave Height by Whole Year", if (!is.null(date_caption)) paste0(" (", date_caption, ")") else ""),
         xaxis = list(title = "Year"),
-        yaxis = list(title = "Mean Hs (m)")
+        yaxis = list(title = "Mean Hs, difference from the average year (m)")
       )
   })
 }
@@ -1210,7 +1202,10 @@ create_plot_gusts_vs_waves <- function(analysis_data, palette = ib_default_palet
       gust_ratio = .data$gust / .data$wind_speed,
       rogue_ratio = .data$hmax / .data$wave_height
     ) |>
-    dplyr::filter(.data$rogue_ratio > 2.0 | .data$gust_ratio > 1.5)
+    dplyr::filter(
+      is_rogue_wave(.data$hmax, .data$wave_height) |
+        .data$gust_ratio > ib_rogue_gust_threshold()
+    )
 
   if (nrow(d) == 0) {
     return(NULL)

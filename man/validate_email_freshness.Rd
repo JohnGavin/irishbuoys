@@ -7,16 +7,25 @@
 validate_email_freshness(ingestion_stats, max_stale_hours = 96)
 }
 \arguments{
-\item{ingestion_stats}{Tibble with \code{station_id} and \code{latest} columns}
+\item{ingestion_stats}{Tibble with \code{station_id} and \code{latest} columns,
+where \code{latest} is the newest observation of the station (\code{NA} if none)}
 
 \item{max_stale_hours}{Maximum acceptable age of data in hours (default: 96)}
 }
 \value{
-ingestion_stats (invisibly), or aborts if ALL stations are stale
+ingestion_stats (invisibly), or aborts if more than half of the
+stations are stale
 }
 \description{
-Checks that the latest observation timestamps in ingestion_stats
-are within an acceptable window of the current time.
+Checks that the newest observation of each station is recent enough to
+send the weekly email. The age of a station is the age of its newest
+observation over all time (not just inside the report window). A station
+with no observation at all has no age and counts as stale.
+}
+\details{
+The email is refused (an error) when more than half of the stations are
+stale; fewer stale stations give a warning that names them. The guard
+stops the email only: callers decide what else happens.
 }
 \examples{
 stats <- tibble::tibble(

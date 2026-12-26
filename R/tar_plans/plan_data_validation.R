@@ -25,6 +25,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_temporal_coverage,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -38,6 +39,7 @@ plan_data_validation <- list(
       # Never group_by(station_id) on filtered data alone — stations with
       # zero recent records must appear as 0% coverage, not be omitted.
       # See rule: never-drop-missing-stations.
+      station_snapshot_file  # the station list comes from this file
       all_stations <- get_station_info()
 
       data_coverage <- buoy_tbl(con) |>
@@ -104,6 +106,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_temporal_gaps,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -160,6 +163,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_sampling_frequency,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -212,6 +216,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_station_completeness,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -268,6 +273,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_duplicate_check,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -306,6 +312,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_freshness,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
@@ -341,6 +348,7 @@ plan_data_validation <- list(
   targets::tar_target(
     dv_value_ranges,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 

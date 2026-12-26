@@ -2,12 +2,12 @@
 % Please edit documentation in R/rogue_waves.R
 \name{detect_rogue_waves}
 \alias{detect_rogue_waves}
-\title{Rogue Wave Detection and Analysis}
+\title{Detect Rogue Waves in Buoy Data}
 \usage{
 detect_rogue_waves(
   con,
-  threshold = 2,
-  min_wave_height = 2,
+  threshold = rogue_wave_rule()$ratio,
+  min_wave_height = rogue_wave_rule()$min_hs,
   start_date = NULL,
   end_date = NULL,
   stations = NULL
@@ -16,9 +16,10 @@ detect_rogue_waves(
 \arguments{
 \item{con}{DBI connection to DuckDB database}
 
-\item{threshold}{Hmax/WaveHeight ratio threshold (default: 2.0)}
+\item{threshold}{Hmax/WaveHeight ratio threshold (default: \code{\link[=rogue_wave_rule]{rogue_wave_rule()}})}
 
-\item{min_wave_height}{Minimum significant wave height to consider (default: 2m)}
+\item{min_wave_height}{Minimum significant wave height to consider, in metres
+(default: \code{\link[=rogue_wave_rule]{rogue_wave_rule()}})}
 
 \item{start_date}{Optional start date filter}
 
@@ -27,16 +28,11 @@ detect_rogue_waves(
 \item{stations}{Optional vector of station IDs to filter}
 }
 \value{
-Data frame of rogue wave events with associated conditions
+Data frame of rogue wave events with associated conditions, from rows
+with a usable quality flag (\code{\link[=qc_filter_usable]{qc_filter_usable()}}). Readings in suspected sensor-fault episodes (\code{\link[=flag_wave_faults]{flag_wave_faults()}}) are left out;
+their number is in \code{attr(x, "n_suspect_excluded")}.
 }
 \description{
-Functions for detecting and analyzing rogue waves from buoy data.
-Rogue waves are defined as waves where Hmax > threshold * WaveHeight.
-
-Standard definition: Hmax > 2.0 * significant wave height
-Extreme definition: Hmax > 2.2 * significant wave height
-Detect Rogue Waves in Buoy Data
-
 Identifies rogue wave events based on the ratio of maximum wave height
 (Hmax) to significant wave height (WaveHeight).
 Uses dplyr verbs translated to SQL for efficient DuckDB execution.

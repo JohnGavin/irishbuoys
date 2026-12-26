@@ -12,7 +12,8 @@ send_storm_alert(
 )
 }
 \arguments{
-\item{threshold_knots}{Numeric threshold in knots (default NULL, uses env var or 41).}
+\item{threshold_knots}{Numeric threshold in knots (default NULL, uses the env
+var or the package default, 48).}
 
 \item{recipient}{Email recipient (default from \code{GMAIL_USERNAME} env var).}
 
@@ -21,12 +22,17 @@ send_storm_alert(
 \item{dry_run}{Logical; if TRUE, saves HTML preview to tempdir instead of sending.}
 }
 \value{
-List with: status ("sent", "no_storms", "preview", "error"),
-n_storms, stations_affected, preview_file (if dry_run), error (if failed).
+List with: status ("sent", "no_storms", "incomplete", "preview",
+"error"), n_storms, stations_affected, stations_missing (stations with no
+forecast), preview_file (if dry_run), error (if failed). "incomplete" means
+that no storm was found but at least one station had no forecast, so a storm
+there cannot be ruled out.
 }
 \description{
 Main orchestrator: fetches forecasts, detects storms, and sends an email alert
-if strong gale winds (Beaufort 9+) are forecast. If no storms are detected, no email is sent.
+if the sustained wind forecast reaches the storm threshold (Beaufort 10, 48
+knots, by default; gusts do not count). If no storms are detected, no email
+is sent.
 Uses the same Gmail SMTP pattern as the weekly email report.
 }
 \examples{
@@ -40,6 +46,7 @@ send_storm_alert(threshold_knots = 20, dry_run = TRUE)
 }
 \seealso{
 Other storm-alert: 
+\code{\link{beaufort_scale_table}()},
 \code{\link{beaufort_to_description}()},
 \code{\link{create_storm_alert_email}()},
 \code{\link{detect_storm_events}()},

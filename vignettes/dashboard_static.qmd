@@ -131,7 +131,13 @@ targets::tar_load(c(
   dash_vignette_reg_stats,
   dash_vignette_scatter_data,
   dash_vignette_rogue,
-  dash_vignette_rl
+  dash_vignette_rl,
+  dash_vignette_station_table,
+  dash_vignette_station_caption,
+  wave_vignette_fault_note,
+  rogue_rule_text,
+  typical_ratio_text,
+  wave_record_cautions
 ))
 
 # Aliases for concise access
@@ -261,16 +267,6 @@ create_dt <- function(data, caption = "", time_width = "140px") {
   dt
 }
 
-# Static station info (hardcoded reference data)
-station_info <- data.frame(
-  Station = c("M2", "M3", "M4", "M5", "M6"),
-  Location = c("Southwest Ireland", "Southwest Ireland", "Southeast Ireland", "West Ireland", "Northwest Ireland"),
-  Latitude = c(51.22, 51.22, 51.69, 51.69, 53.07),
-  Longitude = c(-9.99, -10.55, -6.70, -10.00, -15.93),
-  `Water Depth (m)` = c(155, 155, 62, 70, 3000),
-  `Distance from Shore (km)` = c(50, 65, 30, 55, 320),
-  check.names = FALSE
-)
 ```
 
 # Max Wave (m)
@@ -286,40 +282,40 @@ station_info <- data.frame(
 create_dygraph(buoy_hourly, "hmax", paste0("Max Wave (m) - Hourly Data (", date_caption, ")"))
 ```
 
-**Caption:** Time series of [Max Wave](#reference) (m) showing the tallest individual wave recorded during each hourly 17.5-min measurement window. **Hourly data (`r n_hourly_display` observations)** - no daily averaging to preserve full detail. The highest Max Wave (**`r max_hmax` m**) was recorded at **`r max_station_hmax`** on **`r max_hmax_date` UTC** (zoom to this date to see it). M6 (deep Atlantic, 3000m depth) typically shows larger waves due to open ocean exposure.
+**Caption:** Time series of [Max Wave](#reference) (m) showing the tallest individual wave recorded during each hourly 17.5-min measurement window. **Hourly data (`r n_hourly_display` observations)** - no daily averaging to preserve full detail. The highest Max Wave (**`r max_hmax` m**) was recorded at **`r max_station_hmax`** on **`r max_hmax_date` UTC** (zoom to this date to see it). M6 (the deep-water station; depths are in the Station Info table) typically shows larger waves due to open ocean exposure. `r wave_vignette_fault_note`
 
 #### M2
 
 ```{r}
-#| title: "Max Wave (m) at M2 - Southwest Ireland (155m depth, 50km offshore)"
+#| title: "Max Wave (m) at M2"
 create_dygraph(get_station_data(buoy_hourly, "M2"), "hmax", "Max Wave (m) - M2 Hourly", by_station = FALSE)
 ```
 
 #### M3
 
 ```{r}
-#| title: "Max Wave (m) at M3 - Southwest Ireland (155m depth, 65km offshore)"
+#| title: "Max Wave (m) at M3"
 create_dygraph(get_station_data(buoy_hourly, "M3"), "hmax", "Max Wave (m) - M3 Hourly", by_station = FALSE)
 ```
 
 #### M4
 
 ```{r}
-#| title: "Max Wave (m) at M4 - Southeast Ireland (62m depth, 30km offshore)"
+#| title: "Max Wave (m) at M4"
 create_dygraph(get_station_data(buoy_hourly, "M4"), "hmax", "Max Wave (m) - M4 Hourly", by_station = FALSE)
 ```
 
 #### M5
 
 ```{r}
-#| title: "Max Wave (m) at M5 - West Ireland (70m depth, 55km offshore)"
+#| title: "Max Wave (m) at M5"
 create_dygraph(get_station_data(buoy_hourly, "M5"), "hmax", "Max Wave (m) - M5 Hourly", by_station = FALSE)
 ```
 
 #### M6
 
 ```{r}
-#| title: "Max Wave (m) at M6 - Northwest Atlantic (3000m depth, 320km offshore)"
+#| title: "Max Wave (m) at M6"
 create_dygraph(get_station_data(buoy_hourly, "M6"), "hmax", "Max Wave (m) - M6 Hourly", by_station = FALSE)
 ```
 
@@ -334,7 +330,7 @@ create_dt(dash_vignette_stats$hmax_stats, paste0(
   "Max Wave Statistics by Station (", date_caption, "). ",
   "Max Wave = tallest individual wave in each 17.5-min hourly window. ",
   "Avg Max Wave = mean of all hourly Max Wave values (typical tallest wave per hour). ",
-  "Avg Ratio = mean(Max Wave / Signif Wave); typical 1.5-1.9, >2.0 = rogue conditions. ",
+  "Avg Ratio = mean(Max Wave / Signif Wave); mostly ", typical_ratio_text$wave, ". Rogue wave: ", rogue_rule_text, ". ",
   "Conclusion: M6 records highest waves due to deep Atlantic exposure. See [Variable Definitions](#variable-definitions)."
 ))
 ```
@@ -345,7 +341,7 @@ create_dt(dash_vignette_stats$hmax_stats, paste0(
 create_dt(dash_vignette_data_tables$hmax_data, paste0(
   "Max Wave Data ordered by tallest waves (top 5000 of ", n_records, " hourly records). ",
   "Max Wave = single tallest wave. Signif Wave = mean of top 1/3. ",
-  "Ratio > 2.0 = potential rogue wave. Conclusion: Extreme waves cluster in winter storms."
+  "Rogue wave: ", rogue_rule_text, ". Conclusion: Extreme waves cluster in winter storms."
 ))
 ```
 
@@ -367,35 +363,35 @@ create_dygraph(buoy_hourly, "wave_height", paste0("Signif Wave (m) - Hourly Data
 #### M2
 
 ```{r}
-#| title: "Signif Wave (m) at M2 - Southwest Ireland (155m depth)"
+#| title: "Signif Wave (m) at M2"
 create_dygraph(get_station_data(buoy_hourly, "M2"), "wave_height", "Signif Wave (m) - M2 Hourly", by_station = FALSE)
 ```
 
 #### M3
 
 ```{r}
-#| title: "Signif Wave (m) at M3 - Southwest Ireland (155m depth)"
+#| title: "Signif Wave (m) at M3"
 create_dygraph(get_station_data(buoy_hourly, "M3"), "wave_height", "Signif Wave (m) - M3 Hourly", by_station = FALSE)
 ```
 
 #### M4
 
 ```{r}
-#| title: "Signif Wave (m) at M4 - Southeast Ireland (62m depth)"
+#| title: "Signif Wave (m) at M4"
 create_dygraph(get_station_data(buoy_hourly, "M4"), "wave_height", "Signif Wave (m) - M4 Hourly", by_station = FALSE)
 ```
 
 #### M5
 
 ```{r}
-#| title: "Signif Wave (m) at M5 - West Ireland (70m depth)"
+#| title: "Signif Wave (m) at M5"
 create_dygraph(get_station_data(buoy_hourly, "M5"), "wave_height", "Signif Wave (m) - M5 Hourly", by_station = FALSE)
 ```
 
 #### M6
 
 ```{r}
-#| title: "Signif Wave (m) at M6 - Northwest Atlantic (3000m depth)"
+#| title: "Signif Wave (m) at M6"
 create_dygraph(get_station_data(buoy_hourly, "M6"), "wave_height", "Signif Wave (m) - M6 Hourly", by_station = FALSE)
 ```
 
@@ -408,7 +404,7 @@ create_dygraph(get_station_data(buoy_hourly, "M6"), "wave_height", "Signif Wave 
 ```{r}
 create_dt(dash_vignette_stats$wave_stats, paste0(
   "Signif Wave Statistics by Station (", date_caption, "). ",
-  "Signif Wave = mean of highest 1/3 of ~300 waves per 17.5-min window (hourly). ",
+  "Signif Wave = mean of highest 1/3 of the waves in each 17.5-min window (hourly). ",
   "Max Wave = tallest single wave. ",
   "Conclusion: M6 has highest average Signif Wave due to Atlantic swell exposure. See [Variable Definitions](#variable-definitions)."
 ))
@@ -420,7 +416,7 @@ create_dt(dash_vignette_stats$wave_stats, paste0(
 create_dt(dash_vignette_data_tables$wave_data, paste0(
   "Signif Wave Data ordered by largest values (top 5000 of ", n_records, " hourly records). ",
   "Signif Wave = mean of top 1/3. Wave Period = average time between wave crests (s). ",
-  "Conclusion: Highest Signif Waves typically have longer periods (>10s), indicating Atlantic swell."
+  "Conclusion: Highest Signif Waves typically have longer periods, indicating Atlantic swell."
 ))
 ```
 
@@ -437,40 +433,40 @@ create_dt(dash_vignette_data_tables$wave_data, paste0(
 create_dygraph(buoy_hourly, "wind_speed", paste0("Wind Speed (knots) - Hourly Data (", date_caption, ")"))
 ```
 
-**Caption:** Time series of [Wind Speed](#reference) (knots) showing the 10-minute average wind speed recorded each hour. **Hourly data (`r n_hourly_display` observations)** - no daily averaging to preserve full detail. Wind measurements are taken at ~3m above sea level. Gust speeds (not shown here) can be 40-60% higher. Strong correlation with [Signif Wave](#reference) (r = `r cor_wind_wave`).
+**Caption:** Time series of [Wind Speed](#reference) (knots) showing the 10-minute average wind speed recorded each hour. **Hourly data (`r n_hourly_display` observations)** - no daily averaging to preserve full detail. Wind measurements are taken at ~3m above sea level. The gust ratio (gust / wind speed; gusts are not shown here) is mostly `r typical_ratio_text$gust`. Strong correlation with [Signif Wave](#reference) (r = `r cor_wind_wave`).
 
 #### M2
 
 ```{r}
-#| title: "Wind Speed (kn) at M2 - Southwest Ireland"
+#| title: "Wind Speed (kn) at M2"
 create_dygraph(get_station_data(buoy_hourly, "M2"), "wind_speed", "Wind Speed (kn) - M2 Hourly", by_station = FALSE)
 ```
 
 #### M3
 
 ```{r}
-#| title: "Wind Speed (kn) at M3 - Southwest Ireland"
+#| title: "Wind Speed (kn) at M3"
 create_dygraph(get_station_data(buoy_hourly, "M3"), "wind_speed", "Wind Speed (kn) - M3 Hourly", by_station = FALSE)
 ```
 
 #### M4
 
 ```{r}
-#| title: "Wind Speed (kn) at M4 - Southeast Ireland"
+#| title: "Wind Speed (kn) at M4"
 create_dygraph(get_station_data(buoy_hourly, "M4"), "wind_speed", "Wind Speed (kn) - M4 Hourly", by_station = FALSE)
 ```
 
 #### M5
 
 ```{r}
-#| title: "Wind Speed (kn) at M5 - West Ireland"
+#| title: "Wind Speed (kn) at M5"
 create_dygraph(get_station_data(buoy_hourly, "M5"), "wind_speed", "Wind Speed (kn) - M5 Hourly", by_station = FALSE)
 ```
 
 #### M6
 
 ```{r}
-#| title: "Wind Speed (kn) at M6 - Northwest Atlantic"
+#| title: "Wind Speed (kn) at M6"
 create_dygraph(get_station_data(buoy_hourly, "M6"), "wind_speed", "Wind Speed (kn) - M6 Hourly", by_station = FALSE)
 ```
 
@@ -495,7 +491,7 @@ create_dt(dash_vignette_stats$wind_stats, paste0(
 create_dt(dash_vignette_data_tables$wind_data, paste0(
   "Wind Data ordered by strongest gusts (top 5000 of ", n_records, " hourly records). ",
   "Gust = peak 3-second wind. Low pressure often accompanies high winds. ",
-  "Conclusion: Strongest gusts cluster in winter storm events with pressure <990 hPa."
+  "Conclusion: Strongest gusts cluster in winter storm events, often with low pressure."
 ))
 ```
 
@@ -600,6 +596,8 @@ create_dt(dash_vignette_data_tables$scatter_data, paste0(
 rl_data <- dash_vignette_rl
 ```
 
+**Highest Single Wave** is Hmax over all readings, not only rogue waves. `r wave_record_cautions$return_levels_elsewhere`
+
 ## Forecast Tables
 
 ### Return Level Forecasts {.tabset}
@@ -650,7 +648,7 @@ if (!is.null(rl_data)) {
 
 - **Method:** Generalized Pareto Distribution (GPD) via [`mev::fit.gpd()`](https://lbelzile.github.io/mev/)
 - **Threshold:** 95th percentile of each variable per station
-- **Variables:** Avg Wave (m), Rogue Wave (m), Avg Wind (kn), Wind Gust (kn)
+- **Variables:** Avg Wave (m), Highest Single Wave (m), Avg Wind (kn), Wind Gust (kn)
 - **Return periods:** 1, 5, and 10 years
 
 For confidence intervals and threshold sensitivity analysis, see the [Wave Analysis](wave_analysis.html) vignette.
@@ -671,9 +669,10 @@ datatable(
   rogue_merged,
   caption = htmltools::HTML(paste0(
     "<b>Rogue Events in Storm Conditions</b> (", format(n_rogue_merged, big.mark = ","), " events). ",
-    "Filtered: <b>wind >20 kn</b> AND <b>Signif Wave >2 m</b>. ",
-    "Shows <b>Rogue Waves</b> (Wave Ratio > 2.0) and/or <b>Rogue Winds</b> (Gust Ratio > 1.8). ",
+    "Filtered: <b>wind >20 kn</b> AND <b>Signif Wave of at least 2 m</b>. ",
+    "Shows <b>Rogue Waves</b> (", rogue_rule_text, ") and/or <b>Rogue Winds</b> (Gust Ratio > 1.8). ",
     "Focusing on significant storm events where extreme waves/gusts are most dangerous. ",
+    "The rogue waves mix two types of wave record; the Rogue Waves tab gives the count of each. ",
     "See <a href='#variable-definitions'>Variable Definitions</a>."
   )),
   filter = 'top',
@@ -693,7 +692,7 @@ datatable(
   DT::formatStyle(columns = 1, fontSize = '10px', whiteSpace = 'nowrap')
 ```
 
-#### Rogue Waves (Ratio > 2.0)
+#### Rogue Waves
 
 ```{r}
 rogue_waves <- dash_vignette_rogue$rogue_waves
@@ -702,9 +701,10 @@ n_rogue <- nrow(rogue_waves)
 datatable(
   rogue_waves,
   caption = htmltools::HTML(paste0(
-    "<b>Rogue Wave Events</b> (", format(n_rogue, big.mark = ","), " events where Ratio > 2.0). ",
-    "A rogue wave is defined as [Max Wave](#variable-definitions) > 2× [Signif Wave](#variable-definitions). ",
+    "<b>Rogue Wave Events</b> (", format(n_rogue, big.mark = ","), " events). ",
+    "Rogue wave: ", rogue_rule_text, " (Hmax is Max Wave, Hs is Signif Wave). ",
     "These are potentially dangerous individual waves that exceed normal sea state. ",
+    wave_record_cautions$rogue_caption, " ",
     "Sorted by Ratio (most extreme first)."
   )),
   rownames = FALSE,
@@ -735,7 +735,7 @@ datatable(
   extreme_gusts,
   caption = htmltools::HTML(paste0(
     "<b>Extreme Gust Events</b> (", format(n_gusts, big.mark = ","), " events in top 1%, ≥", gust_threshold, " kn). ",
-    "Gust Factor = Gust / Wind Speed; typical 1.3-1.6, >1.8 indicates gusty conditions. ",
+    "Gust Factor = Gust / Wind Speed; mostly ", typical_ratio_text$gust, "; above 1.8 indicates gusty conditions. ",
     "Sorted by strongest gusts. Low pressure often accompanies extreme wind events."
   )),
   filter = 'top',
@@ -801,7 +801,7 @@ datatable(
 | **Max Signif (m)** | `wave_height` | Highest `wave_height` across all hours (highest hourly "average of top 1/3" value) |
 | **Avg Signif (m)** | `wave_height` | Mean of all hourly `wave_height` values (typical sea state) |
 | **Avg Max Wave (m)** | `hmax` | Mean of all hourly `hmax` values (typical tallest wave per hour) |
-| **Avg Ratio** | `hmax / wave_height` | Mean ratio of Max Wave to Signif Wave. Typical: 1.5-1.9. >2.0 = rogue conditions |
+| **Avg Ratio** | `hmax / wave_height` | Mean ratio of Max Wave to Signif Wave. Mostly `r typical_ratio_text$wave` |
 
 **Why different?** Max Wave (m) and Max Signif (m) come from DIFFERENT columns:
 - Max Wave = largest `hmax` = one extreme wave
@@ -813,16 +813,18 @@ datatable(
 
 **Rogue Waves:**
 
-A **rogue wave** is an individual wave with height > 2× the Signif Wave (i.e., Wave Ratio > 2.0).
+A **rogue wave** is a reading that meets this rule: `r rogue_rule_text` (Hmax is Max Wave, Hs is Signif Wave).
 
 | Wave Ratio (Max Wave / Signif Wave) | Interpretation |
 |-------------------------------------|----------------|
-| 1.5 - 1.9 | Normal sea state |
-| > 2.0 | Rogue wave - individual wave significantly exceeds average |
+| `r typical_ratio_text$wave` | Usual sea state (middle 80% of readings) |
+| Above the limit in the rule | Rogue wave, when the sea is also high enough for the rule |
 
-Rogue waves are rare but dangerous. They can appear without warning in otherwise moderate seas. The ratio helps identify when individual waves significantly exceed the average sea state.
+Rogue waves are rare but dangerous. The ratio helps identify when individual waves significantly exceed the average sea state.
 
-**Important:** The raw ERDDAP data does NOT contain a rogue wave indicator. We CALCULATE the ratio ourselves: `rogue_ratio = hmax / wave_height`. If ratio > 2.0, we classify it as a rogue wave event.
+**Important:** The raw ERDDAP data does NOT contain a rogue wave indicator. We CALCULATE the ratio ourselves: `rogue_ratio = hmax / wave_height`. The rule above then says which readings are rogue waves.
+
+**Before you compare counts:** `r wave_record_cautions$rogue_elsewhere`
 
 **Rogue Winds:**
 
@@ -830,7 +832,7 @@ A **rogue wind** (or extreme gust) is a gust > 1.8× the mean wind speed (i.e., 
 
 | Gust Ratio (Gust / Wind Speed) | Interpretation |
 |--------------------------------|----------------|
-| 1.3 - 1.6 | Normal conditions |
+| `r typical_ratio_text$gust` | Usual conditions (middle 80% of readings) |
 | > 1.8 | Rogue wind - gust significantly exceeds average |
 
 High gust ratios indicate atmospheric instability, often from convective activity, frontal passages, or turbulent flow. Combined with rogue waves, these events represent the most dangerous marine conditions.
@@ -881,7 +883,7 @@ Wind measurements are taken at approximately 3 meters above sea level. Two disti
 
 | Gust Factor | Interpretation |
 |-------------|----------------|
-| 1.3 - 1.6 | Normal conditions |
+| `r typical_ratio_text$gust` | Usual conditions (middle 80% of readings) |
 | > 1.8 | Gusty/unstable conditions |
 
 High gust factors often occur with convective activity, frontal passages, or flow over rough terrain/seas. Low pressure systems (<1000 hPa) frequently accompany extreme wind events.
@@ -889,13 +891,7 @@ High gust factors often occur with convective activity, frontal passages, or flo
 ###### Station Info
 
 ```{r}
-create_dt(station_info, paste0(
-  "Irish Weather Buoy Network Stations. ",
-  "Water depth affects wave behavior: shallow (M4) vs deep (M6) stations show different wave characteristics. ",
-  "Distance offshore affects wind exposure and fetch length. ",
-  "M6 is in deep Atlantic waters (3000m depth, 320km offshore), experiencing open ocean conditions. ",
-  "Other stations are on the continental shelf (62-155m depth, 30-65km offshore)."
-))
+create_dt(dash_vignette_station_table, dash_vignette_station_caption)
 ```
 
 #### Data Sources
@@ -926,7 +922,7 @@ data_end_iso <- if (!is.null(sc$data_end_time)) {
 
 *Dashboard generated `r generated_time` using irishbuoys v`r pkg_version` | Latest data: [<span id="data-age">loading...</span>]{style="font-weight:bold"}*
 
-*Data coverage: `r date_caption` | Total records: `r n_records` hourly observations | Updated every 6 hours*
+*Data coverage: `r date_caption` | Total records: `r n_records` hourly observations*
 
 ```{=html}
 <script>

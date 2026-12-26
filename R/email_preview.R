@@ -54,22 +54,21 @@ email_preview_latest <- function(db_path) {
 #'
 #' Calls the unmodified [validate_email_freshness()] with its own default
 #' threshold (read from its signature, so there is one home for the number).
-#' Stations with no observations at all are dropped before the call because
-#' the guard ignores `NA` ages; if that leaves nothing, that is refused here.
+#' A station with no observation at all counts as stale, as in the real gate.
+#' If no station has any observation, that is refused here with its own message.
 #'
 #' @param stats Output of [email_preview_latest()].
 #' @return `stats` invisibly; aborts if the data is too old.
 #' @noRd
 email_preview_check_fresh <- function(stats) {
   threshold <- formals(validate_email_freshness)$max_stale_hours
-  reporting <- stats[!is.na(stats$latest), c("station_id", "latest")]
-  if (nrow(reporting) == 0L) {
+  if (all(is.na(stats$latest))) {
     cli::cli_abort(c(
       "x" = "Refusing to render: no station has any observation.",
       "i" = "The database is empty."
     ))
   }
-  validate_email_freshness(reporting, max_stale_hours = threshold)
+  validate_email_freshness(stats[, c("station_id", "latest")], max_stale_hours = threshold)
   invisible(stats)
 }
 

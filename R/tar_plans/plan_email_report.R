@@ -7,11 +7,15 @@ plan_email_report <- list(
   # data_update dependency ensures fresh data before email generation
   targets::tar_target(
     email_summary_data,
-    generate_weekly_summary(
-      db_path = "inst/extdata/irish_buoys.duckdb",
-      lookback_days = 7,
-      update_result = data_update
-    )
+    {
+      station_snapshot_file  # the station list comes from this file
+      force(data_version) # explicit: this target reads the database
+      generate_weekly_summary(
+        db_path = "inst/extdata/irish_buoys.duckdb",
+        lookback_days = 7,
+        update_result = data_update
+      )
+    }
   ),
 
   # Create HTML email from summary
@@ -33,19 +37,25 @@ plan_email_report <- list(
   targets::tar_target(
     email_sent,
     {
-      # Gate: refuse to send stale emails
+      # Gate: refuse to send stale emails. The gate blocks the email only: a
+      # refusal becomes a status here, so the rest of the pipeline and the
+      # site still build (irishbuoys#113). scripts/email_status.R passes the
+      # status to the workflow, which reports anything other than "sent".
       stats <- email_summary_data$ingestion_stats
-      if (!is.null(stats) && nrow(stats) > 0) {
-        validate_email_freshness(stats, max_stale_hours = 96)
-      } else {
-        cli::cli_abort(c(
-          "x" = "Refusing to send email: no ingestion data available.",
-          "i" = "The data_update target may have failed or returned cached stale data."
-        ))
+      gate <- tryCatch(
+        {
+          validate_email_freshness(stats)
+          NULL
+        },
+        error = function(e) conditionMessage(e)
+      )
+      if (!is.null(gate)) {
+        cli::cli_alert_danger("Email not sent: {gate}")
+        return(list(status = "blocked_stale", reason = gate, time = Sys.time()))
       }
 
-      gmail_user <- Sys.getenv("GMAIL_USERNAME")
-      gmail_pass <- Sys.getenv("GMAIL_APP_PASSWORD")
+      gmail_user <- ib_gmail_user() # "" in a dry run, so only a preview is saved
+      gmail_pass <- ib_gmail_pass()
 
       subject <- paste0(
         "Irish Buoy Network Weekly Report - ",

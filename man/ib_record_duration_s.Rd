@@ -24,6 +24,7 @@ ib_record_duration_s()
 }
 \seealso{
 Other storm-alert: 
+\code{\link{beaufort_scale_table}()},
 \code{\link{beaufort_to_description}()},
 \code{\link{create_storm_alert_email}()},
 \code{\link{detect_storm_events}()},

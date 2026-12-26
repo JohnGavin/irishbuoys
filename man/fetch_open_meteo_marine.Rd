@@ -32,11 +32,13 @@ are DWD EWAM (European) and GWAM (global), ~25 km grid.
 }
 \examples{
 \dontrun{
-fetch_open_meteo_marine(51.22, -9.99, "M2", forecast_days = 1)
+m2 <- get_station_info()[1, ]
+fetch_open_meteo_marine(m2$lat, m2$lon, m2$station_id, forecast_days = 1)
 }
 }
 \seealso{
 Other storm-alert: 
+\code{\link{beaufort_scale_table}()},
 \code{\link{beaufort_to_description}()},
 \code{\link{create_storm_alert_email}()},
 \code{\link{detect_storm_events}()},

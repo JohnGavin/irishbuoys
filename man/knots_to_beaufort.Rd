@@ -7,19 +7,26 @@
 knots_to_beaufort(wind_speed_kn)
 }
 \arguments{
-\item{wind_speed_kn}{Numeric vector of wind speeds in knots.}
+\item{wind_speed_kn}{Numeric vector of wind speeds in knots. A missing
+speed gives a missing Beaufort number.}
 }
 \value{
-Integer vector of Beaufort numbers (0-12).
+Integer vector of Beaufort numbers (0-12); \code{NA} where the speed is
+missing.
 }
 \description{
 Vectorized conversion from wind speed in knots to the Beaufort scale (0-12).
+This is the one definition of the Beaufort classes in the package; the
+class edges are in knots, the unit of the buoy wind speed and gust
+(see \code{\link[=get_data_dictionary]{get_data_dictionary()}}).
 }
 \examples{
 knots_to_beaufort(c(0, 5, 20, 34, 48, 64))
+knots_to_beaufort(NA)
 }
 \seealso{
 Other storm-alert: 
+\code{\link{beaufort_scale_table}()},
 \code{\link{beaufort_to_description}()},
 \code{\link{create_storm_alert_email}()},
 \code{\link{detect_storm_events}()},

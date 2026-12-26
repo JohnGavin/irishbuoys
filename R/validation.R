@@ -107,21 +107,22 @@ validate_buoy_data <- function(data,
       na_pass = TRUE,
       label = "Max wave 0-40m"
     ) |>
-    # Check wind_speed is within physical bounds (0-100 m/s)
+    # Check wind_speed is within physical bounds (0-100 knots; the buoy
+    # wind speed is in knots, see get_data_dictionary())
     pointblank::col_vals_between(
       columns = "wind_speed",
       left = 0,
       right = 100,
       na_pass = TRUE,
-      label = "Wind speed 0-100 m/s"
+      label = "Wind speed 0-100 kn"
     ) |>
-    # Check gust is within physical bounds (0-150 m/s)
+    # Check gust is within physical bounds (0-150 knots)
     pointblank::col_vals_between(
       columns = "gust",
       left = 0,
       right = 150,
       na_pass = TRUE,
-      label = "Gust 0-150 m/s"
+      label = "Gust 0-150 kn"
     ) |>
     # Check atmospheric_pressure is within physical bounds (900-1100 hPa)
     pointblank::col_vals_between(
@@ -206,17 +207,23 @@ validate_rogue_events <- function(data,
     ))
   }
 
+  rule <- rogue_wave_rule()
   agent <- pointblank::create_agent(
     tbl = data,
     tbl_name = target_name,
     label = paste0("Rogue wave events validation (", nrow(data), " events)")
   ) |>
     pointblank::col_exists(columns = c("station_id", "time", "wave_height", "hmax", "rogue_ratio")) |>
-    # Rogue ratio must be > 2.0 by definition
+    # The definition of a rogue wave: rogue_wave_rule()
     pointblank::col_vals_gt(
       columns = "rogue_ratio",
-      value = 2.0,
-      label = "Rogue ratio > 2.0"
+      value = rule$ratio,
+      label = paste("Rogue ratio >", rule$ratio)
+    ) |>
+    pointblank::col_vals_gte(
+      columns = "wave_height",
+      value = rule$min_hs,
+      label = paste("Hs at least", rule$min_hs, "m")
     ) |>
     # hmax must be greater than wave_height
     pointblank::col_vals_expr(

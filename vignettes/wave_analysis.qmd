@@ -45,6 +45,14 @@ format:
           .tab-pane .cell-output-display {
             overflow: auto !important;
           }
+          /* A figure with one panel per station keeps its own height */
+          .card:has(> .card-body .show-whole), .card-body:has(.show-whole),
+          .show-whole, .show-whole .cell, .show-whole .cell-output-display {
+            flex: 0 0 auto !important;
+            height: auto !important;
+            max-height: none !important;
+            overflow: visible !important;
+          }
           /* White captions on dark theme */
           caption, .table caption, table caption {
             color: white !important;
@@ -247,6 +255,17 @@ tryCatch({
   targets::tar_load(c(
     wave_vignette_missing_summary,
     wave_vignette_rogue_table,
+    wave_vignette_fault_note,
+    rogue_rule_text,
+    rogue_share_text,
+    typical_ratio_text,
+    wave_record_text,
+    wave_record_cautions,
+    wave_record_check_text,
+    wave_vignette_type_split,
+    wave_vignette_type_periods,
+    record_ratio_quarters,
+    record_ratio_alt,
     wave_vignette_rl_wide,
     wave_vignette_gpd_params,
     wave_vignette_threshold_sens,
@@ -256,6 +275,13 @@ tryCatch({
   # Fallback: targets may not exist in older pipeline runs
   wave_vignette_missing_summary <<- NULL
   wave_vignette_rogue_table <<- NULL
+  wave_vignette_fault_note <<- ""
+  rogue_rule_text <<- irishbuoys::rogue_wave_rule_text()
+  rogue_share_text <<- ""
+  typical_ratio_text <<- list(wave = "not built", gust = "not built")
+  wave_record_text <<- wave_record_check_text <<- record_ratio_alt <<- ""
+  wave_record_cautions <<- list()
+  wave_vignette_type_split <<- wave_vignette_type_periods <<- record_ratio_quarters <<- NULL
   wave_vignette_rl_wide <<- NULL
   wave_vignette_gpd_params <<- NULL
   wave_vignette_threshold_sens <<- NULL
@@ -343,17 +369,6 @@ create_dt <- function(data, caption = "") {
   dt
 }
 
-# Beaufort scale classification (wind speed in m/s)
-classify_beaufort <- function(ws) {
-  cut(ws,
-    breaks = c(-Inf, 10.7, 17.1, 24.4, 28.4, 32.6, Inf),
-    labels = c("0-5 (Calm-Fresh)", "6-7 (Strong-Near Gale)",
-               "8-9 (Gale-Severe)", "10 (Storm)",
-               "11 (Violent Storm)", "12 (Hurricane)"),
-    right = TRUE
-  )
-}
-
 # Use irishbuoys_layout() for all plotly plots (dark theme, bottom legend)
 # Defined in R/plotly_helpers.R - no local legend_style needed
 
@@ -399,8 +414,9 @@ if (!is.null(analysis_summary) && "data_summary" %in% names(analysis_summary)) {
   ))
   start_date <- format(analysis_summary$data_summary$date_range[1], "%Y-%m-%d")
   end_date <- format(analysis_summary$data_summary$date_range[2], "%Y-%m-%d")
-  n_cols <- if (!is.null(analysis_data)) ncol(analysis_data) else 12
-  n_raw_cols <- nrow(get_data_dictionary())
+  # columns from the provider; the flags and raw copies are added by this package
+  n_cols <- sum(!grepl("^wave_(fault|stuck)|_raw$", analysis_summary$data_summary$variables))
+  n_raw_cols <- sum(get_data_dictionary()$category != "derived")
 
   cat(sprintf("- Primary data: %s days\n- %s to %s\n- %d of %d ERDDAP columns selected for analysis",
               fmt_num(round(n_days)), start_date, end_date, n_cols, n_raw_cols))
@@ -416,7 +432,7 @@ if (!is.null(analysis_summary) && "data_summary" %in% names(analysis_summary)) {
 # Build metrics table with hover tooltips linking to definitions
 metrics <- data.frame(
   metric = c(
-    '<abbr title="Events where Max Wave / Signif Wave > 2.0">Rogue Wave Events</abbr>',
+    paste0('<abbr title="', rogue_rule_text, '">Rogue Wave Events</abbr>'),
     '<abbr title="Maximum individual wave height (Hmax) recorded across all stations">Max Indiv Wave</abbr>',
     '<abbr title="Highest Max Wave / Signif Wave ratio observed">Max Rogue Ratio</abbr>',
     '<abbr title="Highest hourly mean wave height (Signif Wave = 4σ)">Max Mean Wave</abbr>',
@@ -450,7 +466,9 @@ DT::datatable(
     "Key Metrics — Rogue wave events, extremes, and analysis period. ",
     "Hover over metric names for definitions. ",
     "See ", htmltools::tags$a(href = "#definitions", "Reference"),
-    " for full glossary."
+    " for full glossary. Rogue wave: ", rogue_rule_text, ". ",
+    "The count mixes two types of wave record; see ",
+    htmltools::tags$a(href = "#wave-record-types", "Two types of wave record"), "."
   ),
   escape = FALSE,
   colnames = c("Metric", "Value", "Units"),
@@ -487,7 +505,11 @@ if (!is.null(wave_vignette_missing_summary)) {
 
 # Rogue Waves
 
-**Rogue Wave Definition:** Max Wave / Signif Wave > 2.0. See [definitions](#definitions) and [methodology](#methodology) for details.
+**Rogue Wave Definition:** `r rogue_rule_text` (Hmax is Max Wave, Hs is Signif Wave). See [definitions](#definitions) and [methodology](#methodology) for details.
+
+**Before you compare counts:** `r wave_record_cautions$rogue`
+
+`r wave_vignette_fault_note`
 
 ## All Events
 
@@ -498,6 +520,40 @@ if (!is.null(wave_vignette_missing_summary)) {
 ```{r rogue-waves-all}
 # Generate plot inline to keep file size small
 create_plot_rogue_all(rogue_events)
+```
+
+#### Two Types of Wave Record
+
+::: {#wave-record-types}
+```{r wave-record-text}
+#| results: asis
+cat(wave_record_text, sep = "\n\n")
+```
+:::
+
+**Rogue waves by station and type of wave record.** Eligible hours are readings with an Hmax and with Hs high enough for the rule. The parts add up to the published total.
+
+```{r wave-record-split}
+if (!is.null(wave_vignette_type_split)) {
+  create_dt(wave_vignette_type_split, "Rogue waves by station and type of wave record")
+}
+```
+
+::: {.show-whole}
+```{r wave-record-ratio}
+#| fig-height: 9
+create_plot_record_ratio(record_ratio_quarters)
+```
+:::
+
+*Caption: each dot is the median of Hmax/Hs in one quarter at one station, over readings with Hs high enough for the rogue-wave rule. A quarter in which a buoy changed type has a dot for each type. In words: `r record_ratio_alt`*
+
+**Periods of each type of wave record**, worked out from the peak period. `r wave_record_check_text`
+
+```{r wave-record-periods}
+if (!is.null(wave_vignette_type_periods)) {
+  create_dt(wave_vignette_type_periods, "Periods of each type of wave record")
+}
 ```
 
 #### M2
@@ -542,7 +598,7 @@ create_plot_rogue_by_station(rogue_events)
 
 #### Exceedance Manhattan
 
-Every buoy record gets a p-value: the chance that the largest of its waves is at least as high as the observed Max Wave, given the record's Signif Wave height and mean period (Forristall 1978 distribution; N waves = 17.5-minute record / mean period). The plot shows -log10(p) per record, with the stations laid out side by side and time running left to right inside each block. The dashed lines mark the Max Wave / Signif Wave = 2.0 and 2.2 definitions for a typical record. Points above the axis cap are drawn as triangles at the cap, with their true value on hover; hollow grey points carry a quality-control flag. The caption reports the data checks.
+Every buoy record gets a p-value: the chance that the largest of its waves is at least as high as the observed Max Wave, given the record's Signif Wave height and mean period (Forristall 1978 distribution; N waves = 17.5-minute record / mean period). The plot shows -log10(p) per record, with the stations laid out side by side and time running left to right inside each block. The dashed lines mark the Max Wave / Signif Wave = 2.0 and 2.2 definitions for a typical record. Points above the axis cap are drawn as triangles at the cap, with their true value on hover; hollow grey points carry a quality-control flag. The caption reports the data checks. `r wave_record_cautions$exceedance`
 
 ```{r exceedance-manhattan}
 targets::tar_read(plot_wave_manhattan)
@@ -550,7 +606,7 @@ targets::tar_read(plot_wave_manhattan)
 
 #### Exceedance Q-Q
 
-Observed against expected -log10(p), per station, with a 95% band. Points on the dashed Forristall diagonal mean the model fits the records. An upward tail means more extreme waves than the model predicts, and a station far off the line points to sensor faults. The dotted curve scores the same records under the Rayleigh distribution for comparison.
+Observed against expected -log10(p), per station, with a 95% band. Points on the dashed Forristall diagonal mean the model fits the records. An upward tail means more extreme waves than the model predicts, and a station far off the line points to sensor faults. The dotted curve scores the same records under the Rayleigh distribution for comparison. `r wave_record_cautions$exceedance` Part of the distance from the diagonal is this mixture.
 
 ```{r exceedance-qq}
 targets::tar_read(plot_exceedance_qq)
@@ -558,13 +614,13 @@ targets::tar_read(plot_exceedance_qq)
 
 #### Data Table
 
-**rogue_ratio** = Max Wave / Signif Wave. Values > 2.0 define a rogue wave event.
+**rogue_ratio** = Max Wave / Signif Wave. The table lists the rogue waves: `r rogue_rule_text`.
 **gust_ratio** = Gust / Wind. Values > 1.5 indicate a rogue gust.
 
 ```{r rogue-waves-table}
 if (!is.null(wave_vignette_rogue_table)) {
   create_dt(wave_vignette_rogue_table, paste0(
-    "Rogue Wave Events (rogue_ratio > 2.0). ",
+    format(nrow(rogue_events), big.mark = ","), " Rogue Wave Events (", rogue_rule_text, "). ",
     format(min(rogue_events$time), "%Y-%m-%d"), " to ",
     format(max(rogue_events$time), "%Y-%m-%d")
   ))
@@ -573,7 +629,7 @@ if (!is.null(wave_vignette_rogue_table)) {
 
 # Rogue Gusts
 
-**Rogue Gust Definition:** A rogue gust has **Gust / Wind > 1.5** (ratio of peak gust to [sustained wind](#definitions) speed). See [definitions](#definitions). This parallels the rogue wave definition (Max Wave / Signif Wave > 2.0).
+**Rogue Gust Definition:** A rogue gust has **Gust / Wind > 1.5** (ratio of peak gust to [sustained wind](#definitions) speed). See [definitions](#definitions). This parallels the rogue wave definition (`r rogue_rule_text`).
 
 ## Gust Analysis
 
@@ -626,7 +682,7 @@ if (!is.null(rogue_gust_events) && nrow(rogue_gust_events) > 0) {
 
 #### vs Rogue Waves
 
-Comparing wave rogue events (Max Wave / Signif Wave > 2.0) with gust rogue events (Gust / Wind > 1.5).
+Comparing wave rogue events (`r rogue_rule_text`) with gust rogue events (Gust / Wind > 1.5). A point to the right of the vertical line that is not above the horizontal one is a rogue wave only; readings with a high wave ratio in a small sea are shown only when their gust ratio passes.
 
 ```{r rogue-gusts-vs-waves}
 # Generate plot inline - need analysis_data for this
@@ -636,7 +692,7 @@ create_plot_gusts_vs_waves(analysis_data)
 
 # Gust Factor
 
-**[Gust Factor](#definitions)** = Peak Gust / [Sustained Wind](#definitions). Typical value ~1.3. See [methodology](#methodology) for measurement details.
+**[Gust Factor](#definitions)** = Peak Gust / [Sustained Wind](#definitions). The middle 80% of readings are `r typical_ratio_text$gust` (wind of 5 kn or more). See [methodology](#methodology) for measurement details.
 **Rogue Gust** threshold: GF > 1.5 (see [Rogue Gusts](#rogue-gusts) page for detailed analysis).
 
 ## Factor Analysis
@@ -714,6 +770,8 @@ create_plot_rogue_gusts(gust_analysis)
 
 Extreme value analysis based on **hourly maximum** observations. Two approaches are compared: Model fitting ([GEV/GPD](#definitions)) and Predictions (return levels). See [extreme value methods](#extreme-value-methods) for statistical details.
 
+`r wave_record_cautions$return_levels`
+
 ## Hourly Patterns
 
 ### Extreme Value Views {.tabset}
@@ -734,7 +792,9 @@ if (!is.null(wave_vignette_rl_wide)) {
 create_plot_return_levels_per_station(return_levels_per_station, "avg_wave")
 ```
 
-#### Return Levels: Rogue Wave
+#### Return Levels: Highest Single Wave
+
+The levels of Hmax, the highest single wave of each record, over all readings (not only rogue waves). `r wave_record_cautions$return_levels`
 
 ```{r eva-return-levels-rogue}
 create_plot_return_levels_per_station(return_levels_per_station, "rogue_wave")
@@ -803,11 +863,11 @@ if (!is.null(wave_vignette_threshold_sens) && nrow(wave_vignette_threshold_sens)
 
 #### GEV Pooled (Illustrative)
 
-**Note: Limited sample size (n~8 years).** The pooled GEV analysis below is illustrative only due to few annual maxima. The per-station GPD approach above is preferred.
+**Note: Limited sample size (`r gev_wave_pooled$n_years` years).** The pooled GEV analysis below is illustrative only due to few annual maxima. The per-station GPD approach above is preferred.
 
 ```{r eva-gev-pooled-illustrative}
 if (!is.null(wave_vignette_gev_pooled_params)) {
-  create_dt(wave_vignette_gev_pooled_params, "GEV Parameter Estimates - Pooled (illustrative, n~8)")
+  create_dt(wave_vignette_gev_pooled_params, "GEV Parameter Estimates - Pooled (illustrative; years used are in N_years)")
 } else {
   htmltools::div(class = "alert alert-warning", "GEV fit data not available")
 }
@@ -855,12 +915,12 @@ if (!is.null(worked_signif_wave_example)) {
 
 **Step 2: Identify the highest 1/3 of waves**
 
-Total waves: 100
+Total waves: `r if(!is.null(worked_signif_wave_example)) nrow(worked_signif_wave_example$waves_table) else "N/A"`
 Top 1/3 count: `r if(!is.null(worked_signif_wave_example)) worked_signif_wave_example$n_top_third else "N/A"` waves
 
 **Step 3: Calculate Signif Wave = mean of top 1/3**
 
-Signif Wave = mean(top 34 waves) = **`r if(!is.null(worked_signif_wave_example)) worked_signif_wave_example$signif_wave else "N/A"` m**
+Signif Wave = mean(top `r if(!is.null(worked_signif_wave_example)) worked_signif_wave_example$n_top_third else "N/A"` waves) = **`r if(!is.null(worked_signif_wave_example)) worked_signif_wave_example$signif_wave else "N/A"` m**
 
 **Step 4: Max Wave = tallest single wave**
 
@@ -870,13 +930,13 @@ Max Wave = **`r if(!is.null(worked_signif_wave_example)) worked_signif_wave_exam
 
 Ratio = Max Wave / Signif Wave = `r if(!is.null(worked_signif_wave_example)) paste0(worked_signif_wave_example$max_wave, " / ", worked_signif_wave_example$signif_wave, " = **", worked_signif_wave_example$ratio, "**") else "N/A"`
 
-`r if(!is.null(worked_signif_wave_example) && worked_signif_wave_example$ratio > 2.0) "**Rogue Wave Detected!** Ratio > 2.0" else if(!is.null(worked_signif_wave_example)) "**Normal Sea State.** Ratio in typical range (1.5-1.9)" else ""`
+`r if(!is.null(worked_signif_wave_example) && irishbuoys::is_rogue_wave(worked_signif_wave_example$max_wave, worked_signif_wave_example$signif_wave)) paste0("**Rogue Wave Detected!** ", rogue_rule_text) else if(!is.null(worked_signif_wave_example)) "**Not a rogue wave.**" else ""`
 
 *`r if(!is.null(worked_signif_wave_example)) worked_signif_wave_example$caption else "Worked example not available. Run targets::tar_make()"`*
 
 # Joint Analysis
 
-**Question:** Does M6 (furthest offshore, 320km) predict wave conditions at other stations hours in advance?
+**Question:** Does M6 (the westernmost, deep-water station) predict wave conditions at other stations hours in advance?
 
 ```{r joint-setup}
 #| include: false
@@ -886,8 +946,15 @@ targets::tar_load(c(
   station_distances,
   pair_correlations_wave,
   m6_prediction_summary,
+  m6_prediction_text,
+  lag_sign_text,
   joint_extremes_wave,
-  copula_summary
+  copula_summary,
+  station_depth_note,
+  m6_expected_lag_table,
+  m6_expected_lag_summary,
+  m6_expected_lag_note,
+  pair_expected_lag_note
 ), store = "../_targets")
 
 has_joint_data <- !is.null(joint_analysis_results)
@@ -912,13 +979,13 @@ if (has_joint_data) {
   dist_df$Station <- rownames(dist_df)
   dist_df <- dist_df[, c("Station", colnames(dist_matrix))]
 
-  create_dt(dist_df, "Distances between stations (km). M6 is 320km offshore in deep Atlantic (3000m depth).")
+  create_dt(dist_df, "Distances between stations (km), computed from the station positions in the committed station snapshot (ERDDAP positions).")
 } else {
   htmltools::div(class = "alert alert-warning", "Joint analysis data not available. Run targets::tar_make()")
 }
 ```
 
-**Station Map (conceptual positions):**
+**Station Map (positions from the station snapshot):**
 
 ```{r joint-map}
 #| echo: false
@@ -927,13 +994,13 @@ if (has_joint_data) {
   station_info <- joint_analysis_results$station_info
 
   p <- ggplot(station_info, aes(x = lon, y = lat)) +
-    geom_point(aes(size = depth_m, color = distance_km), alpha = 0.8) +
+    geom_point(aes(size = depth_m, color = station_depth_category(depth_m)), alpha = 0.8) +
     geom_text(aes(label = station_id), vjust = -1.5, size = 4, fontface = "bold") +
     scale_size_continuous(name = "Depth (m)", range = c(4, 12)) +
-    scale_color_viridis_c(name = "Distance\nOffshore (km)", option = "plasma") +
+    scale_color_viridis_d(name = "Depth category", option = "plasma") +
     labs(
       title = "Irish Weather Buoy Network",
-      subtitle = "M6 is 320km offshore in deep Atlantic; others are on continental shelf",
+      subtitle = "Symbol size is modelled seabed depth (EMODnet); colour is depth category (cut-offs in station_depth_category())",
       x = "Longitude", y = "Latitude"
     ) +
     theme_minimal(base_size = 12) +
@@ -943,11 +1010,13 @@ if (has_joint_data) {
 }
 ```
 
+*Depth caveat: `r station_depth_note`*
+
 #### Cross-Correlations
 
 **Cross-correlation between station pairs (wave height):**
 
-Positive optimal lag means the first station leads (predicts) the second.
+`r lag_sign_text`
 
 ```{r joint-ccf}
 #| echo: false
@@ -955,21 +1024,23 @@ if (has_joint_data && !is.null(pair_correlations_wave)) {
   ccf_df <- pair_correlations_wave |>
     mutate(
       `Station Pair` = paste(station1, "→", station2),
-      `Distance (km)` = round(distance_km, 0),
+      `Straight-line distance (km)` = round(distance_km, 0),
       `Optimal Lag (h)` = optimal_lag,
       `Max Correlation` = round(max_correlation, 3),
-      `Expected Lag (h)` = expected_lag,
-      `Observations` = format(n_obs, big.mark = ",")
+      `Expected Lag (h)` = expected_lag_text,
+      `Hour Pairs` = format(n_pairs_optimal, big.mark = ",")
     ) |>
-    select(`Station Pair`, `Distance (km)`, `Optimal Lag (h)`, `Max Correlation`,
-           `Expected Lag (h)`, `Observations`) |>
+    select(`Station Pair`, `Straight-line distance (km)`, `Optimal Lag (h)`, `Max Correlation`,
+           `Expected Lag (h)`, `Hour Pairs`) |>
     arrange(desc(`Max Correlation`))
 
   create_dt(ccf_df, paste0(
     "Cross-correlations between station pairs. ",
-    "Optimal Lag = hours at maximum correlation. ",
-    "Expected Lag assumes ~30 km/h wave propagation (typical swell speed). ",
-    "High correlations between nearby stations (M2-M3) suggest shared storm exposure."
+    "Optimal Lag = hours at maximum correlation, counted on the clock so that gaps in the record do not shorten it. ",
+    "Hour Pairs = pairs of readings that far apart, with both stations reporting. ",
+    "Expected Lag is the straight-line distance divided by the group velocity of swell at the reference period; a pair with land between has no direct path. ",
+    pair_expected_lag_note, " ",
+    "High correlations between stations that are close together suggest shared storm exposure."
   ))
 }
 ```
@@ -978,7 +1049,7 @@ if (has_joint_data && !is.null(pair_correlations_wave)) {
 
 **Can M6 (offshore) predict wave heights at coastal stations?**
 
-M6 is 320km offshore in the deep Atlantic. Waves reaching M6 will propagate toward coastal stations over several hours.
+M6 is the westernmost station, in deep Atlantic water. `r m6_expected_lag_summary`
 
 ```{r joint-m6-pred}
 #| echo: false
@@ -986,31 +1057,26 @@ if (has_joint_data && !is.null(m6_prediction_summary)) {
   pred_df <- m6_prediction_summary |>
     mutate(
       `Target Station` = target_station,
-      `Distance from M6 (km)` = round(distance_km, 0),
+      `Straight-line distance from M6 (km)` = round(distance_km, 0),
       `Optimal Lag (hours)` = lag_hours,
       `R²` = round(r_squared, 3),
       `RMSE (m)` = round(rmse, 2),
       `Observations` = format(n_obs, big.mark = ",")
     ) |>
-    select(`Target Station`, `Distance from M6 (km)`, `Optimal Lag (hours)`,
+    select(`Target Station`, `Straight-line distance from M6 (km)`, `Optimal Lag (hours)`,
            `R²`, `RMSE (m)`, `Observations`) |>
     arrange(desc(`R²`))
 
   create_dt(pred_df, paste0(
     "M6 wave height predicting coastal stations. ",
-    "Lag = hours before target observation. ",
-    "R² indicates prediction skill (1.0 = perfect). ",
-    "Higher R² for stations closer to M6's Atlantic exposure."
+    "Optimal Lag = hours by which M6 leads (negative: the target leads). ",
+    "R² = share of the target's wave-height variance that a straight line on the M6 reading reproduces, in-sample. ",
+    "RMSE = typical in-sample error."
   ))
 }
 ```
 
-**Interpretation:**
-
-- **Positive lag** means M6 observations *precede* coastal observations
-- **R² > 0.5** indicates useful predictive skill
-- Stations facing the Atlantic (M5, M2, M3) should have better predictions
-- M4 (southeast) may have lower skill due to different storm exposure
+`r m6_prediction_text`
 
 #### Joint Extremes
 
@@ -1116,20 +1182,22 @@ For ocean buoys, λU > 0.3 indicates that storm events affect multiple stations 
 
 Waves travel at the **group velocity**, which depends on wave period:
 
-$$v_g = \frac{gT}{4\pi} \approx 1.56T \text{ m/s}$$
+$$v_g = \frac{gT}{4\pi} \approx 0.78T \text{ m/s}$$
 
-For typical swell with period T = 10s: $v_g \approx 15.6$ m/s $\approx 56$ km/h
-
-For longer period swell (T = 15s): $v_g \approx 23$ m/s $\approx 84$ km/h
+`r m6_expected_lag_note`
 
 **Expected lag from M6:**
 
-| Target | Distance (km) | Lag (T=10s) | Lag (T=15s) |
-|--------|--------------|-------------|-------------|
-| M5 | 200 | 3.6 h | 2.4 h |
-| M2 | 420 | 7.5 h | 5.0 h |
-| M3 | 380 | 6.8 h | 4.5 h |
-| M4 | 580 | 10.4 h | 6.9 h |
+```{r joint-expected-lag}
+#| echo: false
+if (has_joint_data) {
+  create_dt(m6_expected_lag_table, paste0(
+    "Expected travel time of swell from M6 to each other station: the straight-line distances of the ",
+    "Station Distances tab divided by the group velocity above, nearest station first. ",
+    "No lag is given for a line that crosses land."
+  ))
+}
+```
 
 *Actual lags vary with wave period, direction, and bathymetry.*
 
@@ -1354,16 +1422,16 @@ if (has_rf) {
 | Term | Definition | Reference |
 |------|------------|-----------|
 | **Signif Wave = H1/3 = 4σ** | All three mean the same: significant wave height = mean of highest 1/3 of waves = 4 × standard deviation of sea surface. See [worked example](#how-signif-wave-is-calculated). | [Wikipedia](https://en.wikipedia.org/wiki/Significant_wave_height){target="_blank"}, [Longuet-Higgins 1952](https://elischolar.library.yale.edu/journal_of_marine_research/774/){target="_blank"} |
-| **Max Wave** | Maximum individual wave height in 17.5-min measurement period | [NOAA wave background](https://www.weather.gov/key/marine_sigwave){target="_blank"}. Typically Max Wave / Signif Wave ~ 1.5-1.9 |
-| **Rogue Wave** | Wave where **Max Wave / Signif Wave > 2.0** | [Wikipedia](https://en.wikipedia.org/wiki/Rogue_wave){target="_blank"}, [Dysthe 2008](https://doi.org/10.1146/annurev.fluid.40.111406.102203){target="_blank"} |
-| **Rogue Ratio** | = Max Wave / Signif Wave. Values > 2.0 indicate a rogue wave | Used in [Rogue Events](#rogue-events) |
-| **Gust Ratio** | = Peak Gust / Sustained Wind. Typical value ~1.3 | Used in [Rogue Gusts](#rogue-gusts) |
+| **Max Wave** | Maximum individual wave height in 17.5-min measurement period | [NOAA wave background](https://www.weather.gov/key/marine_sigwave){target="_blank"}. Max Wave / Signif Wave is mostly `r typical_ratio_text$wave` |
+| **Rogue Wave** | `r rogue_rule_text` | [Wikipedia](https://en.wikipedia.org/wiki/Rogue_wave){target="_blank"}, [Dysthe 2008](https://doi.org/10.1146/annurev.fluid.40.111406.102203){target="_blank"} |
+| **Rogue Ratio** | = Max Wave / Signif Wave | Used in [Rogue Events](#rogue-events) |
+| **Gust Ratio** | = Peak Gust / Sustained Wind, mostly `r typical_ratio_text$gust` | Used in [Rogue Gusts](#rogue-gusts) |
 | **Rogue Gust** | Observation where **Gust / Wind > 1.5** | Used in [Rogue Gusts](#rogue-gusts) |
 | **Sustained Wind** | 10-minute mean wind speed at ~3m height. Denominator in [gust factor](https://glossary.ametsoc.org/wiki/Gust_factor){target="_blank"}. | [WMO Guide](https://library.wmo.int/idurl/4/41650){target="_blank"} |
 | **GEV** | Generalized Extreme Value distribution for annual maxima | [Wikipedia](https://en.wikipedia.org/wiki/Generalized_extreme_value_distribution){target="_blank"}. Used in [Hourly Max](#hourly-max) |
 | **GPD** | Generalized Pareto Distribution for peaks over threshold | [Wikipedia](https://en.wikipedia.org/wiki/Generalized_Pareto_distribution){target="_blank"}. Used in [Hourly Max](#hourly-max) |
 | **Return Level** | Value expected to be exceeded once per T years | Used in [Hourly Max](#hourly-max) |
-| **Gust Factor** | Peak Gust / Sustained Wind (~1.3 typical) | [AMS Glossary](https://glossary.ametsoc.org/wiki/Gust_factor){target="_blank"}. Used in [Gust Factor](#gust-factor) |
+| **Gust Factor** | Peak Gust / Sustained Wind, mostly `r typical_ratio_text$gust` | [AMS Glossary](https://glossary.ametsoc.org/wiki/Gust_factor){target="_blank"}. Used in [Gust Factor](#gust-factor) |
 | **STL** | Seasonal-Trend decomposition (Loess) | [Wikipedia](https://en.wikipedia.org/wiki/Decomposition_of_time_series){target="_blank"} |
 
 *Terminology used throughout this dashboard. Rogue events are identified when ratios exceed defined thresholds.*
@@ -1374,30 +1442,26 @@ if (has_rf) {
 
 | Event Type | Ratio Formula | Threshold | Interpretation |
 |------------|---------------|-----------|----------------|
-| **Rogue Wave** | Max Wave / Signif Wave | > 2.0 | Individual wave significantly exceeds average sea state |
+| **Rogue Wave** | Max Wave / Signif Wave | `r rogue_rule_text` | Individual wave significantly exceeds average sea state |
 | **Rogue Gust** | Gust / Wind Speed | > 1.5 | Peak gust significantly exceeds sustained wind |
 
-**Normal ranges:**
+**Usual ranges in this record (middle 80% of readings):**
 
-- Wave Ratio: 1.5–1.9 (normal sea state)
-- Gust Ratio: 1.2–1.4 (typical conditions)
+- Wave Ratio: `r typical_ratio_text$wave` (Signif Wave of at least 2 m)
+- Gust Ratio: `r typical_ratio_text$gust` (wind of 5 kn or more)
 
-*Caption: Rogue events are rare extremes. Wave ratios > 2.0 occur in ~1-2% of observations; gust ratios > 1.5 occur in ~3-5%.*
+*Caption: `r rogue_share_text`*
 
 ###### Beaufort Scale
 
 **Table: Beaufort Wind Scale**
 
-| Beaufort | Description | Wind Speed (m/s) | Sea State |
-|----------|-------------|------------------|-----------|
-| 0-5 | Calm to Fresh Breeze | 0 – 10.7 | Ripples to moderate waves |
-| 6-7 | Strong Breeze to Near Gale | 10.8 – 17.1 | Large waves, whitecaps |
-| 8-9 | Gale to Severe Gale | 17.2 – 24.4 | High waves, spray |
-| 10 | Storm | 24.5 – 28.4 | Very high waves |
-| 11 | Violent Storm | 28.5 – 32.6 | Exceptionally high waves |
-| 12 | Hurricane Force | > 32.7 | Air filled with foam |
+```{r beaufort-table}
+#| echo: false
+knitr::kable(beaufort_scale_table())
+```
 
-*Caption: Beaufort scale converts wind speed to descriptive categories. Used in [Gust Factor](#gust-factor) analysis.*
+*Caption: Beaufort scale converts wind speed to descriptive categories. Wind speed is in knots (kn), the unit of the buoy wind speed and gust; the table is built from the same class edges the package uses to classify every wind speed (`knots_to_beaufort()`). Used in [Gust Factor](#gust-factor) analysis.*
 
 #### Methodology
 

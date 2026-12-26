@@ -16,6 +16,7 @@ plan_dashboard <- list(
   targets::tar_target(
     dashboard_buoy_data,
     {
+      force(data_version) # rebuild when the database content changes
       # Reference data_update to create targets DAG dependency
       data_update
 
@@ -23,16 +24,24 @@ plan_dashboard <- list(
       on.exit(DBI::dbDisconnect(con))
 
       data <- buoy_tbl(con) |>
+        qc_filter_usable() |>
         dplyr::select(
           "station_id", "time", "wave_height", "hmax", "wave_period",
           "wind_speed", "gust", "wind_direction", "atmospheric_pressure",
-          "air_temperature", "sea_temperature"
+          "air_temperature", "sea_temperature",
+          # for the stuck-record test of flag_wave_faults()
+          "tp", "mean_wave_direction", "thtp", "sprtp"
         ) |>
         dplyr::arrange(.data$station_id, .data$time) |>
         dplyr::collect()
 
       # Convert time
       data$time <- as.POSIXct(data$time, tz = "UTC")
+
+      # Hmax of rows in sensor-fault episodes, and Hs of stuck records, are set
+      # to NA (raw values in hmax_raw and wave_height_raw): records, tables and
+      # plots leave them out and the dashboard says how many. No row is removed.
+      data <- mask_wave_faults(data)
 
       cli::cli_alert_success("Prepared {nrow(data)} records for dashboard")
       data
@@ -48,6 +57,7 @@ plan_dashboard <- list(
       # Station-level statistics.
       # MANDATORY: canonical station list first, left-join data.
       # Offline stations appear with 0 records + NA metrics.
+      station_snapshot_file  # the station list comes from this file
       all_stations <- get_station_info()
       data_stats <- data |>
         dplyr::group_by(station_id) |>

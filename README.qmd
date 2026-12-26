@@ -181,7 +181,7 @@ Comprehensive vignettes on the [package website](https://johngavin.github.io/iri
 
 - **Real-time station data**: Max Wave, Signif Wave, and Wind Speed by station
 - **Time series analysis**: Hourly measurements with interactive plotly charts
-- **Extreme event detection**: Rogue wave identification (Max Wave > 2× Signif Wave)
+- **Extreme event detection**: Rogue wave identification (Max Wave more than 2× Signif Wave, with Signif Wave at least 2 m, suspected sensor faults left out)
 
 ### Analysis
 
@@ -195,8 +195,8 @@ Comprehensive vignettes on the [package website](https://johngavin.github.io/iri
 
 Interactive validation reports via [pointblank](https://rstudio.github.io/pointblank/):
 
-- **[Analysis Data Validation](https://johngavin.github.io/irishbuoys/articles/validation_analysis_data.html)**: Column checks, physical bounds (wave 0-30m, wind 0-100 m/s)
-- **[Rogue Wave Validation](https://johngavin.github.io/irishbuoys/articles/validation_rogue_events.html)**: Ensures Hmax > 2 × Hs criterion
+- **[Analysis Data Validation](https://johngavin.github.io/irishbuoys/articles/validation_analysis_data.html)**: Column checks, physical bounds (wave 0-30m, wind 0-100 kn)
+- **[Rogue Wave Validation](https://johngavin.github.io/irishbuoys/articles/validation_rogue_events.html)**: Ensures every event meets the rule of `rogue_wave_rule()` (Hmax > 2 × Hs, Hs at least 2 m)
 
 ### Telemetry
 
@@ -255,7 +255,7 @@ stats <- get_database_stats()
 con <- connect_duckdb()
 
 # Check QC flag distribution by station FIRST
-# qc_flag: 0=unknown, 1=good, 9=missing
+# qc_flag: 0=unknown (not checked), 1=good, 9=missing; usable rows are 0 or 1
 qc_tally <- tbl(con, "buoy_data") |>
   group_by(station_id, qc_flag) |>
   summarise(n = n(), .groups = "drop") |>
@@ -263,25 +263,27 @@ qc_tally <- tbl(con, "buoy_data") |>
   tidyr::pivot_wider(names_from = qc_flag, values_from = n, names_prefix = "qc_")
 print(qc_tally)
 
-# Query wave data (qc_filter=FALSE returns all data; TRUE filters for qc_flag==1)
+# Query wave data (qc_filter = FALSE returns all rows; TRUE keeps usable rows: flag 0 or 1)
 wave_data <- query_buoy_data(
   con,
   stations = c("M3", "M4"),
   variables = c("time", "station_id", "wave_height", "wave_period"),
   start_date = "2024-01-01",
-  qc_filter = FALSE  # Set TRUE to filter for qc_flag==1 only
+  qc_filter = FALSE  # TRUE drops flag 9 (missing) and NA
 )
 
-# Custom SQL query: Find top 10 most extreme rogue waves
-# Ordered by hmax (highest individual wave) because "extreme" = largest waves
+# Custom SQL query: Find the 10 highest readings that meet the rogue-wave rule
+# (hmax above 2 times wave_height, wave_height at least 2 m; see rogue_wave_rule()).
+# SQL sees the raw table, so sensor faults are still in it: detect_rogue_waves(con)
+# applies the same rule and leaves them out.
 extreme_waves <- query_buoy_data(
   con,
   sql_query = "
     SELECT station_id, time, wave_height, hmax
     FROM buoy_data
     WHERE hmax > 2 * wave_height
-      AND wave_height > 0
-      AND qc_flag = 1
+      AND wave_height >= 2
+      AND qc_flag IN (0, 1)  -- usable: not checked or good
     ORDER BY hmax DESC
     LIMIT 10
   "
@@ -300,9 +302,9 @@ library(duckplyr)
 extreme_waves_tidy <- tbl(con, "buoy_data") |>
   filter(
     hmax > 2 * wave_height,
-    wave_height > 0,
-    qc_flag == 1
+    wave_height >= 2
   ) |>
+  qc_filter_usable() |>  # flag 0 (not checked) or 1 (good); drops 9 and NA
   select(station_id, time, wave_height, hmax) |>
   arrange(desc(hmax)) |>
   head(10) |>
@@ -372,11 +374,7 @@ Data is sourced from the [Marine Institute's ERDDAP server](https://erddap.marin
 
 ### Available Stations
 
-- **M2**: Southwest of Ireland
-- **M3**: Southwest of Ireland
-- **M4**: Southeast of Ireland
-- **M5**: West of Ireland
-- **M6**: Northwest of Ireland
+- **M2, M3, M4, M5, M6**: the five real-time stations. Their positions, areas, modelled water depths and the sources and caveats of each are in `get_station_reference()`; `station_depth_caveat()` says how to read the depths.
 - **M1**: Historical data (decommissioned)
 - **FS1**: Historical data
 
@@ -407,7 +405,7 @@ fs::dir_tree(recurse = 2, regexp = "^(_targets|docs)$|^(_targets|docs)/", invert
 1. **Efficient Data Storage**: Uses DuckDB for fast querying of large datasets
 2. **Incremental Updates**: Smart updating to only download new data
 3. **Quality Control**: Built-in filtering for data quality
-4. **Rogue Wave Detection**: Identify extreme wave events (Hmax > 2 × Hs)
+4. **Rogue Wave Detection**: Identify extreme wave events (Hmax > 2 × Hs, Hs at least 2 m, suspected sensor faults left out)
 5. **Comprehensive Documentation**: Full data dictionary with scientific definitions
 </details>
 

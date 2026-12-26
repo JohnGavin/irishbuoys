@@ -44,7 +44,7 @@
     Code
       args(irishbuoys:::add_wave_metrics)
     Output
-      function (data, rogue_threshold = 2) 
+      function (data, rogue_threshold = rogue_wave_rule()$ratio) 
       NULL
 
 # snap3: args(analyze_gust_factor)
@@ -68,18 +68,18 @@
     Code
       sort(names(result))
     Output
-       [1] "current_week"    "data_coverage"   "db_stats"        "extreme_events" 
-       [5] "historical"      "ingestion_stats" "period"          "previous_week"  
-       [9] "report_date"     "update_result"  
+       [1] "current_week"     "data_coverage"    "db_stats"         "extreme_events"  
+       [5] "historical"       "ingestion_stats"  "period"           "previous_week"   
+       [9] "report_date"      "suspect_readings" "update_result"   
 
 ---
 
     Code
       sort(names(result$current_week))
     Output
-      [1] "avg_air_temp"    "avg_sea_temp"    "avg_wave_height" "avg_wind_speed" 
-      [5] "max_wave_height" "max_wind_speed"  "n_observations"  "station_id"     
-      [9] "status"         
+       [1] "avg_air_temp"    "avg_sea_temp"    "avg_wave_height" "avg_wind_speed" 
+       [5] "max_hmax"        "max_wave_height" "max_wind_speed"  "n_observations" 
+       [9] "station_id"      "status"         
 
 ---
 

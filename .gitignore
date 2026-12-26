@@ -17,6 +17,12 @@ _targets/
 *.parquet
 *.arrow
 *.csv
+# The station snapshot is the one committed home of station positions and depths
+!inst/extdata/station_snapshot.csv
+!inst/extdata/station_paths.csv
+# The two types of wave record: periods per station, and the hours with both
+!inst/extdata/wave_record_periods.csv
+!inst/extdata/wave_record_pairs.csv
 inst/extdata/*.duckdb
 # JSON ignored except in docs/ and vignettes/data/
 *.json
@@ -25,6 +31,8 @@ inst/extdata/*.duckdb
 # Parquet allowed in docs/ and vignettes/data/ for dashboard
 !docs/**/*.parquet
 !vignettes/data/*.parquet
+# docs/vignettes/data/buoy_data.parquet is the fixed seed of the CI database:
+# CI does not commit it; it is refreshed by hand (see data-update.yml).
 
 # Symlinks / generated
 AGENTS.md

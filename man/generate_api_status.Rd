@@ -4,11 +4,16 @@
 \alias{generate_api_status}
 \title{Generate Station Status Endpoint}
 \usage{
-generate_api_status(dashboard_stats)
+generate_api_status(dashboard_stats, parquet_newest = NA_character_)
 }
 \arguments{
 \item{dashboard_stats}{List, output from the \code{dashboard_stats} target
 containing \code{station} (tibble) and \code{overall} (list) elements.}
+
+\item{parquet_newest}{Newest observation time inside the bulk Parquet, as
+ISO 8601 UTC text (\code{"2026-12-23T12:00:00Z"}), published as
+\code{data.parquet_newest}. \code{NA} (written as \code{null}) when it is not known; a
+reader must then treat the Parquet's age as unknown, never as fresh.}
 }
 \value{
 A list with \verb{_meta} and \code{data} fields.

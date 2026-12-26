@@ -2,7 +2,7 @@
 #'
 #' @description
 #' Generates static JSON files for the GitHub Pages API at `docs/api/v1/`.
-#' Updated 6-hourly by CI (data-update.yml).
+#' Updated by CI on the schedule in data-update.yml.
 #'
 #' Base URL: https://johngavin.github.io/irishbuoys/api/v1/
 #'
@@ -25,7 +25,8 @@
 #' - api_gust_factors   : Gust factor analysis (gust-factors.json)
 #' - api_methods        : Statistical methods docs (methods.json)
 #' - api_index          : Endpoint catalogue (index.json)
-#' - save_api_files     : Writes all JSON to docs/api/v1/
+#' - save_api_files     : Writes all JSON to docs/api/v1/ (format = "file")
+#' - api_files_summary  : File, path and size of each written file
 #'
 #' Intermediate targets:
 #' - mk_per_station     : Mann-Kendall tests per station/variable
@@ -37,7 +38,7 @@
 #'
 #' Bulk data targets:
 #' - api_bulk_parquet              : Parquet export of full dataset
-#' - api_bulk_validate             : Validates parquet row/column counts
+#' - api_bulk_validate             : Validates parquet row/column counts; newest time
 #'
 #' Vignette display targets:
 #' - api_vignette_endpoints_dt     : DT::datatable of endpoints (clickable URLs)
@@ -65,7 +66,9 @@ plan_api <- list(
       stations <- stations[!grepl("^String$|^degrees", stations$station_id), ]
       .api_wrap(stations, "stations",
         "All buoy station metadata (ID, call sign, coordinates)")
-    }
+    },
+    # Outside source (ERDDAP): asked again on every run, never kept for ever.
+    cue = targets::tar_cue(mode = "always")
   ),
 
   # Summary statistics (reuses dashboard_stats target)
@@ -93,11 +96,20 @@ plan_api <- list(
   targets::tar_target(
     api_rogue_waves,
     {
-      events <- rogue_wave_events
+      events <- label_wave_record_type(rogue_wave_events, wave_record_periods)
+      split <- rogue_by_type
+      all_stations <- split$station_id == "All"
       .api_wrap(
-        list(n_events = nrow(events), events = events),
+        list(
+          n_events = nrow(events), events = events,
+          # n_events mixes two types of wave record (R/wave_record_type.R)
+          caution = wave_record_cautions$rogue_api,
+          record_type_totals = split[all_stations, names(split) != "station_id"],
+          by_record_type = split[!all_stations, ],
+          record_type_periods = wave_record_periods
+        ),
         "rogue-waves",
-        "Detected rogue wave events (Hmax > 2x significant wave height)"
+        paste0("Detected rogue wave events (", rogue_wave_rule_text(), ")")
       )
     }
   ),
@@ -124,36 +136,14 @@ plan_api <- list(
         })
       })
 
-      # Build ci_methods from ci_comparison if available
-      ci_methods <- tryCatch({
-        ci_comp <- ci_comparison_per_station
-        if (is.null(ci_comp) || nrow(ci_comp) == 0) return(NULL)
-        ci_comp <- ci_comp[!is.na(ci_comp$return_level), ]
-        ci_stations <- unique(ci_comp$station)
-        lapply(stats::setNames(ci_stations, ci_stations), function(st) {
-          st_data <- ci_comp[ci_comp$station == st, ]
-          ci_vars <- unique(st_data$variable)
-          lapply(stats::setNames(ci_vars, ci_vars), function(v) {
-            v_data <- st_data[st_data$variable == v, ]
-            methods <- unique(v_data$method)
-            lapply(stats::setNames(methods, methods), function(m) {
-              m_data <- v_data[v_data$method == m, ]
-              as.list(stats::setNames(
-                round(m_data$return_level, 2),
-                paste0(m_data$return_period, "yr")
-              ))
-            })
-          })
-        })
-      }, error = function(e) NULL)
-
       .api_wrap(
         list(
           method = "GPD",
           threshold = "95th percentile",
           return_periods = c(1, 5, 10),
           by_station = by_station,
-          ci_methods = ci_methods
+          ci_methods = api_return_level_methods(ci_comparison_per_station),
+          caution = wave_record_cautions$return_levels_api
         ),
         "return-levels",
         "GPD return levels per station for 1, 5, 10-year periods"
@@ -176,17 +166,15 @@ plan_api <- list(
             seasonal = seasonal_means_wind$seasonal
           ),
           annual_trends = list(
-            wave = list(
-              annual_stats = annual_trends_wave$annual_stats,
-              trend_per_decade = round(annual_trends_wave$trend_per_decade, 4),
-              p_value = round(annual_trends_wave$p_value, 4),
-              r_squared = round(annual_trends_wave$r_squared, 4)
+            wave = c(
+              list(annual_stats = annual_trends_wave$annual_stats,
+                   year_effects = annual_trends_wave$year_effects),
+              api_annual_trend(annual_trends_wave)
             ),
-            wind = list(
-              annual_stats = annual_trends_wind$annual_stats,
-              trend_per_decade = round(annual_trends_wind$trend_per_decade, 4),
-              p_value = round(annual_trends_wind$p_value, 4),
-              r_squared = round(annual_trends_wind$r_squared, 4)
+            wind = c(
+              list(annual_stats = annual_trends_wind$annual_stats,
+                   year_effects = annual_trends_wind$year_effects),
+              api_annual_trend(annual_trends_wind)
             )
           )
         ),
@@ -213,7 +201,10 @@ plan_api <- list(
           )
         ),
         "correlations",
-        "Inter-station correlations for wave height, wind speed, and max wave height"
+        paste(
+          "Inter-station correlations for wave height, wind speed, and max wave height.",
+          "optimal_lag is in hours.", lag_sign_note
+        )
       )
     }
   ),
@@ -235,6 +226,7 @@ plan_api <- list(
   targets::tar_target(
     api_latest,
     {
+      force(data_version) # rebuild when the database content changes
       latest <- generate_api_latest(n = 1L)
       .api_wrap(
         list(
@@ -257,26 +249,11 @@ plan_api <- list(
     format = "file"
   ),
 
-  # Dynamic update schedule parsed from CI workflow YAML
+  # Update schedule in words, from the cron line of the workflow
   targets::tar_target(
     api_update_schedule,
     {
-      force(src_ci_workflow) # file dependency
-      # yaml::read_yaml() converts YAML `on:` key to TRUE (boolean),
-      # so use yml[["TRUE"]] instead of yml$on
-      yml <- yaml::read_yaml(".github/workflows/data-update.yml")
-      sched <- yml[["TRUE"]]$schedule[[1]]$cron # e.g. "0 0,6,12,18 * * *"
-      if (is.null(sched)) {
-        # Fallback: grep the cron expression directly from the file
-        lines <- readLines(".github/workflows/data-update.yml")
-        cron_line <- grep("^\\s*- cron:", lines, value = TRUE)[1]
-        sched <- gsub(".*cron:\\s*['\"]?([^'\"]+)['\"]?\\s*$", "\\1", cron_line)
-      }
-      hours <- strsplit(strsplit(trimws(sched), " ")[[1]][2], ",")[[1]]
-      paste0(
-        "Every ", 24 / length(hours), " hours (",
-        paste(paste0(hours, ":00"), collapse = ", "), " UTC)"
-      )
+      buoy_update_text(buoy_update_cron(src_ci_workflow))
     }
   ),
 
@@ -286,10 +263,15 @@ plan_api <- list(
     generate_api_sources(update_frequency = api_update_schedule)
   ),
 
-  # Per-station operational status (reuses dashboard_stats)
+  # Per-station operational status (reuses dashboard_stats). Also publishes the
+  # newest observation inside the bulk Parquet (data.parquet_newest), which the
+  # freshness monitor reads instead of the file's deploy time.
   targets::tar_target(
     api_status,
-    generate_api_status(dashboard_stats)
+    generate_api_status(
+      dashboard_stats,
+      parquet_newest = api_bulk_validate$newest_time
+    )
   ),
 
   # Mann-Kendall per station/variable (intermediate target for api_trends)
@@ -302,19 +284,7 @@ plan_api <- list(
       results <- lapply(stats::setNames(stations, stations), function(st) {
         st_data <- analysis_data[analysis_data$station_id == st, ]
         lapply(stats::setNames(variables, variables), function(var) {
-          if (sum(!is.na(st_data[[var]])) < 10) {
-            return(list(
-              tau = NA_real_, p_value = NA_real_,
-              trend_direction = "insufficient data"
-            ))
-          }
-          tryCatch(
-            mann_kendall_test(st_data, variable = var, time_col = "time"),
-            error = function(e) list(
-              tau = NA_real_, p_value = NA_real_,
-              trend_direction = paste("error:", e$message)
-            )
-          )
+          mann_kendall_test(st_data, variable = var, time_col = "time")
         })
       })
       results
@@ -330,7 +300,11 @@ plan_api <- list(
   # Extremes endpoint (GPD return levels + CI comparison)
   targets::tar_target(
     api_extremes,
-    generate_api_extremes(return_levels_per_station, ci_comparison_per_station)
+    {
+      extremes <- generate_api_extremes(return_levels_per_station, ci_comparison_per_station)
+      extremes$data$caution <- wave_record_cautions$return_levels_api
+      extremes
+    }
   ),
 
   # ==========================================================================
@@ -396,6 +370,10 @@ plan_api <- list(
   # WRITE ALL JSON FILES TO docs/api/v1/
   # ==========================================================================
 
+  # format = "file": targets records the files themselves (their hashes), so a
+  # missing or hand-edited file makes the target out of date, and the target's
+  # value is the vector of paths. A table describing the files is built by
+  # api_files_summary below.
   targets::tar_target(
     save_api_files,
     {
@@ -423,8 +401,18 @@ plan_api <- list(
         "methods.json" = api_methods
       )
 
+      # The list above and the index must agree (api_expected_files() is the
+      # list the pre-upload check uses)
+      if (!setequal(names(api_files), api_expected_files())) {
+        cli::cli_abort(c(
+          "x" = "The files written differ from the endpoints the API index advertises.",
+          "i" = "Only written: {setdiff(names(api_files), api_expected_files())}",
+          "i" = "Only advertised: {setdiff(api_expected_files(), names(api_files))}"
+        ))
+      }
+
       # Write each file
-      results <- lapply(names(api_files), function(filename) {
+      paths <- vapply(names(api_files), function(filename) {
         path <- file.path(api_dir, filename)
         json <- jsonlite::toJSON(
           api_files[[filename]],
@@ -435,24 +423,22 @@ plan_api <- list(
           na = "null"
         )
         writeLines(json, path)
+        cli::cli_alert_success("{filename}: {round(file.info(path)$size / 1024, 1)} KB")
+        path
+      }, character(1))
 
-        size <- file.info(path)$size
-        cli::cli_alert_success("{filename}: {round(size / 1024, 1)} KB")
-
-        tibble::tibble(
-          file = filename,
-          path = path,
-          size_bytes = size,
-          size_kb = round(size / 1024, 1)
-        )
-      })
-
-      result <- dplyr::bind_rows(results)
       cli::cli_alert_success(
-        "Wrote {nrow(result)} API files to {api_dir} ({round(sum(result$size_kb), 1)} KB total)"
+        "Wrote {length(paths)} API files to {api_dir} ({round(sum(file.info(paths)$size) / 1024, 1)} KB total)"
       )
-      result
-    }
+      unname(paths)
+    },
+    format = "file"
+  ),
+
+  # File, path and size of each written API file (for the vignette)
+  targets::tar_target(
+    api_files_summary,
+    api_file_summary(save_api_files)
   ),
 
   # ==========================================================================
@@ -463,6 +449,7 @@ plan_api <- list(
   targets::tar_target(
     api_bulk_parquet,
     {
+      force(data_version) # rebuild when the database content changes
       parquet_dir <- "docs/vignettes/data"
       dir.create(parquet_dir, recursive = TRUE, showWarnings = FALSE)
       parquet_path <- file.path(parquet_dir, "buoy_data.parquet")
@@ -471,8 +458,11 @@ plan_api <- list(
       on.exit(DBI::dbDisconnect(con), add = TRUE)
 
       df <- buoy_tbl(con) |>
-        dplyr::filter(.data$qc_flag %in% c(0L, 1L)) |>
-        dplyr::collect()
+        qc_filter_usable() |>
+        dplyr::collect() |>
+        # adds wave_fault, wave_fault_reason, wave_stuck and wave_hs_fault; every reading is
+        # kept as recorded, so users can filter for themselves
+        flag_wave_faults()
 
       arrow::write_parquet(df, parquet_path)
       cli::cli_alert_success(
@@ -483,27 +473,10 @@ plan_api <- list(
     format = "file"
   ),
 
-  # Validate exported Parquet
+  # Validate exported Parquet; its newest observation goes into status.json
   targets::tar_target(
     api_bulk_validate,
-    {
-      df <- arrow::read_parquet(api_bulk_parquet)
-      required_cols <- c("station_id", "time", "wave_height", "wind_speed")
-      missing_cols <- setdiff(required_cols, names(df))
-      if (length(missing_cols) > 0) {
-        cli::cli_abort("Parquet missing required columns: {missing_cols}")
-      }
-      if (nrow(df) == 0) {
-        cli::cli_abort("Parquet file has zero rows")
-      }
-      list(
-        n_rows = nrow(df),
-        n_stations = dplyr::n_distinct(df$station_id),
-        n_cols = ncol(df),
-        size_kb = round(file.info(api_bulk_parquet)$size / 1024, 1),
-        validated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-      )
-    }
+    validate_bulk_parquet(api_bulk_parquet)
   ),
 
   # ==========================================================================
@@ -616,9 +589,10 @@ plan_api <- list(
     api_vignette_return_levels_dt,
     {
       rl <- api_return_levels$data$by_station
+      # names as in return_levels_per_station
       unit_map <- c(
-        wave_height = "m", hmax = "m",
-        wind_speed = "kn", gust = "kn"
+        avg_wave = "m", rogue_wave = "m",
+        avg_wind = "kn", wind_gust = "kn"
       )
       rows <- lapply(names(rl), function(station) {
         vars <- rl[[station]]
@@ -627,7 +601,7 @@ plan_api <- list(
           tibble::tibble(
             station = station,
             variable = variable,
-            unit = unit_map[variable] %||% "\u2014",
+            unit = dplyr::coalesce(unname(unit_map[variable]), "\u2014"),
             `1yr` = periods[["1yr"]] %||% NA_real_,
             `5yr` = periods[["5yr"]] %||% NA_real_,
             `10yr` = periods[["10yr"]] %||% NA_real_
@@ -639,7 +613,8 @@ plan_api <- list(
         df,
         caption = htmltools::tags$caption(
           style = "caption-side: top;",
-          "GPD Return Levels by Station and Variable (with units)"
+          "GPD Return Levels by Station and Variable (with units). avg_wave is Hs; ",
+          "rogue_wave is Hmax, the highest single wave of a record, over all readings"
         ),
         options = list(
           pageLength = 15,
@@ -665,7 +640,9 @@ plan_api <- list(
         events,
         caption = paste0(
           "Top Rogue Wave Events (showing 20 of ",
-          api_rogue_waves$data$n_events, " total)"
+          api_rogue_waves$data$n_events, " total). Rogue wave: ",
+          rogue_wave_rule_text(), ". wave_record_type: the type of wave record; the ",
+          "newer type gives a higher Hmax for the same sea."
         ),
         options = list(
           pageLength = 10,
@@ -705,16 +682,16 @@ plan_api <- list(
       tibble::tribble(
         ~statistic,                ~unit,           ~description,                                        ~source_endpoint,
         "Return level (wave)",     "m",             "GPD return level for wave height",                  "return-levels.json",
-        "Return level (Hmax)",     "m",             "GPD return level for max wave height",              "return-levels.json",
+        "Return level (Hmax)",     "m",             "GPD return level for the highest single wave (Hmax, key rogue_wave); mixes two types of wave record", "return-levels.json",
         "Return level (wind)",     "kn",            "GPD return level for wind speed",                   "return-levels.json",
         "Return level (gust)",     "kn",            "GPD return level for gust speed",                   "return-levels.json",
         "Seasonal mean (wave)",    "m",             "Monthly/seasonal mean wave height",                 "seasonal.json",
         "Seasonal mean (wind)",    "kn",            "Monthly/seasonal mean wind speed",                  "seasonal.json",
-        "Trend per decade (wave)", "m/decade",      "Linear trend in annual mean wave height",           "trends.json",
-        "Trend per decade (wind)", "kn/decade",     "Linear trend in annual mean wind speed",            "trends.json",
-        "Mann-Kendall tau",        "dimensionless", "Kendall rank correlation coefficient (-1 to 1)",    "trends.json",
-        "Mann-Kendall p-value",    "dimensionless", "Significance of monotonic trend",                   "trends.json",
-        "Rogue ratio",             "dimensionless", "Hmax / significant wave height (>2.0 = rogue)",     "rogue-waves.json",
+        "Trend per decade (wave)", "m/decade",      "Within-station change, whole years only; null when the record is too short", "trends.json",
+        "Trend per decade (wind)", "kn/decade",     "Within-station change, whole years only; null when the record is too short", "trends.json",
+        "Mann-Kendall tau",        "dimensionless", "Kendall rank correlation of year and year effect (-1 to 1)", "trends.json",
+        "Mann-Kendall p-value",    "dimensionless", "Exact p-value, one value per whole year",           "trends.json",
+        "Rogue ratio",             "dimensionless", paste0("Hmax / Hs. Rogue wave: ", rogue_wave_rule_text()), "rogue-waves.json",
         "Gust factor",             "dimensionless", "Gust / mean wind speed",                            "gust-factors.json",
         "Pair correlation",        "dimensionless", "Cross-station correlation (Pearson r, -1 to 1)",    "spatial.json",
         "STL seasonal component",  "same as input", "Seasonal component from STL decomposition",        "decomposition.json",

@@ -1,114 +1,81 @@
 name: Data Freshness Monitor
 
-# Lightweight check that queries ERDDAP directly (no Nix build needed).
-# Creates a GitHub issue if the latest available data is older than 24h,
-# indicating an ERDDAP outage or upstream processing problem.
+# Watches the source (ERDDAP) and what the public actually gets: the live
+# latest.json, the live Parquet and the Hugging Face copy. (A pipeline that
+# fails after ERDDAP is healthy froze all three at 2026-06-22 while this
+# workflow stayed silent.)
 #
-# Runs every 12 hours — half the frequency of data-update.yml, just
-# enough to catch persistent staleness without noise.
-#
+# Runs every 12 hours (05:30 and 17:30 UTC, offset from data-update.yml).
 # See: https://github.com/JohnGavin/irishbuoys/issues/56
+#
+# This file only fetches each reply and calls scripts/freshness_monitor.sh.
+# The decisions live in scripts that the tests execute (limits, which
+# timestamp is the newest, what counts as stale or unreadable, which issue to
+# open, comment on or close): scripts/freshness_monitor.sh, freshness_stamp.sh,
+# freshness_classify.sh and gh_issue_for_label.sh. The limits and their
+# reasoning are at the top of freshness_monitor.sh.
+#
+# What is read for each source:
+#   erddap         the newest observation at the source
+#   live-api       the newest observation in latest.json
+#   live-parquet   data.parquet_newest in status.json: the newest time INSIDE
+#                  the published Parquet. (The file's HTTP Last-Modified is the
+#                  time of the last deploy, and called a June file fresh.)
+#                  status.json written before the first deploy of this change
+#                  has no such field; that is "could not check", never fresh.
+#   hf             the last commit of buoy_data.parquet in the dataset's file
+#                  listing (the push time of the file; its content is not read:
+#                  that needs a 7 MB download and a Parquet reader)
+#
+# Issues: every source has its own labels, stale-<source> and
+# check-failed-<source>, so one open issue cannot hide another (the old
+# data-freshness issue stayed open from October and silenced every new ERDDAP
+# outage). A repeat adds at most one comment a day. When the source is fresh
+# again, an issue THIS workflow opened (author github-actions, that label) gets
+# one closing comment and is closed; an issue a person opened is left alone.
 
 on:
   schedule:
-    - cron: '30 5,17 * * *'  # 05:30 and 17:30 UTC (offset from data-update)
+    - cron: '30 5,17 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
-  freshness-check:
+  freshness:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-
+    timeout-minutes: 10
+    # opens, comments on and closes issues; nothing else
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: erddap
+            url: 'https://erddap.marine.ie/erddap/tabledap/IWBNetwork.csv?time&orderByMax(%22time%22)'
+          - source: live-api
+            url: https://johngavin.github.io/irishbuoys/api/v1/latest.json
+          - source: live-parquet
+            url: https://johngavin.github.io/irishbuoys/api/v1/status.json
+          - source: hf
+            url: 'https://huggingface.co/api/datasets/JohnGavin/irish-buoy-network/tree/main?expand=true'
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SOURCE: ${{ matrix.source }}
+      URL: ${{ matrix.url }}
     steps:
-      - name: Query ERDDAP for latest timestamp
-        id: check
+      - uses: actions/checkout@v6
+
+      - name: Fetch the reply of ${{ matrix.source }}
         run: |
-          # Fetch the single most recent timestamp from ERDDAP
-          RESPONSE=$(curl -sf --max-time 30 \
-            "https://erddap.marine.ie/erddap/tabledap/IWBNetwork.csv?time&orderByMax(%22time%22)" \
-            2>/dev/null) || { echo "erddap_down=true" >> $GITHUB_OUTPUT; exit 0; }
-
-          # Parse timestamp (skip header row + units row)
-          LATEST=$(echo "$RESPONSE" | tail -1 | tr -d '"')
-          echo "latest=$LATEST"
-
-          if [ -z "$LATEST" ] || [ "$LATEST" = "time" ]; then
-            echo "erddap_down=true" >> $GITHUB_OUTPUT
-            exit 0
+          # A failed fetch leaves no file; the monitor reports that as "could
+          # not check" (status 3), so this step does not decide anything itself.
+          if ! curl -sf --max-time 30 -o "$RUNNER_TEMP/body" "$URL"; then
+            echo "::warning title=Fetch failed::${SOURCE}: no usable reply from ${URL}"
           fi
 
-          # Compute age in hours
-          LATEST_EPOCH=$(date -d "$LATEST" +%s 2>/dev/null || date -j -f "%Y-%m-%dT%H:%M:%SZ" "$LATEST" +%s 2>/dev/null)
-          NOW_EPOCH=$(date +%s)
-          AGE_HOURS=$(( (NOW_EPOCH - LATEST_EPOCH) / 3600 ))
-
-          echo "age_hours=$AGE_HOURS" >> $GITHUB_OUTPUT
-          echo "latest_time=$LATEST" >> $GITHUB_OUTPUT
-          echo "Data age: ${AGE_HOURS}h (latest: $LATEST)"
-
-          if [ "$AGE_HOURS" -gt 24 ]; then
-            echo "stale=true" >> $GITHUB_OUTPUT
-          else
-            echo "stale=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Create issue if ERDDAP is down
-        if: steps.check.outputs.erddap_down == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # Check for existing open issue to avoid duplicates
-          EXISTING=$(gh issue list --repo ${{ github.repository }} \
-            --label "data-freshness" --state open --json number --jq '.[0].number' 2>/dev/null)
-          if [ -n "$EXISTING" ]; then
-            echo "Existing issue #$EXISTING — skipping"
-            exit 0
-          fi
-          gh issue create --repo ${{ github.repository }} \
-            --title "ERDDAP server unreachable" \
-            --label "data-freshness,bug" \
-            --body "The Marine Institute ERDDAP server at erddap.marine.ie did not respond.
-
-          **Detected:** $(date -u +'%Y-%m-%dT%H:%M:%SZ')
-          **Action:** Check https://erddap.marine.ie/erddap/tabledap/IWBNetwork.html manually.
-
-          This issue was created automatically by the data-freshness-check workflow."
-
-      - name: Create issue if data is stale
-        if: steps.check.outputs.stale == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          EXISTING=$(gh issue list --repo ${{ github.repository }} \
-            --label "data-freshness" --state open --json number --jq '.[0].number' 2>/dev/null)
-          if [ -n "$EXISTING" ]; then
-            echo "Existing issue #$EXISTING — skipping"
-            exit 0
-          fi
-          gh issue create --repo ${{ github.repository }} \
-            --title "Stale ERDDAP data: ${{ steps.check.outputs.age_hours }}h old" \
-            --label "data-freshness,bug" \
-            --body "The latest ERDDAP data is **${{ steps.check.outputs.age_hours }} hours old** (threshold: 24h).
-
-          **Latest timestamp:** \`${{ steps.check.outputs.latest_time }}\`
-          **Detected:** $(date -u +'%Y-%m-%dT%H:%M:%SZ')
-
-          Possible causes:
-          - Marine Institute ERDDAP processing delay
-          - Buoy maintenance/outage
-          - Data pipeline not running (check data-update.yml runs)
-
-          This issue was created automatically by the data-freshness-check workflow."
-
-      - name: Log freshness result
-        if: always()
-        run: |
-          if [ "${{ steps.check.outputs.erddap_down }}" = "true" ]; then
-            echo "::notice::ERDDAP unreachable (no latest/age/stale available)"
-          else
-            echo "::notice::ERDDAP latest=${{ steps.check.outputs.latest_time }}, age=${{ steps.check.outputs.age_hours }}h, stale=${{ steps.check.outputs.stale }}"
-          fi
+      - name: Decide, then raise, comment on or close issues
+        run: bash scripts/freshness_monitor.sh "$SOURCE" "$RUNNER_TEMP/body"

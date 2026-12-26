@@ -98,7 +98,7 @@ test_that("detect_storm_events respects env var threshold", {
     expect_equal(nrow(result), 1)
   })
 
-  # Default (41 kn) — should not detect (25 < 41)
+  # Default threshold — should not detect (25 kn is far below it)
   withr::with_envvar(c(STORM_ALERT_THRESHOLD_KNOTS = NA), {
     result <- detect_storm_events(forecasts)
     expect_equal(nrow(result), 0)
@@ -109,11 +109,11 @@ test_that("detect_storm_events handles invalid env var gracefully", {
   forecasts <- tibble::tibble(
     station_id = "M2",
     time = Sys.time() + 3600,
-    wind_speed_kn = 45,
-    wind_gust_kn = 50
+    wind_speed_kn = 50,
+    wind_gust_kn = 55
   )
 
-  # Invalid env var falls back to 41 (Beaufort 9)
+  # Invalid env var falls back to the package default (Beaufort 10)
   withr::with_envvar(c(STORM_ALERT_THRESHOLD_KNOTS = "not_a_number"), {
     expect_warning(
       detect_storm_events(forecasts),
@@ -121,7 +121,7 @@ test_that("detect_storm_events handles invalid env var gracefully", {
     )
     # Run again to check the actual result (warning already tested above)
     result <- suppressWarnings(detect_storm_events(forecasts))
-    expect_equal(nrow(result), 1)  # 45 >= 41 (default)
+    expect_equal(nrow(result), 1)  # 50 >= the default threshold
   })
 })
 
@@ -212,8 +212,9 @@ test_that("create_storm_alert_email includes Met Eireann warnings", {
 test_that("fetch_open_meteo_forecast returns correct structure", {
   skip_if_offline()
 
-  # M2 coordinates, 1-day forecast
-  result <- fetch_open_meteo_forecast(51.22, -9.99, "M2", forecast_days = 1)
+  # M2 position (from the station snapshot), 1-day forecast
+  m2 <- get_station_info()[get_station_info()$station_id == "M2", ]
+  result <- fetch_open_meteo_forecast(m2$lat, m2$lon, "M2", forecast_days = 1)
   expect_s3_class(result, "tbl_df")
   # API may be unreachable in CI (DNS/SSL issues in Nix sandbox)
   skip_if(nrow(result) == 0, "Open Meteo API unreachable")
@@ -371,7 +372,8 @@ test_that("fetch_open_meteo_marine returns empty tibble for invalid coords", {
 
 test_that("fetch_open_meteo_marine returns expected schema for valid coords", {
   skip_if_offline()
-  result <- fetch_open_meteo_marine(51.22, -9.99, "M2", forecast_days = 1, timeout = 15)
+  m2 <- get_station_info()[get_station_info()$station_id == "M2", ]
+  result <- fetch_open_meteo_marine(m2$lat, m2$lon, "M2", forecast_days = 1, timeout = 15)
   skip_if(nrow(result) == 0, "Open-Meteo Marine API unreachable")
   expect_named(result, c(
     "station_id", "time", "wave_height_m", "wave_period_s",
@@ -493,3 +495,83 @@ test_that("snapshot pass2: args(add_wave_metrics)", {
 # ── Extra snapshots pass 3 (floor to >=30% ratio) ─────────────────
 test_that("snap3: args(analyze_gust_factor)", { expect_snapshot(args(irishbuoys:::analyze_gust_factor)) })
 test_that("snap3: args(analyze_joint_extremes)", { expect_snapshot(args(irishbuoys:::analyze_joint_extremes)) })
+
+# ── Threshold: Beaufort 10 (48 kn), sustained wind only (irishbuoys#115) ──────
+
+storm_fc <- function(wind, gust = wind) {
+  tibble::tibble(
+    station_id = "M2",
+    time = as.POSIXct("2026-12-25 12:00", tz = "UTC") + 3600 * seq_along(wind),
+    wind_speed_kn = wind, wind_gust_kn = gust
+  )
+}
+
+storm_html <- function(events, ...) {
+  paste(as.character(create_storm_alert_email(events, ...)), collapse = "")
+}
+
+test_that("the default threshold is Beaufort 10 and has one home", {
+  withr::local_envvar(c(STORM_ALERT_THRESHOLD_KNOTS = NA))
+  thr <- irishbuoys:::storm_alert_threshold()
+  expect_equal(thr, 48)
+  expect_equal(knots_to_beaufort(thr), 10L)
+  expect_equal(knots_to_beaufort(thr - 0.1), 9L)
+  expect_equal(irishbuoys:::.ib_beaufort_edges_kn[10], thr)
+  # no second copy of the number in the function bodies
+  for (f in c("detect_storm_events", "send_storm_alert", "create_storm_alert_email")) {
+    src <- paste(deparse(get(f)), collapse = " ")
+    expect_no_match(src, "\\b41\\b")
+  }
+})
+
+test_that("47.9 kn does not alert and 48 kn does (sustained wind)", {
+  withr::local_envvar(c(STORM_ALERT_THRESHOLD_KNOTS = NA))
+  expect_equal(nrow(detect_storm_events(storm_fc(47.9))), 0L)
+  hit <- detect_storm_events(storm_fc(48))
+  expect_equal(nrow(hit), 1L)
+  expect_equal(hit$beaufort, 10L)
+  # a Beaufort 9 forecast (the old threshold, 41 kn) no longer alerts
+  expect_equal(nrow(detect_storm_events(storm_fc(c(41, 44, 47)))), 0L)
+})
+
+test_that("gusts do not trigger the alert; they are shown for information", {
+  withr::local_envvar(c(STORM_ALERT_THRESHOLD_KNOTS = NA))
+  fc <- storm_fc(wind = 40, gust = 62)   # the 2026-11-11 shape: gust above 48
+  expect_equal(nrow(detect_storm_events(fc)), 0L)
+  expect_equal(nrow(detect_storm_events(fc, use_gusts = TRUE)), 1L)
+  skip_if_not_installed("blastula")
+  ev <- detect_storm_events(storm_fc(wind = c(48, 50), gust = c(62, 66)))
+  html <- storm_html(ev, all_forecasts = storm_fc(wind = c(48, 50), gust = c(62, 66)))
+  expect_match(html, "sustained wind", fixed = TRUE)
+  expect_match(html, "Gusts are shown for information", fixed = TRUE)
+  expect_no_match(html, "sustained wind or gusts", fixed = TRUE)
+})
+
+test_that("email wording and the Hours column come from the threshold", {
+  skip_if_not_installed("blastula")
+  withr::local_envvar(c(STORM_ALERT_THRESHOLD_KNOTS = NA))
+  ev <- detect_storm_events(storm_fc(c(50, 52)))
+  html <- storm_html(ev, all_forecasts = storm_fc(c(50, 52)))
+  expect_match(html, "Beaufort 10 (48 knots)", fixed = TRUE)
+  expect_match(html, "Storm Alert: Storm Force Winds Forecast", fixed = TRUE)
+  expect_match(html, "Hours at or above 48 kn", fixed = TRUE)
+  expect_no_match(html, "Strong Gale Force", fixed = TRUE)
+  expect_no_match(html, "Beaufort 9", fixed = TRUE)
+  expect_no_match(html, "41 knots", fixed = TRUE)
+
+  # change the number: every piece of wording follows
+  ev56 <- detect_storm_events(storm_fc(c(60, 62)), threshold_knots = 56)
+  html56 <- storm_html(ev56, all_forecasts = storm_fc(c(60, 62)), threshold_knots = 56)
+  expect_match(html56, "Beaufort 11 (56 knots)", fixed = TRUE)
+  expect_match(html56, "Storm Alert: Violent Storm Force Winds Forecast", fixed = TRUE)
+  expect_match(html56, "Hours at or above 56 kn", fixed = TRUE)
+  expect_no_match(html56, "48 kn", fixed = TRUE)
+})
+
+test_that("the workflow does not carry its own copy of the threshold", {
+  wf <- test_path("..", "..", ".github", "workflows", "storm-alert.yml")
+  skip_if_not(file.exists(wf))
+  lines <- readLines(wf, warn = FALSE)
+  expect_false(any(grepl("^\\s*STORM_ALERT_THRESHOLD_KNOTS:\\s*['\"]?[0-9]", lines)))
+  expect_false(any(grepl("Beaufort 9", lines, fixed = TRUE)))
+})

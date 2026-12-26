@@ -47,7 +47,7 @@ tryCatch({
   tar_load(api_vignette_return_levels_dt)
   tar_load(api_vignette_rogue_waves_dt)
   tar_load(api_vignette_data_dict_dt)
-  tar_load(save_api_files)
+  tar_load(api_files_summary)
   tar_load(api_seasonal)
   tar_load(api_correlations)
   tar_load(api_stats)
@@ -114,7 +114,9 @@ safe_tar_read("api_vignette_example_response")
 ## Summary Statistics {#stats}
 
 The `stats.json` endpoint provides per-station summary statistics including
-record counts, mean/max wave height, and mean/max wind speed.
+record counts, mean/max significant wave height (Hs, the mean height of the
+highest third of waves; not the highest single wave, Hmax), and mean/max wind
+speed.
 
 ```{r stats-table}
 safe_tar_read("api_vignette_stats_dt")
@@ -137,8 +139,10 @@ if (is.list(d) && "overall" %in% names(d)) {
 ## Seasonal Patterns {#seasonal}
 
 The `seasonal.json` endpoint provides monthly and seasonal (DJF/MAM/JJA/SON)
-mean statistics for wave height and wind speed, plus annual trend analysis
-with linear trend per decade and significance (p-value).
+mean statistics for wave height and wind speed, plus yearly statistics and the
+change per decade within stations, with its interval. The monthly and seasonal
+means pool all readings, so a station counts for more in the months it reported
+more often.
 
 **Fields:** `wave.monthly`, `wave.seasonal`, `wind.monthly`, `wind.seasonal`,
 `annual_trends.wave`, `annual_trends.wind`
@@ -177,6 +181,23 @@ if (is.list(d) && "wind" %in% names(d)) {
 
 ### Annual trends
 
+`annual_stats` pools whichever stations reported in a year, so its rows are not
+comparable between years; `year_effects` compares whole years within station and
+calendar month. `trend_per_decade` is `null` when the record is too short to
+support a trend.
+
+```{r seasonal-trend-notes}
+#| results: asis
+seasonal <- safe_tar_read("api_seasonal")
+d <- if (is.list(seasonal) && "data" %in% names(seasonal)) seasonal$data else seasonal
+if (is.list(d) && "annual_trends" %in% names(d)) {
+  cat(paste0("- ", c(
+    d$annual_trends$wave$note, d$annual_trends$wind$note,
+    safe_tar_read("thin_years_text")
+  )), sep = "\n")
+}
+```
+
 ```{r seasonal-trends}
 #| results: asis
 seasonal <- safe_tar_read("api_seasonal")
@@ -185,7 +206,7 @@ if (is.list(d) && "annual_trends" %in% names(d)) {
   cat("```json\n")
   cat(jsonlite::toJSON(
     list(annual_trends = d$annual_trends),
-    pretty = TRUE, auto_unbox = TRUE
+    pretty = TRUE, auto_unbox = TRUE, na = "null"
   ))
   cat("\n```\n")
 }
@@ -199,6 +220,15 @@ for wave height, wind speed, and maximum wave height.
 
 **Fields:** `overall.wind_wave`, `overall.wave_hmax`, `station_pairs.wave_height`,
 `station_pairs.wind_speed`, `station_pairs.hmax`
+
+```{r lag-sign}
+#| results: asis
+methods <- safe_tar_read("api_methods")
+d <- if (is.list(methods) && "data" %in% names(methods)) methods$data else methods
+if (is.list(d) && "cross_correlation" %in% names(d)) {
+  cat("**`optimal_lag`** is in hours.", d$cross_correlation$sign_convention)
+}
+```
 
 ### Overall correlations
 
@@ -248,15 +278,23 @@ is used, with return periods of 1, 5, and 10 years.
 
 **Method:** GPD | **Threshold:** 95th percentile | **Return periods:** 1, 5, 10 years
 
+The key `rogue_wave` holds the levels of the highest single wave of each record
+(Hmax) over all readings, not only of rogue waves. The name is kept so that
+programs that read it go on working. `r safe_tar_read("wave_record_cautions")$return_levels_elsewhere`
+
 ```{r return-levels-table}
 safe_tar_read("api_vignette_return_levels_dt")
 ```
 
 ## Rogue Waves {#rogue-waves}
 
-The `rogue-waves.json` endpoint lists detected rogue wave events where the
-maximum wave height (Hmax) exceeds twice the significant wave height (Hs).
-Events are sorted by the Hmax/Hs ratio (most extreme first).
+The `rogue-waves.json` endpoint lists the detected rogue waves. A reading counts
+as one when it meets this rule: `r safe_tar_read("rogue_rule_text")`. Hmax is the
+highest single wave of a record and Hs its significant wave height. Events are sorted by the Hmax/Hs ratio (most extreme first).
+
+**Fields:** `n_events`, `events`, `caution`, `record_type_totals` and `by_record_type`
+(each with `record_type`, `eligible_hours`, `rogue_waves`, `rogue_pct`),
+`record_type_periods`. Each event has a `wave_record_type`.
 
 ```{r rogue-waves-table}
 safe_tar_read("api_vignette_rogue_waves_dt")
@@ -267,7 +305,12 @@ safe_tar_read("api_vignette_rogue_waves_dt")
 rw <- safe_tar_read("api_rogue_waves")
 d <- if (is.list(rw) && "data" %in% names(rw)) rw$data else rw
 if (is.list(d) && "n_events" %in% names(d)) {
-  cat(sprintf("\n**Total rogue wave events detected:** %s\n", format(d$n_events, big.mark = ",")))
+  cat(sprintf(
+    "\n**Total rogue wave events detected:** %s (%s)\n\n%s\n\n%s\n",
+    format(d$n_events, big.mark = ","), safe_tar_read("rogue_rule_text"),
+    safe_tar_read("wave_record_cautions")$rogue_elsewhere,
+    safe_tar_read("wave_vignette_fault_note")
+  ))
 }
 ```
 
@@ -306,17 +349,26 @@ record counts, date ranges, and summary statistics.
 
 **Fields:** `n_stations`, `total_records`, `date_range`, `stations[]`
 (each with `station_id`, `n_records`, `first_date`, `last_date`,
-`mean_wave_height`, `max_wave_height`, `mean_wind_speed`, `max_wind_speed`)
+`mean_wave_height`, `max_wave_height`, `mean_wind_speed`, `max_wind_speed`;
+the two wave fields are significant wave height, Hs, in metres)
 
 ## Trends {#trends}
 
 The `trends.json` endpoint provides Mann-Kendall trend test results per
-station and variable, plus overall annual trend statistics for wave height
-and wind speed.
+station and variable, plus the change per decade within stations for wave height
+and wind speed. Both use one value per whole year, because neighbouring hours are
+too alike to count separately.
 
 **Fields:** `mann_kendall` (per-station/variable: `tau`, `p_value`,
-`trend_direction`), `annual_trends.wave`, `annual_trends.wind`
-(each with `trend_per_decade`, `p_value`, `r_squared`)
+`n_years`, `trend_direction`), `annual_trends.wave`, `annual_trends.wind`
+(each with `note`, `trend_supported`, `trend_per_decade`, `p_value`, `r_squared`,
+`estimate_per_decade`, `ci_low`, `ci_high`, `conf_level`, `n_years`, `first_year`,
+`last_year`)
+
+```{r trends-thin-years}
+#| results: asis
+cat(paste(safe_tar_read("thin_years_text"), collapse = "\n\n"))
+```
 
 ## Extremes {#extremes}
 
@@ -325,13 +377,15 @@ interval comparisons (delta-method vs bootstrap) into a single resource.
 
 **Fields:** `method`, `threshold`, `return_periods`, `return_levels`
 (nested by station/variable), `ci_comparison` (with `methods`, `n_rows`,
-`records`)
+`records`), `caution`
 
 ## Decomposition {#decomposition}
 
 The `decomposition.json` endpoint provides STL decomposition results
 (seasonal, trend, remainder components) per station, downsampled to daily
-resolution to keep file size manageable.
+resolution to keep file size manageable. Here "seasonal" is the daily cycle and
+"trend" is the level smoothed over a day or two, not a long-term change (for that
+see [Trends](#trends)).
 
 **Fields:** `resolution`, `stations` (per-station: `variable`,
 `n_daily_points`, `summary`, `components`)
@@ -340,11 +394,12 @@ resolution to keep file size manageable.
 
 The `spatial.json` endpoint provides cross-station pair correlations
 for wave height, wind speed, and maximum wave height including distance,
-optimal lag, and maximum correlation.
+optimal lag, and maximum correlation. The sign of `optimal_lag` is explained
+under [Correlations](#correlations).
 
 **Fields:** `wave_height`, `wind_speed`, `hmax` (each a data frame with
 `station1`, `station2`, `distance_km`, `optimal_lag`, `max_correlation`,
-`expected_lag`, `n_obs`)
+`expected_lag`, `n_obs`, `n_pairs_optimal`, `sea_path`, `expected_lag_text`)
 
 ## Gust Factors {#gust-factors}
 
@@ -476,6 +531,17 @@ curl -O https://johngavin.github.io/irishbuoys/vignettes/data/buoy_data.parquet
 Read in R with [`arrow::read_parquet()`](https://arrow.apache.org/docs/r/){target="_blank"}
 or in Python with `pandas.read_parquet()`.
 
+The file keeps every reading as recorded, sensor faults included. Four columns
+added by this package let you leave suspect readings out, as the published
+figures do (the [data dictionary](#data-dictionary) describes them):
+
+```r
+d <- arrow::read_parquet("buoy_data.parquet")
+d$hmax[d$wave_fault | d$wave_fault_reason %in% "hmax_floor"] <- NA
+d$wave_height[d$wave_hs_fault] <- NA
+d$wave_period[d$wave_hs_fault] <- NA
+```
+
 ```{r bulk-validate}
 #| results: asis
 bv <- safe_tar_read("api_bulk_validate")
@@ -493,7 +559,7 @@ if (is.list(bv) && "n_rows" %in% names(bv)) {
 ## API File Summary {#file-summary}
 
 ```{r file-sizes}
-safe_tar_read("save_api_files")
+safe_tar_read("api_files_summary")
 ```
 
 ## Live API {#live-api}
@@ -545,7 +611,7 @@ schedule <- safe_tar_read("api_update_schedule")
 if (is.character(schedule)) {
   cat(sprintf("- **Frequency:** %s\n", schedule))
 } else {
-  cat("- **Frequency:** Every 6 hours (0:00, 6:00, 12:00, 18:00 UTC)\n")
+  cat("- **Frequency:** see the workflow file linked below\n")
 }
 cat("- **Source:** [Marine Institute](https://www.marine.ie/){target=\"_blank\"} [ERDDAP server](https://erddap.marine.ie/erddap/index.html){target=\"_blank\"}\n")
 cat("- **Pipeline:** `targets::tar_make()` with incremental DuckDB updates\n")
@@ -553,7 +619,7 @@ cat("- **CI:** [data-update.yml](https://github.com/JohnGavin/irishbuoys/actions
 ```
 
 Data freshness depends on the ERDDAP server. The pipeline downloads the
-latest 72 hours of observations each run to catch any late-arriving data.
+most recent days of observations again on each run to catch any late-arriving data.
 
 ---
 

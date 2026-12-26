@@ -52,7 +52,7 @@
     Code
       args(irishbuoys:::add_wave_metrics)
     Output
-      function (data, rogue_threshold = 2) 
+      function (data, rogue_threshold = rogue_wave_rule()$ratio) 
       NULL
 
 # snap3: args(analyze_gust_factor)
@@ -99,7 +99,8 @@
       sort(names(stats$by_station))
     Output
       [1] "first_observation" "last_observation"  "n_records"        
-      [4] "pct_good_quality"  "station_id"       
+      [4] "pct_good_quality"  "pct_missing"       "pct_not_checked"  
+      [7] "station_id"       
 
 # query_buoy_data column names are stable
 

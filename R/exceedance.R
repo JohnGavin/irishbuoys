@@ -31,10 +31,11 @@ ib_record_duration_s <- function() {
   17.5 * 60
 }
 
-# Hmax / Hs definitions of a rogue wave (2.0) and an extreme rogue wave (2.2).
-# The 2.0 value is also the `threshold` default of detect_rogue_waves().
+# Hmax / Hs lines drawn on the exceedance plot, from the one definition
+# (rogue_wave_rule() in R/rogue_waves.R).
 ib_rogue_ratio_thresholds <- function() {
-  c(rogue = 2.0, extreme = 2.2)
+  rule <- rogue_wave_rule()
+  c(rogue = rule$ratio, extreme = rule$extreme_ratio)
 }
 
 # Forristall parameters of the Rayleigh special case.
@@ -61,11 +62,25 @@ ib_rogue_ratio_thresholds <- function() {
   data.frame(p = p, log_p = log_p)
 }
 
+# Words for the QC flag in a hover label: flag 1 is "good", flag 0 is "not
+# checked" (the provider has not run its check, so it is never called good or
+# passed), a missing flag is "not available", and any other code is "suspect".
+.ib_qc_note <- function(qc_flag) {
+  status <- as.character(qc_status(qc_flag))
+  ifelse(status %in% c("good", "not checked"), status,
+    ifelse(status == "no flag", "not available", "suspect")
+  )
+}
+
 # Pre-plot data checks and the model output per record.
 # `data` needs time, station_id, wave_height, hmax and wave_period; a qc_flag
 # column is used when present (0 = unchecked and 1 = good pass; anything else
 # is suspect, #114). Returns the cleaned records with ratio, n_waves,
-# nlog10_p (-log10 p) and suspect, plus the counts behind the figure caption.
+# nlog10_p (-log10 p), suspect and qc_note (QC wording for hover text), plus
+# the counts behind the figure caption.
+# When the data went through mask_wave_faults(), a masked height is NA but was
+# recorded: those readings are counted as left out, apart from the readings
+# that really are missing, and the checks on Hmax look at the recorded values.
 .ib_exceedance_prep <- function(data, duration_s = ib_record_duration_s()) {
   required <- c("time", "station_id", "wave_height", "hmax", "wave_period")
   if (!is.data.frame(data) || !all(required %in% names(data))) {
@@ -76,8 +91,16 @@ ib_rogue_ratio_thresholds <- function() {
     ))
   }
   n_input <- nrow(data)
-  has_na <- is.na(data$time) | is.na(data$station_id) | is.na(data$wave_height) |
-    is.na(data$hmax) | is.na(data$wave_period)
+  raw_hs <- .raw_reading(data, "wave_height")
+  raw_hmax <- .raw_reading(data, "hmax")
+  raw_tz <- .raw_reading(data, "wave_period")
+  not_recorded <- is.na(data$time) | is.na(data$station_id) | is.na(raw_hs) |
+    is.na(raw_hmax) | is.na(raw_tz)
+  has_na <- not_recorded | is.na(data$wave_height) | is.na(data$hmax) |
+    is.na(data$wave_period)
+  left_out <- has_na & !not_recorded
+  calm <- left_out & (data[["wave_fault_reason"]] %||% rep(NA, n_input)) %in% "hmax_floor"
+  recorded <- !not_recorded & raw_hs > 0 & raw_tz > 0
   kept <- data[!has_na, , drop = FALSE]
   computable <- kept$wave_height > 0 & kept$wave_period > 0
   n_not_computable <- sum(!computable)
@@ -85,18 +108,28 @@ ib_rogue_ratio_thresholds <- function() {
 
   checks <- list(
     n_input = as.integer(n_input),
-    n_na_dropped = as.integer(sum(has_na)),
+    n_na_dropped = as.integer(sum(not_recorded)),
     n_not_computable = as.integer(n_not_computable),
-    n_hmax_lt_hs = as.integer(sum(kept$hmax < kept$wave_height)),
-    n_ratio_gt_3 = as.integer(sum(kept$hmax / kept$wave_height > 3)),
+    n_fault_left_out = as.integer(sum(left_out & !calm)),
+    n_calm_left_out = as.integer(sum(calm)),
+    # among all recorded readings, left out or not
+    n_hmax_lt_hs = as.integer(sum(recorded & raw_hmax < raw_hs)),
+    n_ratio_gt_3 = as.integer(sum(
+      recorded & raw_hmax > .wave_fault_rules$max_hmax_hs_ratio * raw_hs
+    )),
     n_plotted = nrow(kept)
   )
 
   out <- kept[, required, drop = FALSE]
   out$suspect <- if ("qc_flag" %in% names(kept)) {
-    !is.na(kept$qc_flag) & !(kept$qc_flag %in% c(0L, 1L))
+    !is.na(kept$qc_flag) & !qc_is_usable(kept$qc_flag)
   } else {
     rep(FALSE, nrow(kept))
+  }
+  out$qc_note <- if ("qc_flag" %in% names(kept)) {
+    .ib_qc_note(kept$qc_flag)
+  } else {
+    rep("not available", nrow(kept))
   }
   out$ratio <- kept$hmax / kept$wave_height
   out$n_waves <- duration_s / kept$wave_period
@@ -112,12 +145,24 @@ ib_rogue_ratio_thresholds <- function() {
   out <- out[order(out$station_id, out$time), , drop = FALSE]
   rownames(out) <- NULL
 
+  # In words, without "<" and ">": plotly reads the text between them as an HTML
+  # tag and drops it, numbers included.
+  n <- function(x) format(x, big.mark = ",")
   checks$caption <- paste0(
-    "Data checks: ", checks$n_input, " records read; ",
-    checks$n_na_dropped, " dropped for NA values and ",
-    checks$n_not_computable, " with Hs or period <= 0; ",
-    checks$n_hmax_lt_hs, " with Hmax < Hs and ",
-    checks$n_ratio_gt_3, " with Hmax/Hs > 3 kept (flagged, not dropped)."
+    "Data checks: ", n(checks$n_input), " records read; ",
+    n(checks$n_na_dropped), " without a recorded Hs, Hmax or period (NA) and ",
+    n(checks$n_not_computable), " with Hs or period of 0 or less are not used. ",
+    if (all(c("hmax_raw", "wave_fault") %in% names(data))) {
+      paste0(
+        n(checks$n_fault_left_out), " are left out as suspected sensor faults and ",
+        n(checks$n_calm_left_out), " as Hmax 0 in calm sea. "
+      )
+    } else {
+      "Suspected sensor faults were not looked for and none is left out. "
+    },
+    "Among all recorded readings, ", n(checks$n_hmax_lt_hs),
+    " have Hmax below Hs and ", n(checks$n_ratio_gt_3), " have Hmax/Hs above ",
+    .wave_fault_rules$max_hmax_hs_ratio, ". ", n(checks$n_plotted), " records are used."
   )
   list(data = out, checks = checks, caption = checks$caption)
 }
@@ -126,4 +171,60 @@ ib_rogue_ratio_thresholds <- function() {
 # by the rogue_gust_events target and the gust-ratio plot).
 ib_rogue_gust_threshold <- function() {
   1.5
+}
+
+#' How Often Waves and Gusts Pass Their Rogue Limits
+#'
+#' @param data Data frame with `wave_height`, `hmax`, `wind_speed` and `gust`,
+#'   suspect waves masked ([mask_wave_faults()]).
+#' @param min_wind_kn Second, stricter base for the gust share: in light wind a
+#'   small gust already gives a large ratio.
+#' @param periods Table from [read_wave_record_periods()].
+#' @return A single string.
+#' @noRd
+rogue_share_note <- function(data, min_wind_kn = 5, periods = read_wave_record_periods()) {
+  rule <- rogue_wave_rule()
+  share <- function(hit, base) {
+    if (sum(base) == 0L) return("no readings")
+    sprintf("%.1f%%", 100 * sum(hit & base) / sum(base))
+  }
+  seas <- !is.na(data$hmax) & !is.na(data$wave_height) & data$wave_height >= rule$min_hs
+  wind <- !is.na(data$gust) & !is.na(data$wind_speed) & data$wind_speed > 0
+  gusty <- wind & data$gust > ib_rogue_gust_threshold() * data$wind_speed
+  paste0(
+    "Rogue waves (", rogue_wave_rule_text(), ") are ",
+    share(is_rogue_wave(data$hmax, data$wave_height), seas),
+    " of the readings with Hs of at least ", rule$min_hs, " m",
+    if (all(c("station_id", "time") %in% names(data)) && any(seas)) {
+      paste0(" (by type of wave record: ", record_type_counts_text(rogue_by_record_type(data, periods)), ")")
+    },
+    ". Gusts above ",
+    ib_rogue_gust_threshold(), " times the wind are ", share(gusty, wind),
+    " of the readings with wind, and ", share(gusty, wind & data$wind_speed >= min_wind_kn),
+    " of those with wind of ", min_wind_kn, " kn or more."
+  )
+}
+
+#' Usual Range of the Wave and Gust Ratios, From the Record
+#'
+#' @inheritParams rogue_share_note
+#' @return List with `wave` (Hmax/Hs) and `gust` (gust/wind), each the range
+#'   that holds the middle 80% of the readings, such as `"1.3 to 1.8"`. `wave`
+#'   also gives the median of each type of wave record.
+#' @noRd
+typical_ratios <- function(data, min_wind_kn = 5, periods = read_wave_record_periods()) {
+  middle <- function(x) {
+    if (!any(is.finite(x))) return("not known")
+    q <- stats::quantile(x[is.finite(x)], c(0.1, 0.9), names = FALSE)
+    sprintf("%.1f to %.1f", q[1], q[2])
+  }
+  seas <- !is.na(data$wave_height) & data$wave_height >= rogue_wave_rule()$min_hs
+  wind <- !is.na(data$wind_speed) & data$wind_speed >= min_wind_kn
+  by_type <- if (any(seas) && all(c("station_id", "time") %in% names(data))) {
+    paste0(" (", record_ratio_text(record_type_ratios(data, periods)), ")")
+  }
+  list(
+    wave = paste0(middle(data$hmax[seas] / data$wave_height[seas]), by_type),
+    gust = middle(data$gust[wind] / data$wind_speed[wind])
+  )
 }

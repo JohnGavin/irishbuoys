@@ -505,7 +505,8 @@ calculate_gpd_return_levels <- function(
 #' This is the wind equivalent of the wave Hmax/Hs ratio.
 #'
 #' @param data Data frame with gust and wind_speed columns
-#' @param min_wind_speed Minimum sustained wind speed to consider (default: 5 m/s)
+#' @param min_wind_speed Minimum sustained wind speed to consider in knots, the
+#'   unit of the buoy wind speed (default: 5 kn)
 #'
 #' @return List with:
 #'   - summary: summary statistics of gust factor
@@ -657,7 +658,7 @@ analyze_gust_factor <- function(data, min_wind_speed = 5) {
 #' Compare Rogue Wave and Rogue Gust Occurrence
 #'
 #' @description
-#' Compares the occurrence rates of rogue waves (Hmax/Hs > 2) and
+#' Compares the occurrence rates of rogue waves ([rogue_wave_rule()]) and
 #' extreme gusts (gust/wind > 2.6).
 #'
 #' @param data Data frame with wave_height, hmax, wind_speed, gust columns
@@ -675,13 +676,14 @@ analyze_gust_factor <- function(data, min_wind_speed = 5) {
 #' @export
 compare_rogue_wave_gust <- function(data) {
 
-  # Rogue wave definition: Hmax/Hs > 2.0
+  # Rogue wave definition: rogue_wave_rule()
+  rule <- rogue_wave_rule()
+  suspect <- data[["wave_fault"]] %||% rep(FALSE, nrow(data))
   valid_waves <- !is.na(data$wave_height) & !is.na(data$hmax) &
-    data$wave_height >= 2
+    data$wave_height >= rule$min_hs & !suspect
 
   if (sum(valid_waves) > 0) {
-    wave_ratio <- data$hmax[valid_waves] / data$wave_height[valid_waves]
-    n_rogue_waves <- sum(wave_ratio > 2.0, na.rm = TRUE)
+    n_rogue_waves <- sum(is_rogue_wave(data$hmax, data$wave_height, suspect))
     pct_rogue_waves <- 100 * n_rogue_waves / sum(valid_waves)
   } else {
     n_rogue_waves <- 0
@@ -703,7 +705,7 @@ compare_rogue_wave_gust <- function(data) {
 
   comparison <- data.frame(
     phenomenon = c("Rogue Wave", "Rogue Gust"),
-    definition = c("Hmax/Hs > 2.0", "Gust/Wind > 2.6"),
+    definition = c(rogue_wave_rule_text(), "Gust/Wind > 2.6"),
     n_events = c(n_rogue_waves, n_rogue_gusts),
     n_eligible = c(sum(valid_waves), sum(valid_wind)),
     occurrence_pct = c(pct_rogue_waves, pct_rogue_gusts)

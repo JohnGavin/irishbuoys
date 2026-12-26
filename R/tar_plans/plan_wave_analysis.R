@@ -43,19 +43,21 @@ plan_wave_analysis <- list(
     targets::tar_target(
       analysis_per_station,
       {
-        data_update
+        force(data_version) # rebuild when the database content changes (runs after data_update)
         con <- connect_duckdb()
         on.exit(DBI::dbDisconnect(con))
+        # An hour stays in when any variable was read: each analysis drops
+        # only the hours that lack its own variable. (Asking for a wave height
+        # here removed wind readings from the wind results.)
         data <- buoy_tbl(con) |>
-          dplyr::filter(
-            .data$station_id == station,
-            !is.na(.data$wave_height),
-            !is.na(.data$qc_flag)
-          ) |>
+          dplyr::filter(.data$station_id == station) |>
+          qc_filter_usable() |>
           dplyr::select(
             "station_id", "time", "wave_height", "hmax", "wave_period", "tp",
             "wind_speed", "wind_direction", "gust", "atmospheric_pressure",
-            "sea_temperature", "qc_flag"
+            "sea_temperature", "qc_flag",
+            # for the stuck-record test of flag_wave_faults()
+            "mean_wave_direction", "thtp", "sprtp"
           ) |>
           dplyr::arrange(.data$time) |>
           dplyr::collect()
@@ -79,9 +81,61 @@ plan_wave_analysis <- list(
         analysis_per_station_M5,
         analysis_per_station_M6
       )
-      cli::cli_alert_success("Loaded {nrow(data)} QC-passed observations")
+      cli::cli_alert_success("Loaded {nrow(data)} observations with a usable quality flag")
+      # Hmax of rows in sensor-fault episodes, and Hs and mean period of repeated
+      # or impossible records, are set to NA (raw values kept in *_raw) so rogue-wave
+      # counts, return levels, lags, trends and records leave them out. No row
+      # is removed. See R/wave_faults.R.
+      data <- mask_wave_faults(data)
+      cli::cli_alert_info(
+        "{sum(data$wave_fault)} row{?s} in suspected sensor-fault episodes: Hmax left out"
+      )
+      cli::cli_alert_info(
+        "{sum(data$wave_hs_fault)} row{?s} with a repeated or impossible record: Hs left out"
+      )
       validate_buoy_data(data, "analysis_data", min_rows = 100)
     }
+  ),
+
+  # ========================================
+  # Two Types of Wave Record (R/wave_record_type.R)
+  # ========================================
+
+  # Committed tables; editing one makes its readers out of date
+  targets::tar_target(
+    wave_record_periods_file, "inst/extdata/wave_record_periods.csv", format = "file"
+  ),
+  targets::tar_target(
+    wave_record_pairs_file, "inst/extdata/wave_record_pairs.csv", format = "file"
+  ),
+  targets::tar_target(
+    wave_record_periods, read_wave_record_periods(wave_record_periods_file)
+  ),
+
+  # Warns when recent readings no longer fit the last period of a station
+  targets::tar_target(
+    wave_record_type_check,
+    check_wave_record_type(analysis_data, wave_record_periods)
+  ),
+
+  # Rogue waves, eligible hours and rate by station and type
+  targets::tar_target(
+    rogue_by_type,
+    rogue_by_record_type(analysis_data, wave_record_periods)
+  ),
+
+  # Median Hmax/Hs by type, and per station and quarter
+  targets::tar_target(
+    record_ratios,
+    record_type_ratios(analysis_data, wave_record_periods)
+  ),
+  targets::tar_target(
+    record_ratio_quarters,
+    record_ratio_by_quarter(analysis_data, wave_record_periods)
+  ),
+  targets::tar_target(
+    plot_record_ratio,
+    create_plot_record_ratio(record_ratio_quarters)
   ),
 
   # Missing data grid: daily observation counts by station
@@ -117,10 +171,11 @@ plan_wave_analysis <- list(
   targets::tar_target(
     rogue_wave_events,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
-      events <- detect_rogue_waves(con, threshold = 2.0, min_wave_height = 2.0)
+      events <- detect_rogue_waves(con)  # limits: rogue_wave_rule()
       # Validate rogue wave events with pointblank
       validate_rogue_events(events, "rogue_wave_events", min_rows = 1)
     }
@@ -130,10 +185,11 @@ plan_wave_analysis <- list(
   targets::tar_target(
     rogue_wave_statistics,
     {
+      force(data_version) # rebuild when the database content changes
       con <- connect_duckdb()
       on.exit(DBI::dbDisconnect(con))
 
-      analyze_rogue_statistics(con, threshold = 2.0, min_wave_height = 2.0)
+      analyze_rogue_statistics(con)  # limits: rogue_wave_rule()
     }
   ),
 
@@ -145,21 +201,16 @@ plan_wave_analysis <- list(
       rogues <- rogue_wave_events
 
       if (nrow(rogues) > 0) {
-        # Wind speed categories
-        rogues$wind_category <- dplyr::case_when(
-          rogues$wind_speed < 5 ~ "Calm (<5 m/s)",
-          rogues$wind_speed < 10 ~ "Light (5-10 m/s)",
-          rogues$wind_speed < 15 ~ "Moderate (10-15 m/s)",
-          rogues$wind_speed < 20 ~ "Fresh (15-20 m/s)",
-          TRUE ~ "Strong (>20 m/s)"
-        )
+        # Wind speed categories: Beaufort force ranges, wind speed in knots
+        # (wind_category_kn() uses the one Beaufort definition)
+        rogues$wind_category <- wind_category_kn(rogues$wind_speed)
 
-        # Station depth categories (approximate)
-        # M2, M3, M4, M5 are deep water; M6 is shelf edge
-        rogues$depth_category <- dplyr::case_when(
-          rogues$station_id %in% c("M2", "M3", "M4", "M5") ~ "Deep Water",
-          rogues$station_id == "M6" ~ "Shelf Edge",
-          TRUE ~ "Unknown"
+        # Station depth categories, derived from the published water depth
+        # (cut-offs: station_depth_category()); a station without a depth is
+        # "Unknown", never a guess
+        station_depths <- station_info  # target: from the station snapshot file
+        rogues$depth_category <- station_depth_category(
+          station_depths$depth_m[match(rogues$station_id, station_depths$station_id)]
         )
 
         # Time of day
@@ -445,10 +496,12 @@ plan_wave_analysis <- list(
   targets::tar_target(
     return_levels_per_station,
     {
-      # Variable mapping: target -> variable column -> label
+      # Variable mapping: target -> variable column -> label. The key
+      # `rogue_wave` (kept, it is in the API) holds the levels of ALL Hmax
+      # readings, the highest single wave of each record, not of rogue waves.
       var_map <- list(
         avg_wave  = list(gpd = gpd_wave_per_station, label = "Avg Wave (m)"),
-        rogue_wave = list(gpd = gpd_hmax_per_station, label = "Rogue Wave (m)"),
+        rogue_wave = list(gpd = gpd_hmax_per_station, label = "Highest Single Wave (m)"),
         avg_wind  = list(gpd = gpd_wind_per_station, label = "Avg Wind (kn)"),
         wind_gust = list(gpd = gpd_gust_per_station, label = "Wind Gust (kn)")
       )

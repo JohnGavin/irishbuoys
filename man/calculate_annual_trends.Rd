@@ -7,7 +7,8 @@
 calculate_annual_trends(data, variable = "wave_height", time_col = "time")
 }
 \arguments{
-\item{data}{Data frame with time and value columns}
+\item{data}{Data frame with hourly time and value columns, and \code{station_id}
+when there is more than one station}
 
 \item{variable}{Name of the variable (default: "wave_height")}
 
@@ -16,23 +17,41 @@ calculate_annual_trends(data, variable = "wave_height", time_col = "time")
 \value{
 List with:
 \itemize{
-\item annual_stats: annual mean, max, etc.
-\item trend_model: linear model for trend
-\item trend_per_decade: change per decade with significance
+\item annual_stats: mean, max, etc. of all readings in each year, with
+\code{n_stations} and \code{n_whole_stations}. These pool whichever stations
+reported, so they are not comparable between years.
+\item year_effects: whole years, each as the difference from the average year
+within station and calendar month
+\item trend_model: linear model through the year effects
+\item estimate_per_decade, ci_low, ci_high, conf_level: fitted change per
+decade and its interval
+\item n_years, first_year, last_year: whole years used
+\item trend_supported: is the record long enough to report a trend?
+\item trend_per_decade, p_value, r_squared: \code{NA} unless \code{trend_supported}
+\item note: the result in words
 }
 }
 \description{
-Calculates annual statistics and fits a linear trend to detect
-long-term changes in the data.
+Yearly statistics, and the change per decade within stations.
+
+The change is estimated in two steps. First, month means are compared between
+years at the same station and in the same calendar month, which gives one
+effect per year. Then a straight line is fitted through the year effects.
+Only whole years count: at least 70\% of the hours in at least 10 months at a
+station. The interval comes from the scatter of the years about the line, so
+correlation between hours, months and stations does not make it too narrow;
+it assumes that one year's scatter does not carry over to the next.
+
+A trend is reported only from 10 whole years. With fewer,
+\code{trend_per_decade}, \code{p_value} and \code{r_squared} are \code{NA}, and the estimate and
+interval show what the short record does and does not rule out.
 }
 \examples{
 set.seed(1)
-data <- data.frame(
-  time = seq(as.POSIXct("2020-01-01"), by = "hour", length.out = 1000),
-  wave_height = 2 + sin(seq(0, 20, length.out = 1000)) + rnorm(1000, 0, 0.3)
-)
+time <- seq(as.POSIXct("2018-01-01", tz = "UTC"),
+            as.POSIXct("2021-12-31 23:00", tz = "UTC"), by = "hour")
+data <- data.frame(time = time, wave_height = 2 + rnorm(length(time), 0, 0.3))
 result <- calculate_annual_trends(data)
-result$trend_per_decade
-result$p_value
+result$note
 
 }

@@ -6,8 +6,8 @@
 \usage{
 test_rogue_propagation(
   data,
-  rogue_threshold = 2,
-  min_wave_height = 2,
+  rogue_threshold = rogue_wave_rule()$ratio,
+  min_wave_height = rogue_wave_rule()$min_hs,
   station_pairs = NULL,
   propagation_speed_kmh = 30,
   n_permutations = 500,
@@ -19,10 +19,10 @@ test_rogue_propagation(
 (character), \code{wave_height} (numeric), \code{hmax} (numeric).}
 
 \item{rogue_threshold}{Hmax/Hs ratio threshold for rogue classification
-(default: 2.0).}
+(default: \code{\link[=rogue_wave_rule]{rogue_wave_rule()}}).}
 
 \item{min_wave_height}{Minimum significant wave height in metres for a
-qualifying observation (default: 2.0).}
+qualifying observation (default: \code{\link[=rogue_wave_rule]{rogue_wave_rule()}}).}
 
 \item{station_pairs}{Optional list of character vectors, each of length 2,
 specifying directed pairs \code{c(source, receiver)}. If \code{NULL}, uses default
@@ -45,6 +45,7 @@ List with:
 \code{perm_mean_rate}, \code{p_value}, \code{h3_significant} (logical), \code{h3_verdict}.}
 \item{rogue_events}{Data frame of all detected rogue wave events.}
 \item{n_rogue_total}{Total number of rogue events across all stations.}
+\item{n_permutations}{Number of permutations used.}
 }
 }
 \description{
@@ -58,6 +59,11 @@ For each station pair, the theoretical propagation lag is estimated as
 \code{distance_km / propagation_speed_kmh} (default 30 km/h for deep-water
 swell group velocity). Co-occurrence is counted when a station-2 rogue event
 falls within \verb{[lag - tolerance, lag + tolerance]} hours of a station-1 event.
+
+The test does not separate the two types of wave record
+(\code{?wave_record_type}). Buoys that changed type together have more rogue
+readings in the same years, which can look like waves that travel from one to
+the other.
 }
 \examples{
 \dontrun{
@@ -67,5 +73,12 @@ result <- test_rogue_propagation(data)
 result$h3_table
 DBI::dbDisconnect(con)
 }
+}
+\seealso{
+Other rogue-waves: 
+\code{\link{flag_wave_faults}()},
+\code{\link{mask_faulty_hmax}()},
+\code{\link{rogue_wave_rule}()},
+\code{\link{summarise_wave_faults}()}
 }
 \concept{rogue-waves}

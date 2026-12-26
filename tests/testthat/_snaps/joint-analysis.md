@@ -22,7 +22,7 @@
       args(cross_correlation_stations)
     Output
       function (data, station1, station2, variable = "wave_height", 
-          max_lag = 48) 
+          max_lag = 48, min_pairs = lag_min_pairs) 
       NULL
 
 # snapshot: args(get_station_info) signature
@@ -46,7 +46,7 @@
     Code
       args(irishbuoys:::add_wave_metrics)
     Output
-      function (data, rogue_threshold = 2) 
+      function (data, rogue_threshold = rogue_wave_rule()$ratio) 
       NULL
 
 # snap3: args(analyze_gust_factor)

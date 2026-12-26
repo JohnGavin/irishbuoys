@@ -14,7 +14,9 @@ compute_data_coverage(con, start_date, end_date)
 \item{end_date}{End date for analysis}
 }
 \value{
-List with \code{coverage} tibble and \code{gaps} tibble
+List with \code{coverage} tibble (one row per station; 0\% for a silent one)
+and \code{gaps} tibble: 6 hours or more without a reading, counting from the start
+and to the end of the window
 }
 \description{
 Computes temporal coverage and gap analysis for buoy stations.

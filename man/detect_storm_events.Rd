@@ -9,19 +9,22 @@ detect_storm_events(forecasts, threshold_knots = NULL, use_gusts = FALSE)
 \arguments{
 \item{forecasts}{Tibble from \code{\link[=fetch_all_forecasts]{fetch_all_forecasts()}} or \code{\link[=fetch_open_meteo_forecast]{fetch_open_meteo_forecast()}}.}
 
-\item{threshold_knots}{Numeric threshold in knots (default NULL, uses env var or 41).}
+\item{threshold_knots}{Numeric threshold in knots (default NULL, uses the env
+var or the package default, 48).}
 
-\item{use_gusts}{Logical; if TRUE, also flag rows where gusts exceed threshold.
-Default FALSE — only sustained wind speed triggers alerts.}
+\item{use_gusts}{Logical; if TRUE, also flag rows where gusts reach the
+threshold. Default FALSE: only sustained wind speed triggers alerts, and
+the alert email says so.}
 }
 \value{
 Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn,
 beaufort, description, is_gust_driven. Empty tibble if no storms detected.
 }
 \description{
-Filters forecast data for wind speeds at or above the storm threshold.
-Threshold is resolved in order: \code{threshold_knots} parameter, then
-\code{STORM_ALERT_THRESHOLD_KNOTS} env var, then default of 41 knots (Beaufort 9).
+Filters forecast data for sustained wind speeds at or above the storm
+threshold. Threshold is resolved in order: \code{threshold_knots} parameter, then
+\code{STORM_ALERT_THRESHOLD_KNOTS} env var, then the package default of 48 knots
+(Beaufort 10, Storm).
 }
 \examples{
 forecasts <- tibble::tibble(
@@ -34,6 +37,7 @@ detect_storm_events(forecasts)
 }
 \seealso{
 Other storm-alert: 
+\code{\link{beaufort_scale_table}()},
 \code{\link{beaufort_to_description}()},
 \code{\link{create_storm_alert_email}()},
 \code{\link{fetch_all_forecasts}()},
