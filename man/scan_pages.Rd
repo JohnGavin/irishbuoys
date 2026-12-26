@@ -22,9 +22,11 @@ A list with \code{status}, \code{deploy}, \code{findings} (a data frame with \co
 \description{
 Reads the built pages as a visitor sees them, including the text and data
 inside interactive tables and charts, and looks for error messages, results
-that were not built, missing values, empty tables and charts, missing pages
-and files, captions with a fixed colour, and a stated data period that does
-not fit the newest observation in \code{api/v1/latest.json}.
+that were not built, missing values, empty tables and charts, tables and
+charts whose data is missing or not valid, missing pages and files, captions
+with a fixed colour, pages nobody listed, and a data period (stated on the
+page, or of a chart over the whole period) that does not fit the newest
+observation in \code{api/v1/latest.json}.
 
 The outcome (\code{status}) is one of
 \itemize{
@@ -35,13 +37,14 @@ The outcome (\code{status}) is one of
 
 \code{deploy} is a separate answer. It is \code{FALSE} only when a page that carries the
 buoy data (the landing page, the dashboard, the wave analysis) is missing,
-shows an error, or has no data to show: such a page must not replace a
-working one. Any other fault, and an undecided scan, is published and
-reported, because holding the site back would also hold back new data.
+shows an R error, or has charts or tables that stay blank: such a page must
+not replace a working one. \code{scripts/scan_pages.R} then puts the last good copy
+of the page in its place, so that the new data can be published. Any other
+fault, and an undecided scan, is published and reported.
 
 What it cannot see: a picture that is drawn but wrong or blank, faults that
-only appear when a script runs in the browser, and colours set in style files
-outside the page.
+only appear when a script runs in the browser, colours set in style files
+outside the page, and the chart of a single buoy that ends too early.
 }
 \examples{
 \dontrun{

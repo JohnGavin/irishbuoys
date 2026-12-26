@@ -1,17 +1,18 @@
 # The telemetry page: metrics of the pipeline, which said "NA seconds".
 
+metrics <- function(meta, current = meta$name) pipeline_run_metrics(meta, current)
 meta <- function(...) {
   d <- data.frame(
     name = c("buoy_data", "plot_telemetry_x", "plot_x", "odd"),
     bytes = c(2 * 1024^2, 10, 1024^2, NA), seconds = c(60, 1, 5, NA),
     time = as.POSIXct("2026-12-20 10:00:00", tz = "UTC") + 0:3,
-    error = c(NA, NA, "no data", NA)
+    error = c(NA, NA, "no data", NA), parent = NA_character_
   )
   utils::modifyList(d, list(...))
 }
 
 test_that("the metrics are added up from the metadata of the store", {
-  m <- pipeline_run_metrics(meta())
+  m <- metrics(meta())
   expect_equal(m$timing$total_runtime_sec, 66)
   expect_equal(m$timing$avg_runtime_sec, 22)
   expect_equal(m$timing$max_runtime_sec, 60)
@@ -25,15 +26,25 @@ test_that("the metrics are added up from the metadata of the store", {
   expect_false(anyNA(m$by_plan))
 })
 
+test_that("a target that was deleted from the pipeline is not counted, a branch is", {
+  m <- metrics(meta(), c("buoy_data", "odd"))
+  expect_equal(m$by_target$target, c("buoy_data", "odd"))
+  expect_equal(m$timing$total_runtime_sec, 60)
+  expect_equal(m$status, data.frame(status = "completed", n_targets = 2L)) # the error was of a deleted one
+  branches <- meta(parent = c(NA, NA, "plots", NA))
+  expect_equal(metrics(branches, c("buoy_data", "plots"))$by_target$target, c("buoy_data", "plot_x"))
+  expect_null(metrics(meta(), "nothing_left"))
+})
+
 test_that("no recorded run is NULL, never NA seconds", {
-  expect_null(pipeline_run_metrics(NULL))
-  expect_null(pipeline_run_metrics(meta()[0, ]))
-  expect_null(pipeline_run_metrics(meta(seconds = rep(NA_real_, 4))))
+  expect_null(pipeline_run_metrics(NULL, "a"))
+  expect_null(metrics(meta()[0, ]))
+  expect_null(metrics(meta(seconds = rep(NA_real_, 4))))
 })
 
 test_that("the tables hold the largest and the slowest targets", {
   skip_if_not_installed("DT")
-  m <- pipeline_run_metrics(meta())
+  m <- metrics(meta())
   expect_equal(pipeline_top_table(m, "bytes", 2)$x$data$target, c("buoy_data", "plot_x"))
   expect_equal(pipeline_top_table(m, "seconds", 2)$x$data$target, c("buoy_data", "plot_x"))
   expect_equal(pipeline_plan_table(m)$x$data$plan[1], "TOTAL")
@@ -54,9 +65,20 @@ test_that("a target cannot read the metadata of its own pipeline, so the page do
   ), "_targets.R")
   targets::tar_make(callr_function = NULL, reporter = "silent")
   expect_match(targets::tar_read(b), "unsupported") # why the page said NA seconds
-  m <- pipeline_run_metrics(targets::tar_meta(targets_only = TRUE))
+  read_metrics <- function() {
+    pipeline_run_metrics(
+      targets::tar_meta(targets_only = TRUE),
+      targets::tar_manifest(fields = "name", callr_function = NULL)$name
+    )
+  }
+  m <- read_metrics()
   expect_equal(m$by_plan$n_targets[1], 2L)
   expect_false(anyNA(m$timing))
+  # the store keeps the metadata of a deleted target; the page does not count it
+  writeLines(c("library(targets)", "list(tar_target(a, 1))"), "_targets.R")
+  targets::tar_make(callr_function = NULL, reporter = "silent")
+  expect_equal(nrow(targets::tar_meta(targets_only = TRUE)), 2L)
+  expect_equal(read_metrics()$by_target$target, "a")
 })
 
 test_that("no target of the telemetry plan reads the pipeline metadata", {

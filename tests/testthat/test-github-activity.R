@@ -105,6 +105,21 @@ test_that("a long token of GitHub Actions reaches GitHub instead of a format che
   expect_identical(env$github_get("GET /x", per_page = 1, gh_call = plain, token = ""), "per_page")
 })
 
+test_that("a reply is never kept on disk: the token would be kept with it", {
+  env <- load_telemetry_plan()
+  withr::local_options(gh_cache = NULL)
+  seen <- list()
+  fake <- function(endpoint, ...) seen[[length(seen) + 1L]] <<- getOption("gh_cache")
+  env$github_get("GET /x", gh_call = fake, token = "ghs_madeup")
+  env$github_get("GET /x", gh_call = fake, token = "") # gh finds a token itself
+  expect_identical(seen, list(FALSE, FALSE))
+  expect_null(getOption("gh_cache")) # as it was
+  # gh reads this option
+  skip_if_not_installed("gh")
+  source_of_gh <- unlist(lapply(ls(asNamespace("gh")), function(f) deparse(get(f, asNamespace("gh")))))
+  expect_true(any(grepl('getOption("gh_cache")', source_of_gh, fixed = TRUE)))
+})
+
 test_that("the arguments used exist in gh::gh()", {
   skip_if_not_installed("gh")
   expect_true(all(c(".token", ".send_headers") %in% names(formals(gh::gh))))

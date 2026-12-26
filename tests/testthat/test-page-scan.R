@@ -4,65 +4,6 @@
 
 skip_if_not_installed("xml2")
 
-widget <- function(x) {
-  paste0(
-    '<script type="application/json" data-for="w1">',
-    jsonlite::toJSON(list(x = x), auto_unbox = TRUE, null = "null", na = "null"), "</script>"
-  )
-}
-dt <- function(data = list(I(c("M2", "M3")), I(c(1.5, 2))), caption = "<caption>Heights</caption>") {
-  widget(list(
-    caption = caption, data = data,
-    container = "<table><thead><tr><th>Station</th><th>Height</th></tr></thead></table>"
-  ))
-}
-plotly <- function(y = 1:3, text = "Hs: 2 m", title = "Waves") {
-  widget(list(
-    data = list(list(x = I(seq_along(y)), y = I(y), text = I(text))),
-    layout = list(title = list(text = title))
-  ))
-}
-dygraph <- function(y = 1:3) {
-  widget(list(attrs = list(title = "Hourly"), data = list(I(c("a", "b", "c")), I(y))))
-}
-
-page <- function(body = "", head = "", date = "2026-12-20") {
-  c(
-    "<!DOCTYPE html><html><head><title>T</title>", head, "</head><body>",
-    paste0("<p>2019-01-21 to ", date, "</p>"), body, "</body></html>"
-  )
-}
-
-# A small complete site; `change` replaces pages by name (NULL removes one)
-site <- function(change = list(), newest = "2026-12-20T12:00:00", env = parent.frame()) {
-  dir <- withr::local_tempdir(.local_envir = env)
-  dir.create(file.path(dir, "articles"))
-  dir.create(file.path(dir, "api", "v1"), recursive = TRUE)
-  pages <- page_scan_pages()$page
-  content <- stats::setNames(rep(list(page(c(dt(), plotly(), dygraph()))), length(pages)), pages)
-  content[names(change)] <- change
-  for (name in names(content)) {
-    if (!is.null(content[[name]])) writeLines(content[[name]], file.path(dir, name))
-  }
-  if (!is.null(newest)) {
-    jsonlite::write_json(
-      list(data = list(observations = data.frame(time = newest))),
-      file.path(dir, "api", "v1", "latest.json"), auto_unbox = TRUE
-    )
-  }
-  dir
-}
-no_allow <- function(env = parent.frame()) {
-  f <- withr::local_tempfile(fileext = ".tsv", .local_envir = env)
-  writeLines("page\trule\twhere\ttext\treason", f)
-  f
-}
-core <- "articles/wave_analysis.html"
-other <- "articles/telemetry.html"
-scan_with <- function(..., at = core) {
-  scan_pages(site(stats::setNames(list(page(...)), at)), no_allow())
-}
-
 test_that("a clean site passes and may be deployed", {
   res <- scan_pages(site(), no_allow())
   expect_equal(res$status, "pass")
@@ -75,8 +16,10 @@ test_that("a clean site passes and may be deployed", {
 # one fault per rule: the body of the page (it keeps the good table unless told)
 faults <- list(
   error_text = c(dt(), "<p>The <code>x</code> target has not been built.</p>"),
+  broken_widget = c(dt(), widget(json = "")),
   no_content = "<p>Only words.</p>",
   missing_script = c(dt(), '<script src="libs/plotly.js"></script>'),
+  unavailable_text = c(dt(), "<p>Station data not available for M4 since 3 December.</p>"),
   degraded_text = c(dt(), "<p>The list could not be fetched when this page was built (today).</p>"),
   missing_value = c(dt(), "<table><tr><td>Total runtime</td><td>NA seconds</td></tr></table>"),
   empty_content = c(dt(), dt(data = list(I(character()), I(numeric())))),
@@ -86,8 +29,8 @@ faults <- list(
 )
 
 test_that("each rule fires on its own fault, on a core page and on another page", {
-  # no rule without a fixture: missing_page and data_date have tests of their own
-  expect_setequal(c(names(faults), "missing_page", "data_date"), page_scan_rules()$rule)
+  # no rule without a fixture: these three have tests of their own
+  expect_setequal(c(names(faults), "missing_page", "data_date", "unlisted_page"), page_scan_rules()$rule)
   rules <- page_scan_rules()
   for (rule in names(faults)) {
     on_core <- scan_with(faults[[rule]])
@@ -122,6 +65,26 @@ test_that("a period that does not fit the newest observation is a fault, in both
   }
 })
 
+test_that("a chart over the whole period that ends early is a fault, an event list or one buoy is not", {
+  title <- function(to, from = "2019-01-21") sprintf("Waves (%s to %s)", from, to)
+  said <- scan_with(plotly(title = title("2026-06-22")))
+  expect_identical(said$findings$rule, "data_date")
+  expect_match(said$findings$where, "Waves")
+  # the title is right and the data of the chart is not
+  drawn <- scan_with(dygraph(title = title("2026-12-20"), last = "2026-06-22"))
+  expect_identical(drawn$findings$rule, "data_date")
+  expect_match(drawn$findings$text, "2026-06-22", fixed = TRUE)
+  expect_true(drawn$deploy)
+  table <- scan_with(dt(caption = paste0("<caption>", title("2026-06-22"), "</caption>")))
+  expect_identical(table$findings$rule, "data_date")
+  fine <- c(
+    plotly(title = title("2026-12-20")), dygraph(title = title("2026-12-20")),
+    plotly(title = title("2026-06-18", from = "2019-02-04")), # from the first to the last event
+    dygraph(title = "Waves - M4 Hourly", last = "2026-03-29") # a buoy that fell silent
+  )
+  expect_equal(scan_with(fine)$status, "pass")
+})
+
 test_that("what cannot be checked is undecided: never a pass, and it does not stop the deploy", {
   no_newest <- scan_pages(site(newest = NULL), no_allow())
   expect_equal(no_newest$status, "undecided")
@@ -131,12 +94,64 @@ test_that("what cannot be checked is undecided: never a pass, and it does not st
   no_date <- scan_pages(site(stats::setNames(list(sub("2019-01-21 to 2026-12-20", "", page(dt()))), core)), no_allow())
   expect_equal(no_date$status, "undecided")
 
-  cut <- '<script type="application/json" data-for="w2">{"x":{"data":[1,</script>'
-  broken <- scan_with(c(dt(), cut))
-  expect_equal(broken$status, "undecided")
-  expect_match(broken$undecided, "cannot be read")
+  # valid data in a form the scan does not know: the browser may well draw it
+  odd <- widget(json = '{"x":{"layout":5,"data":[]}}')
+  strange <- scan_with(c(dt(), odd))
+  expect_equal(strange$status, "undecided")
+  expect_true(strange$deploy)
+  expect_match(strange$undecided, "a form this scan does not know")
   # a fault that was seen outranks it
-  expect_equal(scan_with(c(dt(), cut, faults$missing_value))$status, "fail")
+  expect_equal(scan_with(c(dt(), odd, faults$missing_value))$status, "fail")
+})
+
+test_that("a chart or table whose data is not valid, or not there, is a fault that stops a core page", {
+  bad <- list(
+    empty = widget(json = ""),
+    cut = widget(json = '{"x":{"data":[1,'),
+    bare_nan = widget(json = '{"x":{"layout":{},"data":[{"x":[1],"y":[NaN]}]}}'), # a browser refuses it
+    nothing = widget(json = "{}"),
+    no_data = widget_place("lost"),
+    no_place = widget_data("homeless", '{"x":{"layout":{},"data":[{"x":[1],"y":[1]}]}}')
+  )
+  for (name in names(bad)) {
+    res <- scan_with(c(dt(), bad[[name]]))
+    expect_identical(res$findings$rule, "broken_widget", info = name)
+    expect_false(res$deploy, info = name)
+    expect_true(scan_with(c(dt(), bad[[name]]), at = other)$deploy, info = name)
+  }
+  # many of them on one page are one line with a count
+  many <- scan_with(c(dt(), rep(bad$empty, 1), widget(json = ""), widget(json = "")))
+  expect_equal(many$findings$n, 3L)
+})
+
+test_that("ordinary sentences do not stop a deploy, errors of R and unbuilt results do", {
+  p <- function(x) paste0("<p>", x, "</p>")
+  reported <- c(
+    "Station data not available for M4 since 3 December.",
+    "Quality-controlled readings from M6 are not yet available."
+  )
+  for (x in reported) {
+    res <- scan_with(c(dt(), p(x)))
+    expect_identical(res$findings$rule, "unavailable_text", info = x)
+    expect_true(res$deploy, info = x)
+  }
+  silent <- c("Error in Hs (m): median 0.12", "Error: 0.12 m", "A new buoy has two sensors.")
+  for (x in silent) expect_equal(scan_with(c(dt(), p(x)))$status, "pass", info = x)
+  stops <- c(
+    "Error in f(x) : no data", "Error in f(x): no data", "Error in `f()`:\n! no data", "Error: no data",
+    "Error:\n! no data", "Error in x + 1 : non-numeric argument to binary operator",
+    "## Error in `f()`:\n## ! no data", "## Error: no data", "#&gt; Error in f(x): no data",
+    "Error in pkg::f(x) : no data", "object 'x' not found", "object \u2018x\u2019 not found",
+    "RF model not available. Run targets::tar_make()", "The x target has not been built."
+  )
+  for (x in stops) {
+    res <- scan_with(c(dt(), "<details><summary>More</summary><pre><code>", x, "</code></pre></details>"))
+    expect_true("error_text" %in% res$findings$rule, info = x)
+    expect_false(res$deploy, info = x)
+  }
+  # knitr marks the output of a chunk that stopped, whatever its words
+  marked <- '<div class="cell-output cell-output-error"><pre><code>stopped</code></pre></div>'
+  expect_false(scan_with(c(dt(), marked))$deploy)
 })
 
 test_that("text inside tables and charts is read", {
@@ -149,6 +164,8 @@ test_that("text inside tables and charts is read", {
     c("error_text", dt(data = list(I("M2"), I("Error in f(x) : no data")))),
     c("empty_content", plotly(y = numeric())),
     c("empty_content", dygraph(y = c(NA, NA, NA))),
+    c("empty_content", plotly(y = c(NA, NA, NA))), # x alone draws nothing
+    c("empty_content", plotly(y = c("NaN", "NaN"))),
     c("empty_content", dt(data = list(I(c("M2", "M3")), I(c(NA, NA)))))
   )
   for (case in cases) {
@@ -183,10 +200,34 @@ test_that("legitimate text is left alone", {
   expect_equal(res$status, "pass", info = paste(res$findings$rule, res$findings$text, collapse = "; "))
 })
 
-test_that("a page nobody listed is scanned too", {
-  res <- scan_pages(site(list("articles/new.html" = page("<p>Error: no such thing</p>"))), no_allow())
-  expect_identical(res$findings$page, "articles/new.html")
-  expect_true(res$deploy)
+test_that("a page nobody listed is scanned too, and reported as not in the list", {
+  clean <- scan_pages(site(list("articles/new.html" = page(dt()))), no_allow())
+  expect_identical(clean$findings$page, "articles/new.html")
+  expect_identical(clean$findings$rule, "unlisted_page")
+  expect_match(page_scan_lines(clean), "not in the list")
+  expect_true(clean$deploy)
+  faulty <- scan_pages(site(list("articles/new.html" = page("<p>Error: no such thing</p>"))), no_allow())
+  expect_setequal(faulty$findings$rule, c("error_text", "unlisted_page"))
+  expect_true(faulty$deploy)
+})
+
+test_that("a page that its own script fills needs one line in the list, and its data", {
+  with_line <- rbind(page_scan_pages(), data.frame(
+    page = "articles/script.html", core = FALSE, content = FALSE, dated = FALSE, data_script = "own-data"
+  ))
+  scan_it <- function(data, list_it = TRUE) {
+    body <- c("<table><thead><tr><th>Hs</th></tr></thead><tbody></tbody></table>", data)
+    dir <- site(list("articles/script.html" = page(body)))
+    if (list_it) testthat::local_mocked_bindings(page_scan_pages = function() with_line, .package = "irishbuoys")
+    scan_pages(dir, no_allow())
+  }
+  own <- function(json) sprintf('<script id="own-data" type="application/json">%s</script>', json)
+  expect_equal(scan_it(own('{"model":[1,2]}'))$status, "pass")
+  # not listed: the empty table and the missing line are both reported
+  expect_setequal(scan_it(own('{"model":[1,2]}'), FALSE)$findings$rule, c("empty_content", "unlisted_page"))
+  for (bad in c("", own(""), own("{}"), own('{"model":[1,'))) {
+    expect_identical(scan_it(bad)$findings$rule, "broken_widget", info = bad)
+  }
 })
 
 # ---- the allow-list ----
@@ -263,7 +304,7 @@ test_that("dark mode gives captions a light colour", {
 
 # ---- the script and the workflow ----
 
-run_scan_script <- function(site_dir) {
+run_scan_script <- function(site_dir, live = NULL) {
   root <- normalizePath(testthat::test_path("..", ".."))
   script <- file.path(root, "scripts", "scan_pages.R")
   skip_if_not(file.exists(script), "scripts/ is not in this checkout")
@@ -271,7 +312,9 @@ run_scan_script <- function(site_dir) {
   log <- withr::with_envvar(
     c(IRISHBUOYS_ROOT = root, GITHUB_OUTPUT = out),
     suppressWarnings(system2(
-      file.path(R.home("bin"), "Rscript"), c(shQuote(script), "--site", shQuote(site_dir)),
+      file.path(R.home("bin"), "Rscript"), c(
+        shQuote(script), "--site", shQuote(site_dir), if (!is.null(live)) c("--live", shQuote(live))
+      ),
       stdout = TRUE, stderr = TRUE
     ))
   )
@@ -317,6 +360,11 @@ test_that("the scan runs on what will be published, before the upload and the de
   expect_true(steps[[scan]][["continue-on-error"]])
   outputs <- wf$jobs[["update-data"]]$outputs
   expect_equal(outputs$scan_deploy, "${{ steps.scan.outputs.deploy }}")
+  expect_equal(outputs$scan_older, "${{ steps.scan.outputs.older }}")
+  expect_equal(outputs$scan_outcome, "${{ steps.scan.outcome }}")
+  expect_equal(steps[[scan]][["timeout-minutes"]], 10L)
+  # the good copies come from the site this workflow publishes
+  expect_match(steps[[scan]]$run, "--live https://johngavin.github.io/irishbuoys", fixed = TRUE)
   expect_match(wf$jobs[["deploy-pages"]][["if"]], "needs.update-data.outputs.scan_deploy != 'no'", fixed = TRUE)
   # a dry run turns red by itself
   dry <- steps[[at("Dry run - fail when the page scan did not pass")]]
@@ -337,28 +385,54 @@ test_that("the workflow renders and links the pages the scan expects", {
   expect_setequal(sub("\\.html$", "", links), want)
 })
 
+test_that("the landing page links the pages with the data even when their render failed", {
+  skip_on_os("windows")
+  wf <- read_workflow("data-update.yml")
+  step <- Filter(function(s) grepl("Generate landing page", s$name %||% ""), workflow_steps(wf, "update-data"))[[1]]
+  dir <- withr::local_tempdir()
+  script <- file.path(dir, "step.sh")
+  writeLines(step$run, script)
+  withr::with_dir(dir, suppressWarnings(system2("bash", "step.sh", stdout = FALSE, stderr = FALSE)))
+  html <- paste(readLines(file.path(dir, "docs", "index.html")), collapse = "")
+  expect_match(html, "articles/dashboard_static.html", fixed = TRUE)
+  expect_match(html, "articles/wave_analysis.html", fixed = TRUE)
+  expect_no_match(html, "telemetry.html", fixed = TRUE)
+})
+
 # ---- the report: scripts/page_scan_alert.sh, run for real with a fake gh ----
 
-run_scan_alert <- function(status, deploy = "yes", report = "a fault", open_issue = FALSE) {
+all_labels <- c("page-scan", "page-older-version", "site-held-back", "page-scan-unfinished")
+
+# `open` are the labels under which the bot has an open issue; `wrote_today` are
+# those it already wrote on today
+run_scan_alert <- function(status, deploy = "yes", older = "", report = "a fault", open = character(),
+                           wrote_today = character(), outcome = "failure", result = "success") {
   skip_on_os("windows")
-  if (!nzchar(Sys.which("jq"))) skip("jq is not installed")
+  need_jq()
   script <- testthat::test_path("..", "..", "scripts", "page_scan_alert.sh")
   skip_if_not(dir.exists(dirname(script)), "scripts/ is not in this checkout")
   bin <- withr::local_tempdir()
   log <- file.path(bin, "calls.log")
   body <- file.path(bin, "body.txt")
-  issues <- if (open_issue) '[{"number":7,"author":{"login":"app/github-actions"}}]' else "[]"
+  for (label in open) {
+    number <- match(label, all_labels)
+    writeLines(sprintf('[{"number":%d,"author":{"login":"app/github-actions"}}]', number), file.path(bin, label))
+    writeLines(if (label %in% wrote_today) "true" else "false", file.path(bin, paste0("view", number)))
+  }
   writeLines(c(
     "#!/usr/bin/env bash",
     sprintf('echo "$@" >> %s', shQuote(log)),
-    "jqexpr=''; prev=''",
+    "dir=\"$(dirname \"$0\")\"; jqexpr=''; label=''; prev=''",
     'for a in "$@"; do',
     '  if [ "$prev" = "--jq" ]; then jqexpr="$a"; fi',
-    sprintf('  if [ "$prev" = "--body-file" ]; then cat "$a" > %s; fi', shQuote(body)),
+    '  if [ "$prev" = "--label" ]; then label="$a"; fi',
+    sprintf('  if [ "$prev" = "--body-file" ]; then case "$a" in *body.md) cat "$a" > %s;; esac; fi', shQuote(body)),
     '  prev="$a"',
     "done",
-    sprintf("if [ \"$1 $2\" = 'issue list' ]; then echo '%s' | jq -r \"$jqexpr\"; fi", issues),
-    "if [ \"$1 $2\" = 'issue view' ]; then echo false; fi",
+    "if [ \"$1 $2\" = 'issue list' ]; then",
+    '  if [ -f "$dir/$label" ]; then jq -r "$jqexpr" "$dir/$label"; fi',
+    "fi",
+    "if [ \"$1 $2\" = 'issue view' ]; then cat \"$dir/view$3\"; fi",
     "exit 0"
   ), file.path(bin, "gh"))
   Sys.chmod(file.path(bin, "gh"), "0755")
@@ -366,43 +440,85 @@ run_scan_alert <- function(status, deploy = "yes", report = "a fault", open_issu
     PATH = paste0(bin, ":", Sys.getenv("PATH")), RUNNER_TEMP = bin,
     GITHUB_REPOSITORY = "o/r", GITHUB_SERVER_URL = "https://example.org", GITHUB_RUN_ID = "1",
     GITHUB_STEP_SUMMARY = file.path(bin, "summary.md"),
-    SCAN_STATUS = status, SCAN_DEPLOY = deploy, SCAN_REPORT = report
+    SCAN_STATUS = status, SCAN_DEPLOY = deploy, SCAN_OLDER = older, SCAN_REPORT = report,
+    SCAN_OUTCOME = outcome, UPDATE_RESULT = result
   ), suppressWarnings(system2("bash", shQuote(normalizePath(script)), stdout = TRUE, stderr = TRUE)))
+  calls <- if (file.exists(log)) readLines(log) else character()
+  closed <- as.integer(sub("^issue close (\\d+).*$", "\\1", grep("^issue close", calls, value = TRUE)))
   list(
-    exit = attr(out, "status") %||% 0L, out = out,
-    calls = if (file.exists(log)) readLines(log) else character(),
-    body = if (file.exists(body)) readLines(body) else character()
+    exit = attr(out, "status") %||% 0L, out = out, calls = calls,
+    created = sub("^.*--label ([a-z-]+),bug.*$", "\\1", grep("^issue create", calls, value = TRUE)),
+    closed = all_labels[closed],
+    body = if (file.exists(body)) paste(readLines(body), collapse = "\n") else ""
   )
 }
 
-test_that("every result but a pass opens one issue under the label page-scan", {
+test_that("every outcome but a pass opens one issue under its own label, and says what was published", {
+  old <- "articles/wave_analysis.html (built 2026-12-20T08:00:00Z)"
   cases <- list(
-    list("fail", "yes", 0L, "::warning", "was published with the new data"),
-    list("fail", "no", 1L, "::error", "keeps its previous content"),
-    list("undecided", "yes", 1L, "::error", "was published"),
-    list("", "", 1L, "::error", "was published"), # the scan never finished
-    list("banana", "yes", 1L, "::error", "was published")
+    list(list("fail"), 0L, "::warning", "page-scan", "was published with the new data"),
+    list(list("fail", older = old), 1L, "::error", "page-older-version", old),
+    list(list("fail", "no"), 1L, "::error", "site-held-back", "keeps its previous content"),
+    list(list("undecided"), 1L, "::error", "page-scan-unfinished", "nobody knows"),
+    list(list("", "", outcome = "failure"), 1L, "::error", "page-scan-unfinished", "did not finish"),
+    list(list("", "", outcome = "cancelled", result = "cancelled"), 1L, "::error", "page-scan-unfinished",
+         "nothing was published by this run"),
+    list(list("", "", outcome = "", result = "failure"), 1L, "::error", "page-scan-unfinished",
+         "nothing was published by this run"),
+    list(list("fail", result = "failure"), 0L, "::warning", "page-scan", "nothing was published by this run"),
+    list(list("banana"), 1L, "::error", "page-scan-unfinished", "did not finish")
   )
   for (case in cases) {
-    res <- run_scan_alert(case[[1]], case[[2]])
-    expect_equal(res$exit, case[[3]], info = case[[1]])
-    expect_true(any(startsWith(res$out, case[[4]])), info = case[[1]])
-    expect_length(grep("^issue create .*--label page-scan,bug", res$calls), 1L)
-    expect_match(paste(res$body, collapse = "\n"), case[[5]], fixed = TRUE)
+    res <- do.call(run_scan_alert, case[[1]])
+    info <- paste(unlist(case[[1]]), collapse = "|")
+    expect_equal(res$exit, case[[2]], info = info)
+    expect_true(any(startsWith(res$out, case[[3]])), info = info)
+    expect_identical(res$created, case[[4]], info = info)
+    expect_match(res$body, case[[5]], fixed = TRUE, info = info)
+    expect_no_match(res$body, "found no broken page", fixed = TRUE)
   }
   # with an open issue: a comment, no second issue
-  again <- run_scan_alert("fail", open_issue = TRUE)
-  expect_true(any(grepl("^issue comment 7", again$calls)))
-  expect_false(any(grepl("^issue create", again$calls)))
+  again <- run_scan_alert("fail", open = "page-scan")
+  expect_true(any(grepl("^issue comment 1", again$calls)))
+  expect_length(again$created, 0L)
 })
 
-test_that("a pass closes the issue, and page text is never run as shell code", {
-  res <- run_scan_alert("pass", open_issue = TRUE)
+test_that("a serious outcome after a minor one on the same day is not silent", {
+  for (later in list(list("fail", "no"), list("fail", older = "x (built y)"), list("undecided"))) {
+    res <- do.call(run_scan_alert, c(later, list(open = "page-scan", wrote_today = "page-scan")))
+    expect_length(res$created, 1L)
+    expect_false(res$created == "page-scan")
+  }
+  # held back after an older page was shown: again a label of its own
+  expect_identical(
+    run_scan_alert("fail", "no", open = "page-older-version", wrote_today = "page-older-version")$created,
+    "site-held-back"
+  )
+})
+
+test_that("an outcome closes the reports it proves wrong, and no other", {
+  closed_by <- function(...) run_scan_alert(..., open = all_labels)$closed
+  expect_setequal(closed_by("pass"), all_labels)
+  expect_setequal(closed_by("fail"), setdiff(all_labels, "page-scan"))
+  expect_setequal(closed_by("fail", report = "NOT CHECKED | x"), c("page-older-version", "site-held-back"))
+  expect_identical(closed_by("fail", older = "x (built y)"), "site-held-back")
+  expect_length(closed_by("fail", "no"), 0L)
+  expect_length(closed_by("undecided"), 0L)
+  expect_length(closed_by("", ""), 0L)
+  # nothing was published, so the public site is as it was
+  expect_length(closed_by("pass", result = "failure"), 0L)
+})
+
+test_that("a run that never reached the scan says nothing about the pages", {
+  res <- run_scan_alert("", "", outcome = "skipped", result = "failure")
   expect_equal(res$exit, 0L)
-  expect_true(any(grepl("^issue close 7", res$calls)))
-  expect_false(any(grepl("^issue create", run_scan_alert("pass")$calls)))
+  expect_length(res$calls, 0L)
+})
+
+test_that("page text in the report is never run as shell code", {
   text <- "Error: $(touch pwned) 'id'"
-  expect_true(text %in% run_scan_alert("fail", report = text)$body)
+  expect_match(run_scan_alert("fail", report = text)$body, text, fixed = TRUE)
+  expect_length(run_scan_alert("pass")$created, 0L)
 })
 
 test_that("the report is a job of its own that a dry run never starts", {
@@ -411,10 +527,16 @@ test_that("the report is a job of its own that a dry run never starts", {
   expect_equal(job$permissions, list(contents = "read", issues = "write"))
   expect_match(job[["if"]], "needs.mode.outputs.dry_run == 'false'", fixed = TRUE)
   expect_match(job[["if"]], "always()", fixed = TRUE)
+  # also when update-data failed or was stopped at the scan
+  expect_match(job[["if"]], "needs.update-data.result != 'skipped'", fixed = TRUE)
   expect_setequal(unlist(job$needs), c("mode", "update-data"))
   step <- Filter(function(s) grepl("page_scan_alert.sh", s$run %||% "", fixed = TRUE), job$steps)
   expect_length(step, 1L)
-  expect_equal(step[[1]]$env$SCAN_REPORT, "${{ needs.update-data.outputs.scan_report }}")
+  env <- step[[1]]$env
+  for (name in c("status", "deploy", "older", "report", "outcome")) {
+    expect_equal(env[[paste0("SCAN_", toupper(name))]], sprintf("${{ needs.update-data.outputs.scan_%s }}", name))
+  }
+  expect_equal(env$UPDATE_RESULT, "${{ needs.update-data.result }}")
   expect_no_match(step[[1]]$run, "${{", fixed = TRUE)
   expect_false("page-scan-alert" %in% unlist(wf$jobs[["deploy-pages"]]$needs))
 })

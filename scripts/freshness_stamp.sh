@@ -10,6 +10,8 @@
 #                         commit that touched buoy_data.parquet (not the repo's
 #                         lastModified, which any commit moves)
 #           erddap        the CSV reply of the ERDDAP "newest time" query
+#           website       a page: the latest last day of a period it states
+#                         ("2019-01-21 to 2026-12-26"), at 00:00
 #
 # Prints the timestamp and exits 0; prints nothing and exits 3 when none could
 # be read (missing or empty file, not the expected shape, field absent or
@@ -26,7 +28,7 @@ if [ "$#" -ne 2 ]; then
 fi
 
 case "$source_name" in
-  live-api | live-parquet | hf | erddap) ;;
+  live-api | live-parquet | hf | erddap | website) ;;
   *)
     echo "unknown source: $source_name" >&2
     exit 2
@@ -45,6 +47,10 @@ if [ "$source_name" = "erddap" ]; then
   if [[ "$candidate" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]]; then
     stamp="$candidate"
   fi
+elif [ "$source_name" = "website" ]; then
+  day='[0-9]{4}-[0-9]{2}-[0-9]{2}'
+  last="$(LC_ALL=C grep -aoE "${day} to ${day}" "$body" | sed 's/^.* to //' | sort | tail -n 1)"
+  [ -z "$last" ] || stamp="${last}T00:00:00Z"
 else
   if ! command -v jq >/dev/null 2>&1; then
     echo "jq is not installed" >&2

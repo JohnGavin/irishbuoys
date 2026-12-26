@@ -31,11 +31,16 @@
 #' check the form of a token. Here it goes into the request header as it is;
 #' gh 1.6.0 no longer stops, and then this function can go.
 #'
+#' gh keeps replies in a cache on disk, and the request, with the token in its
+#' header, goes in with them. So that cache is off here.
+#'
 #' @param endpoint,... Passed to `gh_call`.
 #' @param gh_call Function with the signature of `gh::gh()`.
 #' @param token Token; when empty, gh looks for one itself.
 #' @noRd
 github_get <- function(endpoint, ..., gh_call = gh::gh, token = Sys.getenv("GITHUB_PAT")) {
+  old <- options(gh_cache = FALSE)
+  on.exit(options(old))
   if (!nzchar(token)) {
     return(gh_call(endpoint, ...))
   }

@@ -46,9 +46,12 @@ no_logs_msg <- paste(
 # The metrics of the pipeline itself. No target can compute them (targets does
 # not let a target read the metadata of the pipeline it runs in), so they are
 # read here, after the run.
-source(file.path(dirname(normalizePath(store_path)), "R", "telemetry_helpers.R"))
+project_root <- dirname(normalizePath(store_path))
+source(file.path(project_root, "R", "telemetry_helpers.R"))
 pipeline_metrics <- pipeline_run_metrics(
-  targets::tar_meta(targets_only = TRUE, store = store_path)
+  targets::tar_meta(targets_only = TRUE, store = store_path),
+  # the store also remembers targets that were deleted from the pipeline
+  current = withr::with_dir(project_root, targets::tar_manifest(fields = "name")$name)
 )
 
 rogue_rule_text <- "see the Irish Buoys Analysis page" # replaced by the rule below

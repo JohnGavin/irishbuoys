@@ -13,23 +13,30 @@
 
 #' Pages the site must have
 #'
-#' `core` pages carry the buoy data to visitors. Only a fault on a core page can
-#' stop a deploy. `content` pages must hold at least one chart or table with
-#' data. `dated` pages state the period of the data ("2019-01-21 to 2026-12-26").
-#' Other pages found in `articles/` are scanned too, as non-core pages.
+#' One line per page. `core` pages carry the buoy data to visitors. Only a fault
+#' on a core page can stop a deploy. `content` pages must hold at least one chart
+#' or table with data. `dated` pages state the period of the data ("2019-01-21 to
+#' 2026-12-26"). `data_script` is for a page whose own script fills its tables
+#' in the browser: the id of the script element that holds the data. Tables
+#' without cells are then no fault, but that element must hold valid data.
 #'
-#' @return A data frame with `page`, `core`, `content` and `dated`.
+#' A page found in `articles/` that is not listed here is scanned as a non-core
+#' page and reported as not in the list.
+#'
+#' @return A data frame with `page`, `core`, `content`, `dated` and `data_script`.
 #' @noRd
 page_scan_pages <- function() {
-  data.frame(
-    page = c(
-      "index.html", "articles/dashboard_static.html", "articles/wave_analysis.html",
-      "articles/telemetry.html", "articles/api-usage.html",
-      "articles/validation_analysis_data.html", "articles/validation_rogue_events.html"
-    ),
-    core = c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE),
-    content = c(FALSE, TRUE, TRUE, TRUE, TRUE, FALSE, FALSE),
-    dated = c(FALSE, TRUE, TRUE, TRUE, TRUE, FALSE, FALSE)
+  one <- function(page, core = FALSE, content = FALSE, dated = FALSE, data_script = "") {
+    data.frame(page, core, content, dated, data_script)
+  }
+  rbind(
+    one("index.html", core = TRUE),
+    one("articles/dashboard_static.html", core = TRUE, content = TRUE, dated = TRUE),
+    one("articles/wave_analysis.html", core = TRUE, content = TRUE, dated = TRUE),
+    one("articles/telemetry.html", content = TRUE, dated = TRUE),
+    one("articles/api-usage.html", content = TRUE, dated = TRUE),
+    one("articles/validation_analysis_data.html"),
+    one("articles/validation_rogue_events.html")
   )
 }
 
@@ -45,16 +52,19 @@ page_scan_pages <- function() {
 page_scan_rules <- function() {
   rules <- list(
     list("missing_page", TRUE, "the page is missing, empty or cut off"),
-    list("error_text", TRUE, "the page shows an error, or a note that a result was not built"),
+    list("error_text", TRUE, "the page shows an R error, or a note that a result was not built"),
+    list("broken_widget", TRUE, "a chart or table stays blank: its data is missing or is not valid JSON"),
     list("no_content", TRUE, "the page has no chart and no table with data"),
     list("missing_script", TRUE, "a script the page needs is missing, so charts or tables stay blank"),
+    list("unavailable_text", FALSE, "the page says that something is not available or not built"),
     list("degraded_text", FALSE, "the page says that an outside source could not be read"),
     list("missing_value", FALSE, "NA, NaN, NULL, Inf or N/A stands where a value belongs"),
     list("empty_content", FALSE, "a table, a table column or a chart has no data"),
     list("raw_output", FALSE, "raw R output is shown"),
     list("data_date", FALSE, "the period on the page does not fit the newest observation"),
     list("caption_colour", FALSE, "a table caption has a fixed colour, so it can vanish on the page background"),
-    list("missing_file", FALSE, "an image, frame or style file is missing")
+    list("missing_file", FALSE, "an image, frame or style file is missing"),
+    list("unlisted_page", FALSE, "the page is not in the list of the scan (page_scan_pages() in R/page_scan.R)")
   )
   data.frame(
     rule = vapply(rules, `[[`, "", 1L),
@@ -63,13 +73,27 @@ page_scan_rules <- function() {
   )
 }
 
-# Text that only a fault can put on a page.
+# Text that only a fault can put on a page: an error message of R (at the start
+# of a line, or a call directly followed by its arguments and a colon), or the
+# notes the pages show in place of a target that was not built. Words that an
+# ordinary sentence can hold ("not available", "Error in Hs (m): ...") are not
+# here: this rule can stop a deploy.
+.line_start <- "(?m)^\\s*(?:##\\s*|#>\\s*)?"
 .page_error_patterns <- c(
-  "has not been built", "not found in targets", "Data Not Available",
-  "\\bnot built\\b", "not yet (computed|available)",
-  "Run (`?targets::)?tar_make\\(\\)", "GitHub API error", "Invalid GitHub PAT",
-  "(?m)^\\s*Error( in\\b|:)", "Error in [^\\n]*\\([^\\n]*\\)\\s*:",
-  "object '[^']+' not found", "could not find function", "Execution halted",
+  "target has not been built", "not found in targets", "(?m)^\\s*Data Not Available\\s*$",
+  "Run `?(targets::)?tar_make\\(\\)",
+  paste0(.line_start, "Error in `[^`\\n]+`:"),
+  paste0(.line_start, "Error in [^\\n]+ : "),
+  "Error in [\\w.:$]+\\([^\\n]*\\)\\s*:",
+  paste0(.line_start, "Error:[ \\t]*(?:(?![-+\\d\\s])[^\\n]|\\n\\s*(?:##\\s*|#>\\s*)?!)"),
+  "object ['\u2018][^'\u2019\\n]+['\u2019] not found", "could not find function", "Execution halted"
+)
+
+# Text that may be a fault or an ordinary sentence: reported, never a reason to
+# stop a deploy.
+.page_unavailable_patterns <- c(
+  "Data Not Available", "has not been built", "\\bnot built\\b", "not yet (computed|available)",
+  "GitHub API error", "Invalid GitHub PAT",
   "(?m)^\\s*(\\w+ ){0,4}(data|grid|analysis|levels|parameters|model|example) not available\\b"
 )
 
@@ -126,11 +150,13 @@ page_scan_rules <- function() {
 .scan_texts <- function(text, where) {
   where <- rep_len(where, length(text))
   sets <- list(
-    error_text = .page_error_patterns, degraded_text = .page_degraded_patterns,
+    error_text = .page_error_patterns, unavailable_text = .page_unavailable_patterns, degraded_text = .page_degraded_patterns,
     missing_value = .page_missing_patterns, raw_output = .page_raw_patterns
   )
+  is_error <- .match_any(text, .page_error_patterns)
   do.call(rbind, lapply(names(sets), function(rule) {
     hit <- .match_any(text, sets[[rule]])
+    if (rule == "unavailable_text") hit <- hit & !is_error # said once
     .page_finding(rep(rule, sum(hit)), where[hit], text[hit])
   }))
 }
@@ -197,15 +223,24 @@ page_scan_rules <- function() {
 
 # ---- tables and charts ----
 
+# No value at all: nothing, NA, or only texts such as "" and "NaN"
 .is_blank_vector <- function(x) {
-  length(x) == 0L || all(vapply(x, function(v) length(v) == 0L || all(is.na(v)), NA))
+  if (is.list(x)) {
+    return(length(x) == 0L || all(vapply(x, .is_blank_vector, NA)))
+  }
+  if (is.character(x)) x[trimws(x) %in% c("", "NA", "NaN", "Inf", "-Inf")] <- NA
+  all(is.na(x))
 }
 
-# Kind, name, texts and emptiness of one widget
+# Kind, name, texts and emptiness of one widget. `head` is the full title or
+# caption; `last` the newest time of a time-series chart (dygraph).
 .read_widget <- function(json, index) {
   # jsonlite can read the text "NA" as a missing value; the visitor sees the letters
   json <- gsub("\"NA\"", "\" NA\"", json, fixed = TRUE)
   x <- jsonlite::fromJSON(json, simplifyDataFrame = FALSE, simplifyMatrix = FALSE)$x
+  if (length(x) == 0L) {
+    return("it holds no data")
+  }
   strings <- function(v) {
     unique(as.character(unlist(
       rapply(as.list(v), as.character, classes = "character", how = "unlist"),
@@ -223,22 +258,24 @@ page_scan_rules <- function() {
     return(list(
       kind = "table", where = paste0("table '", if (nzchar(caption)) caption else index, "'"),
       text = .strip_html(c(x$caption, strings(cols))), caption = paste(x$caption, collapse = " "),
-      empty = empty,
+      head = .strip_html(paste(x$caption, collapse = " ")), last = NA_character_, empty = empty,
       blank = ifelse(blank <= length(head), head[blank], paste("number", blank))
     ))
   }
-  out <- function(kind, title, text, empty) {
-    title <- .one_line(.strip_html(paste(title, collapse = " ")), 80L)
+  out <- function(kind, title, text, empty, last = NA_character_) {
+    head <- .strip_html(paste(title, collapse = " "))
+    title <- .one_line(head, 80L)
     list(
-      kind = kind, where = paste0(kind, " ", index, if (nzchar(title)) paste0(" '", title, "'")),
+      kind = kind, head = head, last = last, where = paste0(kind, " ", index, if (nzchar(title)) paste0(" '", title, "'")),
       text = .strip_html(text), caption = "", empty = empty, blank = character()
     )
   }
   if (!is.null(x$layout) && "data" %in% names(x)) { # plotly
     title <- if (is.list(x$layout$title)) x$layout$title$text else x$layout$title
+    # a trace is drawn when each of its series has a value: x alone draws nothing
     drawn <- vapply(x$data, function(t) {
       series <- t[intersect(names(t), c("x", "y", "z", "lat", "lon", "values"))]
-      any(!vapply(series, .is_blank_vector, NA))
+      length(series) > 0L && !any(vapply(series, .is_blank_vector, NA))
     }, NA)
     text <- strings(c(
       lapply(x$data, function(t) t[intersect(names(t), c("text", "hovertext", "name"))]),
@@ -248,25 +285,52 @@ page_scan_rules <- function() {
   }
   if (!is.null(x$attrs) && "data" %in% names(x)) { # dygraph: the first series is time
     series <- x$data[-1]
+    has_value <- Reduce(`|`, lapply(series, function(v) !is.na(v)), FALSE)
     return(out(
       "chart", x$attrs$title, strings(x$attrs[c("title", "labels")]),
-      length(series) == 0L || all(vapply(series, .is_blank_vector, NA))
+      length(series) == 0L || all(vapply(series, .is_blank_vector, NA)),
+      last = max(as.character(x$data[[1]])[has_value], "")
     ))
   }
   out("widget", "", strings(x), FALSE)
 }
 
-.scan_widgets <- function(scripts) {
+# `places` holds the ids of the places kept free for a chart or table. Each needs
+# a script element with its data, and the other way round; else the visitor sees
+# a blank. A widget that this scan cannot read although its data is valid is an
+# open question, not a fault.
+.scan_widgets <- function(scripts, places) {
   is_widget <- grepl("application/json", scripts$attrs, fixed = TRUE) &
     grepl("data-for", scripts$attrs, fixed = TRUE)
   json <- scripts$body[is_widget]
-  found <- .page_finding()
+  ids <- sub("(?s)^.*data-for=[\"']([^\"']*)[\"'].*$", "\\1", scripts$attrs[is_widget], perl = TRUE)
+  broken <- function(where, text) {
+    .page_finding(rep("broken_widget", length(where)), where, rep(text, length(where)))
+  }
+  no_data <- which(!places %in% ids)
+  no_place <- which(!ids %in% places)
+  found <- rbind(
+    broken(sprintf("place %d for a chart or table", no_data), "its data is missing from the page"),
+    broken(sprintf("chart or table %d", no_place), "the page has no place for it")
+  )
   undecided <- character()
+  period <- data.frame(where = character(), head = character(), last = character())
   filled <- 0L
   for (i in seq_along(json)) {
-    w <- tryCatch(.read_widget(json[[i]], i), error = function(e) conditionMessage(e))
+    valid <- jsonlite::validate(json[[i]])
+    if (!valid) {
+      why <- .one_line(attr(valid, "err") %||% "no data", 80L)
+      found <- rbind(found, broken(sprintf("chart or table %d", i), paste("its data is not valid JSON:", why)))
+      next
+    }
+    w <- tryCatch(.read_widget(json[[i]], i), error = function(e) e)
+    if (inherits(w, "error")) {
+      why <- .one_line(conditionMessage(w))
+      undecided <- c(undecided, sprintf("chart or table %d has a form this scan does not know: %s", i, why))
+      next
+    }
     if (is.character(w)) {
-      undecided <- c(undecided, sprintf("chart or table %d cannot be read: %s", i, .one_line(w)))
+      found <- rbind(found, broken(sprintf("chart or table %d", i), w))
       next
     }
     found <- rbind(found, .scan_texts(w$text, w$where))
@@ -279,8 +343,20 @@ page_scan_rules <- function() {
       found <- rbind(found, .page_finding("caption_colour", w$where, "fixed colour in the caption"))
     }
     if (w$kind != "widget" && !w$empty) filled <- filled + 1L
+    period <- rbind(period, data.frame(where = w$where, head = w$head, last = w$last))
   }
-  list(found = found, undecided = undecided, filled = filled)
+  list(found = found, undecided = undecided, filled = filled, period = period)
+}
+
+# Is the data of a page that its own script fills there?
+.scan_data_script <- function(scripts, id) {
+  own <- which(grepl(paste0("id=[\"']", id, "[\"']"), scripts$attrs))
+  body <- if (length(own) > 0L) scripts$body[[own[1]]] else ""
+  valid <- jsonlite::validate(body)
+  if (valid && length(jsonlite::fromJSON(body, simplifyVector = FALSE)) > 0L) {
+    return(.page_finding())
+  }
+  .page_finding("broken_widget", "page", sprintf("the data its script draws (#%s) is missing or not valid", id))
 }
 
 # ---- captions ----
@@ -334,22 +410,42 @@ caption_colour_rules <- function(css) {
 
 # ---- the period a page states ----
 
-.scan_data_date <- function(text, newest) {
+# `period` comes from .scan_widgets(). A chart or table is held to the newest
+# observation only when its title gives the whole period, that is, from the same
+# first day as the page: a list of events ends with its last event, and the chart
+# of one buoy with the last reading of that buoy.
+.scan_data_date <- function(text, period, newest) {
+  between <- paste0(.iso_date, " to ", .iso_date)
+  first <- function(x) substr(trimws(x), 1L, 10L)
+  last <- function(x) as.Date(sub("^.* to ", "", gsub("\\s+", " ", x)))
   # at the start of a line, so the range of an event list in a sentence is not taken for it
-  pattern <- paste0("(?im)^\\s*(?:data coverage:\\s*|date range:\\s*)?", .iso_date, " to ", .iso_date)
+  pattern <- paste0("(?im)^\\s*(?:data coverage:\\s*|date range:\\s*)?\\K", between)
   said <- unlist(regmatches(text, gregexpr(pattern, text, perl = TRUE)))
-  to <- as.Date(sub("^.* to ", "", gsub("\\s+", " ", said)))
-  if (length(to) == 0L) {
+  if (length(said) == 0L) {
     return(list(undecided = "no period (\"date to date\") was found on the page"))
   }
   if (is.na(newest)) {
     return(list(undecided = "the period could not be compared: api/v1/latest.json gives no newest observation"))
   }
-  off <- unique(to[abs(as.numeric(to - as.Date(newest))) > 1])
-  list(found = .page_finding(
+  newest <- as.Date(newest)
+  is_off <- function(day) !is.na(day) & abs(as.numeric(day - newest)) > 1
+  off <- unique(last(said)[is_off(last(said))])
+  found <- .page_finding(
     rep("data_date", length(off)), rep("page text", length(off)),
-    sprintf("the page says data to %s, the newest observation is of %s", off, as.Date(newest))
-  ))
+    sprintf("the page says data to %s, the newest observation is of %s", off, newest)
+  )
+  for (i in seq_len(nrow(period))) {
+    own <- regmatches(period$head[i], gregexpr(between, period$head[i]))[[1]]
+    own <- own[first(own) %in% first(said)]
+    if (length(own) == 0L) next
+    to <- c(last(own), as.Date(substr(period$last[i], 1L, 10L), optional = TRUE))
+    to <- unique(to[is_off(to) & !to %in% off]) # what the page text says is reported once
+    found <- rbind(found, .page_finding(
+      rep("data_date", length(to)), rep(period$where[i], length(to)),
+      sprintf("it ends on %s, the newest observation is of %s", to, newest)
+    ))
+  }
+  list(found = found)
 }
 
 # Newest observation the site publishes, NA when it cannot be read. The pipeline
@@ -369,7 +465,7 @@ caption_colour_rules <- function(css) {
 # ---- one page ----
 
 # Faults (`found`) and open questions (`undecided`) of one page
-.scan_page <- function(path, content, dated, newest) {
+.scan_page <- function(path, content, dated, newest, data_script = "") {
   size <- if (file.exists(path)) file.size(path) else 0
   if (size == 0) {
     return(list(found = .page_finding("missing_page", "page", "the file is missing or empty")))
@@ -390,11 +486,21 @@ caption_colour_rules <- function(css) {
   bare <- sum(vapply(xml2::xml_find_all(doc, "//table"), function(t) {
     length(xml2::xml_find_all(t, ".//td[normalize-space()]")) == 0L
   }, NA))
+  by_script <- nzchar(data_script)
+  if (by_script) bare <- 0L
+  has_class <- function(class) {
+    sprintf("//*[contains(concat(' ', normalize-space(@class), ' '), ' %s ')]", class)
+  }
+  places <- xml2::xml_attr(xml2::xml_find_all(doc, has_class("html-widget")), "id")
+  # knitr marks the output of a chunk that stopped with an error
+  stopped <- .one_line(xml2::xml_text(xml2::xml_find_all(doc, has_class("cell-output-error"))))
   text <- .page_text(doc)
-  widgets <- .scan_widgets(parts$scripts)
+  widgets <- .scan_widgets(parts$scripts, places)
 
   found <- rbind(
     files, .scan_texts(text$text, text$where), widgets$found,
+    .page_finding(rep("error_text", length(stopped)), rep("output of a chunk", length(stopped)), stopped),
+    if (by_script) .scan_data_script(parts$scripts, data_script),
     .page_finding(rep("empty_content", bare), rep("page", bare), rep("a table has no cells", bare)),
     .page_finding(rep("caption_colour", length(colour)), rep("page style", length(colour)), colour),
     if (any(in_caption)) .page_finding("caption_colour", "page", "fixed colour in a caption"),
@@ -402,7 +508,7 @@ caption_colour_rules <- function(css) {
   )
   undecided <- widgets$undecided
   if (dated) {
-    date <- .scan_data_date(text$text, newest)
+    date <- .scan_data_date(text$text, widgets$period, newest)
     found <- rbind(found, date$found)
     undecided <- c(undecided, date$undecided)
   }
@@ -458,9 +564,11 @@ read_page_scan_allow <- function(path) {
 #' @description
 #' Reads the built pages as a visitor sees them, including the text and data
 #' inside interactive tables and charts, and looks for error messages, results
-#' that were not built, missing values, empty tables and charts, missing pages
-#' and files, captions with a fixed colour, and a stated data period that does
-#' not fit the newest observation in `api/v1/latest.json`.
+#' that were not built, missing values, empty tables and charts, tables and
+#' charts whose data is missing or not valid, missing pages and files, captions
+#' with a fixed colour, pages nobody listed, and a data period (stated on the
+#' page, or of a chart over the whole period) that does not fit the newest
+#' observation in `api/v1/latest.json`.
 #'
 #' The outcome (`status`) is one of
 #' * `"pass"`: no fault;
@@ -469,13 +577,14 @@ read_page_scan_allow <- function(path) {
 #'
 #' `deploy` is a separate answer. It is `FALSE` only when a page that carries the
 #' buoy data (the landing page, the dashboard, the wave analysis) is missing,
-#' shows an error, or has no data to show: such a page must not replace a
-#' working one. Any other fault, and an undecided scan, is published and
-#' reported, because holding the site back would also hold back new data.
+#' shows an R error, or has charts or tables that stay blank: such a page must
+#' not replace a working one. `scripts/scan_pages.R` then puts the last good copy
+#' of the page in its place, so that the new data can be published. Any other
+#' fault, and an undecided scan, is published and reported.
 #'
 #' What it cannot see: a picture that is drawn but wrong or blank, faults that
-#' only appear when a script runs in the browser, and colours set in style files
-#' outside the page.
+#' only appear when a script runs in the browser, colours set in style files
+#' outside the page, and the chart of a single buoy that ends too early.
 #'
 #' @param site_dir Folder of the built site (it holds `index.html`).
 #' @param allow_path Allow-list, see the file for its columns.
@@ -500,7 +609,9 @@ scan_pages <- function(site_dir = "docs",
     file.path("articles", list.files(file.path(site_dir, "articles"), "\\.html$")), pages$page
   )
   if (length(extra) > 0L) {
-    pages <- rbind(pages, data.frame(page = extra, core = FALSE, content = FALSE, dated = FALSE))
+    pages <- rbind(
+      pages, data.frame(page = extra, core = FALSE, content = FALSE, dated = FALSE, data_script = "")
+    )
   }
   newest <- .site_newest(site_dir)
   stops <- with(page_scan_rules(), rule[blocks])
@@ -510,7 +621,9 @@ scan_pages <- function(site_dir = "docs",
   for (i in seq_len(nrow(pages))) {
     page <- pages$page[i]
     one <- tryCatch(
-      .scan_page(file.path(site_dir, page), pages$content[i], pages$dated[i], newest),
+      .scan_page(
+        file.path(site_dir, page), pages$content[i], pages$dated[i], newest, pages$data_script[i]
+      ),
       error = function(e) {
         list(
           found = .page_finding(),
@@ -518,12 +631,16 @@ scan_pages <- function(site_dir = "docs",
         )
       }
     )
+    if (page %in% extra) {
+      one$found <- rbind(one$found, .page_finding("unlisted_page", "page", "add one line for it"))
+    }
     if (length(one$undecided) > 0L) undecided <- c(undecided, paste0(page, ": ", one$undecided))
     f <- one$found[!.is_allowed(page, one$found, allow), , drop = FALSE]
     if (nrow(f) == 0L) next
     # One line per rule and place, with an example and a count. A page text is a
-    # place of its own; the captions of one page are one line together.
-    place <- ifelse(f$rule == "caption_colour", "", f$where)
+    # place of its own; the captions of one page are one line together, and so are
+    # its blank charts and tables.
+    place <- ifelse(f$rule %in% c("caption_colour", "broken_widget"), "", f$where)
     key <- paste(f$rule, place, ifelse(f$where %in% c("page text", "page"), f$text, ""))
     f$n <- as.integer(table(key)[key])
     f <- f[!duplicated(key), , drop = FALSE]
@@ -543,7 +660,7 @@ scan_pages <- function(site_dir = "docs",
 
 #' Words for the result of a page scan
 #'
-#' @param res Result of [scan_pages()].
+#' @param res Result of [scan_pages()] or `scan_and_keep_good()`.
 #' @param max_lines Most faults to list; the rest are counted.
 #' @return Character vector, one line each. Backticks are replaced, so a page
 #'   text cannot end the code block it is put in.
@@ -551,15 +668,24 @@ scan_pages <- function(site_dir = "docs",
 page_scan_lines <- function(res, max_lines = 40L) {
   f <- res$findings
   rules <- page_scan_rules()
-  lines <- if (nrow(f) > 0L) {
+  say <- function(f, verdict) {
+    if (is.null(f) || nrow(f) == 0L) {
+      return(NULL)
+    }
     sprintf(
-      "%s | %s | %s | %s%s | %s",
-      ifelse(f$blocks, "STOPS THE DEPLOY", "report only"), f$page,
+      "%s | %s | %s | %s%s | %s", verdict, f$page,
       rules$meaning[match(f$rule, rules$rule)], f$where,
       ifelse(f$n > 1L, sprintf(" (%d times)", f$n), ""), f$text
     )
   }
-  lines <- c(lines, if (length(res$undecided) > 0L) paste("NOT CHECKED |", res$undecided))
+  older <- res$older
+  lines <- c(
+    if (NROW(older) > 0L) sprintf("OLDER VERSION SHOWN | %s | built %s", older$page, older$built),
+    say(res$replaced, "WHY THE NEW ONE IS NOT SHOWN"),
+    if (length(res$no_copy) > 0L) paste("NO GOOD COPY |", res$no_copy),
+    say(f, if (nrow(f) > 0L) ifelse(f$blocks, "STOPS THE DEPLOY", "report only")),
+    if (length(res$undecided) > 0L) paste("NOT CHECKED |", res$undecided)
+  )
   if (length(lines) > max_lines) {
     lines <- c(lines[seq_len(max_lines)], sprintf("... and %d more", length(lines) - max_lines))
   }

@@ -46,11 +46,18 @@ create_telemetry_dt <- function(data, caption = NULL, pageLength = 10, order = N
 #' (The former targets swallowed that error, and the page said "NA seconds".)
 #'
 #' @param meta Result of `targets::tar_meta(targets_only = TRUE)`.
+#' @param current Names of the targets of the pipeline as it is now
+#'   (`targets::tar_manifest()`). The store keeps the metadata of targets that
+#'   were deleted from the pipeline; they are left out. The branches of a target
+#'   (`meta$parent`) stay with it.
 #' @return `NULL` when no target has a recorded run, else a list of data frames:
 #'   `status` (targets by state), `timing` (one row, seconds), `by_plan` (a TOTAL
 #'   row, then one row per group) and `by_target`.
 #' @noRd
-pipeline_run_metrics <- function(meta) {
+pipeline_run_metrics <- function(meta, current) {
+  if (!is.null(meta)) {
+    meta <- meta[meta$name %in% current | meta$parent %in% current, , drop = FALSE]
+  }
   if (is.null(meta) || nrow(meta) == 0L || all(is.na(meta$seconds))) {
     return(NULL)
   }

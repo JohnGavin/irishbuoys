@@ -1,49 +1,101 @@
 #!/usr/bin/env bash
-# Report the result of the page scan; clear the report when the pages are clean.
+# Report the result of the page scan; clear the reports that no longer hold.
 # Run by the page-scan-alert job of data-update.yml, in a live run only.
 #
-# Input (environment): SCAN_STATUS, SCAN_DEPLOY and SCAN_REPORT, from
-# scripts/scan_pages.R by way of the outputs of update-data, and what
-# gh_issue_for_label.sh needs (GH_TOKEN, GITHUB_REPOSITORY).
+# Input (environment), from the outputs of update-data:
+#   SCAN_STATUS, SCAN_DEPLOY, SCAN_OLDER, SCAN_REPORT   see scripts/scan_pages.R
+#   SCAN_OUTCOME    how the scan step ended (success, failure, skipped, ...)
+#   UPDATE_RESULT   how the update-data job ended; the site is published only
+#                   after "success"
+# and what gh_issue_for_label.sh needs (GH_TOKEN, GITHUB_REPOSITORY).
 #
-#   pass                close an open issue labelled page-scan (opened by the bot)
-#   fail, deploy yes    a ::warning and one issue (one comment a day at most)
-#   fail, deploy no     an ::error, the same issue, and exit 1: the site was held back
-#   anything else       an ::error, the same issue, and exit 1: the pages were
-#                       published without a complete scan. An empty status counts:
-#                       the scan never finished.
+# Each outcome has a label of its own: gh_issue_for_label.sh writes at most once a
+# day per label, so with one label a serious outcome after a minor one on the same
+# day would say nothing.
+#   outcome                          label                  exit
+#   pass                             none, all four closed  0
+#   fail, published                  page-scan              0
+#   fail, an older page is shown     page-older-version     1
+#   fail, site held back             site-held-back         1
+#   undecided, or never finished     page-scan-unfinished   1
+#   the scan was never reached       none (an earlier step  0
+#                                    failed: update-data is red)
+# An outcome also closes the reports it proves wrong: a published site is not held
+# back. When update-data did not succeed nothing was published, so nothing is closed.
 #
-# Exit status: 0 reported and nothing is held back; 1 see above; or a gh failure.
+# Exit status: see the table; 1 also for a gh failure.
 
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-label="page-scan"
 status="${SCAN_STATUS:-}"
+deploy="${SCAN_DEPLOY:-}"
+older="${SCAN_OLDER:-}"
+outcome="${SCAN_OUTCOME:-}"
+result="${UPDATE_RESULT:-success}"
 report="${SCAN_REPORT:-}"
 run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 body="${RUNNER_TEMP}/page_scan_body.md"
+gone="${RUNNER_TEMP}/page_scan_gone.md"
+
+resolve() { # LABEL... : close the bot's issues under these labels
+  [ "$result" = "success" ] || return 0
+  {
+    echo "- **What:** this no longer holds after the latest page scan."
+    echo "- **Run:** ${run_url}"
+  } >"$gone"
+  for l in "$@"; do
+    bash "$here/gh_issue_for_label.sh" --resolve "$l" "$gone"
+  done
+}
+
+if [ "$outcome" = "skipped" ]; then
+  echo "::notice title=Page scan::the scan was not reached: an earlier step of update-data failed."
+  exit 0
+fi
 
 if [ "$status" = "pass" ]; then
-  {
-    echo "- **What:** the page scan found no fault."
-    echo "- **Run:** ${run_url}"
-  } >"$body"
-  bash "$here/gh_issue_for_label.sh" --resolve "$label" "$body"
+  resolve page-scan page-older-version site-held-back page-scan-unfinished
   exit 0
 fi
 
 code=1
-if [ "$status" = "fail" ] && [ "${SCAN_DEPLOY:-}" = "no" ]; then
-  what="a page that carries the buoy data is broken, so the new site was not published."
+closes=()
+if [ "$status" = "fail" ] && [ "$deploy" = "no" ]; then
+  label="site-held-back"
+  title="The site was not published: a page is broken"
+  what="a page that carries the buoy data is broken and no good copy could be put in its place, so the new site was not published."
   effect="the public site, its data files included, keeps its previous content until this is repaired."
+elif [ "$status" = "fail" ] && [ -n "$older" ]; then
+  label="page-older-version"
+  title="An older version of a page is shown"
+  what="a page that carries the buoy data is broken; its last good copy is shown in its place."
+  effect="the new data files and the other pages were published. Shown in an older version: ${older}. The page says so at its top."
+  closes=(site-held-back)
 elif [ "$status" = "fail" ]; then
   code=0
+  label="page-scan"
+  title="Faults on the public pages"
   what="the published pages have faults."
   effect="the site was published with the new data; the faults below are on it."
+  closes=(site-held-back page-older-version)
+  case "$report" in
+    *"NOT CHECKED |"*) ;;
+    *) closes+=(page-scan-unfinished) ;;
+  esac
 else
-  what="the pages could not be checked completely."
-  effect="the site was published, because the scan found no broken page; nobody has checked the part named below."
+  label="page-scan-unfinished"
+  title="The public pages could not be checked"
+  if [ "$status" = "undecided" ]; then
+    what="the pages could not be checked completely."
+    effect="the site was published, so that the data does not wait; nobody knows whether the parts named below are in order."
+  else
+    what="the page scan did not finish (the step ended with: ${outcome:-no result})."
+    effect="the site was published, so that the data does not wait; nobody knows whether its pages are in order."
+  fi
+fi
+if [ "$result" != "success" ]; then
+  effect="nothing was published by this run, because its update-data job ended with: ${result}. The public site, its data files included, keeps its previous content."
 fi
 
 if [ "$code" -eq 0 ]; then
@@ -60,13 +112,14 @@ fi
   echo "<summary>What the scan found (script: scan_pages.R)</summary>"
   echo ""
   echo '```text'
-  printf '%s\n' "${report:-the scan did not finish; see the log of the run}"
+  printf '%s\n' "${report:-nothing was recorded; see the log of the run}"
   echo '```'
   echo ""
   echo "</details>"
   echo ""
-  echo "Opened by the data-update workflow under its own label, ${label}. At most one comment a day; the issue closes itself after the next scan without a fault."
+  echo "Opened by the data-update workflow under its own label, ${label}. At most one comment a day; the issue closes itself when a later scan shows that it no longer holds."
 } >"$body"
 cat "$body" >>"$GITHUB_STEP_SUMMARY"
-bash "$here/gh_issue_for_label.sh" "$label" "Faults on the public pages" "$body"
+bash "$here/gh_issue_for_label.sh" "$label" "$title" "$body"
+[ "${#closes[@]}" -eq 0 ] || resolve "${closes[@]}"
 exit "$code"

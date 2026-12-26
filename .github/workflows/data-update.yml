@@ -114,6 +114,8 @@ jobs:
     outputs:
       scan_status: ${{ steps.scan.outputs.status }}
       scan_deploy: ${{ steps.scan.outputs.deploy }}
+      scan_older: ${{ steps.scan.outputs.older }}
+      scan_outcome: ${{ steps.scan.outcome }}
       scan_report: ${{ steps.scan.outputs.report }}
       email_status: ${{ steps.email.outputs.status }}
       email_reason: ${{ steps.email.outputs.reason }}
@@ -370,10 +372,13 @@ jobs:
             <ul>
           LANDING_EOF
 
-          # Append links only for articles that actually exist (degrade gracefully)
+          # Append links only for articles that actually exist (degrade gracefully).
+          # Always for the pages that carry the data: when such a page is missing,
+          # the page scan below puts its last good copy there or stops the deploy.
           add_link() {
             local file="$1" href="$2" title="$3" desc="$4"
-            if [ -f "docs/articles/${file}" ]; then
+            local core="dashboard_static.html wave_analysis.html"
+            if [ -f "docs/articles/${file}" ] || [[ " $core " == *" $file "* ]]; then
               cat >> docs/index.html <<LINK_EOF
               <li><a href="${href}">${title}</a><br><span class="desc">${desc}</span></li>
           LINK_EOF
@@ -420,21 +425,26 @@ jobs:
       # ── Read the pages as a visitor sees them (#105) ─────────
       # Looks for error text, results that were not built, missing values, empty
       # tables and charts, missing pages and files, and a stated data period that
-      # does not fit the data. What a fault does (R/page_scan.R has the rules):
-      #   - the landing page, dashboard or wave analysis is missing, shows an
-      #     error or has no data: deploy=no, and deploy-pages does not run, so the
-      #     broken page does not replace the working one;
-      #   - any other fault: the site is deployed, because holding it back would
-      #     freeze the data as well (once unnoticed for six months), and the
-      #     page-scan-alert job opens or updates one issue;
-      #   - the scan could not decide or did not finish: deployed for the same
-      #     reason, with an issue and a red page-scan-alert job.
+      # does not fit the data. New data must not wait for a broken page (it was
+      # once frozen, unnoticed, for six months). What a fault does (R/page_scan.R
+      # has the rules, scripts/page_scan_alert.sh the issues):
+      #   - the landing page, dashboard or wave analysis is missing, shows an R
+      #     error or has blank charts: its last good copy is fetched from the
+      #     published site (--live, R/page_restore.R) and put in its place, with a
+      #     note about its age. Deployed, with an issue and a red
+      #     page-scan-alert job;
+      #   - the same, but no good copy exists (as on the first run with this
+      #     step): deploy=no, and deploy-pages does not run. Issue, red job;
+      #   - any other fault: deployed, with an issue;
+      #   - the scan could not decide or did not finish: deployed, with an issue
+      #     and a red job.
       # continue-on-error: the result travels in the outputs. A failure of this
       # job would also stop the Hugging Face copy, which does not use the pages.
       - name: Scan the rendered pages
         id: scan
         continue-on-error: true
-        run: nix-shell default.nix -A shell --run "Rscript scripts/scan_pages.R --site docs"
+        timeout-minutes: 10 # the scan takes seconds, fetching an older page a minute or two
+        run: nix-shell default.nix -A shell --run "Rscript scripts/scan_pages.R --site docs --live https://johngavin.github.io/irishbuoys"
 
       # ── Upload built site for Pages deploy (#89: don't commit HTML to main) ──
 
@@ -701,12 +711,15 @@ jobs:
         run: bash scripts/email_alert.sh
 
   # ── Faults on the pages are reported ──────────────────────────────────────
-  # Runs after update-data succeeded, in a live run only. One issue under its own
-  # label, page-scan. The job is red when the site was held back or the scan could
-  # not decide. deploy-pages does not wait for it.
+  # Runs after update-data in a live run only, also when that job failed or was
+  # stopped at the scan (the script says nothing when an earlier step failed). One
+  # issue per outcome, each under its own label; the table is at the top of
+  # scripts/page_scan_alert.sh. The job is red when an older page is shown, the
+  # site was held back, or the scan could not decide. deploy-pages does not wait
+  # for it.
   page-scan-alert:
     needs: [mode, update-data]
-    if: always() && needs.mode.outputs.dry_run == 'false' && needs.update-data.result == 'success'
+    if: always() && needs.mode.outputs.dry_run == 'false' && needs.update-data.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -715,10 +728,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Report faults on the pages, or close the earlier report
+      - name: Report faults on the pages, or close the earlier reports
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SCAN_STATUS: ${{ needs.update-data.outputs.scan_status }}
           SCAN_DEPLOY: ${{ needs.update-data.outputs.scan_deploy }}
+          SCAN_OLDER: ${{ needs.update-data.outputs.scan_older }}
           SCAN_REPORT: ${{ needs.update-data.outputs.scan_report }}
+          SCAN_OUTCOME: ${{ needs.update-data.outputs.scan_outcome }}
+          UPDATE_RESULT: ${{ needs.update-data.result }}
         run: bash scripts/page_scan_alert.sh
