@@ -17,4 +17,6 @@ generate_and_send_summary(
 \description{
 Main function to generate summary and send via email.
 Requires GMAIL_USERNAME and GMAIL_APP_PASSWORD environment variables.
+Stops with an error, and sends nothing, when the data is too old
+(see \code{\link[=validate_email_freshness]{validate_email_freshness()}}).
 }
