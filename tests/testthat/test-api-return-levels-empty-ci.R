@@ -8,7 +8,8 @@ rl_levels <- data.frame(
 
 rl_target <- function(ci, levels = rl_levels) {
   eval_target("plan_api.R", "plan_api", "api_return_levels", list(
-    return_levels_per_station = levels, ci_comparison_per_station = ci
+    return_levels_per_station = levels, ci_comparison_per_station = ci,
+    wave_record_cautions = list(return_levels_api = "two types of wave record")
   ))
 }
 
@@ -20,6 +21,7 @@ test_that("return levels are published when the interval comparison is empty or 
     expect_equal(res$data$by_station$M3$avg_wave, list(`1yr` = 8.12, `5yr` = 10, `10yr` = 11))
     expect_equal(names(res$data$by_station), c("M3", "M6"))
     expect_length(res$data$ci_methods, 0L)
+    expect_equal(res$data$caution, "two types of wave record")
   }
 })
 

@@ -50,8 +50,12 @@ test_that("every published count of rogue waves is the same number", {
     c(paste0("analysis_per_station_M", 2:6), "analysis_data", "rogue_wave_events",
       "rogue_wave_statistics", "rogue_comparison", "wave_vignette_rogue_table",
       "dashboard_buoy_data", "dash_vignette_rogue", "rogue_waves",
+      "wave_record_periods", "rogue_by_type", "record_ratios", "wave_record_cautions",
       "api_rogue_waves", "telemetry_rogue_frequency"),
-    count_plans, db, values = list(data_update = NULL, data_version = NULL)
+    count_plans, db, values = list(
+      data_update = NULL, data_version = NULL,
+      wave_record_periods_file = wave_record_file("wave_record_periods.csv")
+    )
   )
   parquet <- flag_wave_faults(qc_filter_usable(one_count_rows()))
   email <- suppressMessages(generate_weekly_summary(db_path = db))
@@ -66,6 +70,8 @@ test_that("every published count of rogue waves is the same number", {
     dashboard = nrow(out$dash_vignette_rogue$rogue_waves),
     dashboard_storms = sum(out$dash_vignette_rogue$rogue_merged$`Rogue Wave?` == "Yes"),
     api = out$api_rogue_waves$data$n_events,
+    by_type = sum(out$rogue_by_type$rogue_waves[out$rogue_by_type$station_id != "All"]),
+    api_by_type = sum(out$api_rogue_waves$data$record_type_totals$rogue_waves),
     quality = nrow(out$rogue_waves),
     telemetry = sum(out$telemetry_rogue_frequency$rogue_events),
     parquet = sum(is_rogue_wave(parquet$hmax, parquet$wave_height, parquet$wave_fault)),

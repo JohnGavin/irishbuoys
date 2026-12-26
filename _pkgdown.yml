@@ -116,6 +116,18 @@ reference:
       - mask_faulty_hmax
       - summarise_wave_faults
 
+  - title: "Types of Wave Record"
+    desc: "The two kinds of wave record, which must not be mixed in anything built on Hmax"
+    contents:
+      - derive_wave_record_periods
+      - read_wave_record_periods
+      - label_wave_record_type
+      - check_wave_record_type
+      - rogue_by_record_type
+      - record_ratio_by_quarter
+      - read_wave_record_pairs
+      - create_plot_record_ratio
+
   - title: "Extreme Value Analysis"
     desc: "Functions for fitting extreme value models"
     contents:
@@ -202,6 +214,12 @@ reference:
       - create_validation_summary
       - detect_outliers_iqr
       - compute_data_coverage
+      - compute_data_version
+      - quality_flags
+      - qc_filter_usable
+      - qc_is_usable
+      - qc_status
+      - qc_summary
 
   - title: "Joint Analysis"
     desc: "Functions for multi-station spatial analysis"
@@ -241,6 +259,7 @@ reference:
       - generate_api_decomposition
       - generate_api_gust_factors
       - generate_api_methods
+      - check_api_outputs
 
   - title: "Storm Alerts"
     desc: "Storm forecast monitoring and email alerts"

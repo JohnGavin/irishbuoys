@@ -97,6 +97,47 @@ plan_wave_analysis <- list(
     }
   ),
 
+  # ========================================
+  # Two Types of Wave Record (R/wave_record_type.R)
+  # ========================================
+
+  # Committed tables; editing one makes its readers out of date
+  targets::tar_target(
+    wave_record_periods_file, "inst/extdata/wave_record_periods.csv", format = "file"
+  ),
+  targets::tar_target(
+    wave_record_pairs_file, "inst/extdata/wave_record_pairs.csv", format = "file"
+  ),
+  targets::tar_target(
+    wave_record_periods, read_wave_record_periods(wave_record_periods_file)
+  ),
+
+  # Warns when recent readings no longer fit the last period of a station
+  targets::tar_target(
+    wave_record_type_check,
+    check_wave_record_type(analysis_data, wave_record_periods)
+  ),
+
+  # Rogue waves, eligible hours and rate by station and type
+  targets::tar_target(
+    rogue_by_type,
+    rogue_by_record_type(analysis_data, wave_record_periods)
+  ),
+
+  # Median Hmax/Hs by type, and per station and quarter
+  targets::tar_target(
+    record_ratios,
+    record_type_ratios(analysis_data, wave_record_periods)
+  ),
+  targets::tar_target(
+    record_ratio_quarters,
+    record_ratio_by_quarter(analysis_data, wave_record_periods)
+  ),
+  targets::tar_target(
+    plot_record_ratio,
+    create_plot_record_ratio(record_ratio_quarters)
+  ),
+
   # Missing data grid: daily observation counts by station
   # Derives from analysis_data (full 6-year history) instead of DuckDB
   # (which may only have recent data depending on when tar_make() last ran)
@@ -455,10 +496,12 @@ plan_wave_analysis <- list(
   targets::tar_target(
     return_levels_per_station,
     {
-      # Variable mapping: target -> variable column -> label
+      # Variable mapping: target -> variable column -> label. The key
+      # `rogue_wave` (kept, it is in the API) holds the levels of ALL Hmax
+      # readings, the highest single wave of each record, not of rogue waves.
       var_map <- list(
         avg_wave  = list(gpd = gpd_wave_per_station, label = "Avg Wave (m)"),
-        rogue_wave = list(gpd = gpd_hmax_per_station, label = "Rogue Wave (m)"),
+        rogue_wave = list(gpd = gpd_hmax_per_station, label = "Highest Single Wave (m)"),
         avg_wind  = list(gpd = gpd_wind_per_station, label = "Avg Wind (kn)"),
         wind_gust = list(gpd = gpd_gust_per_station, label = "Wind Gust (kn)")
       )

@@ -45,6 +45,7 @@ List with:
 \code{perm_mean_rate}, \code{p_value}, \code{h3_significant} (logical), \code{h3_verdict}.}
 \item{rogue_events}{Data frame of all detected rogue wave events.}
 \item{n_rogue_total}{Total number of rogue events across all stations.}
+\item{n_permutations}{Number of permutations used.}
 }
 }
 \description{
@@ -58,6 +59,11 @@ For each station pair, the theoretical propagation lag is estimated as
 \code{distance_km / propagation_speed_kmh} (default 30 km/h for deep-water
 swell group velocity). Co-occurrence is counted when a station-2 rogue event
 falls within \verb{[lag - tolerance, lag + tolerance]} hours of a station-1 event.
+
+The test does not separate the two types of wave record
+(\code{?wave_record_type}). Buoys that changed type together have more rogue
+readings in the same years, which can look like waves that travel from one to
+the other.
 }
 \examples{
 \dontrun{

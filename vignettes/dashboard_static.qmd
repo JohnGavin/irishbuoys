@@ -136,7 +136,8 @@ targets::tar_load(c(
   dash_vignette_station_caption,
   wave_vignette_fault_note,
   rogue_rule_text,
-  typical_ratio_text
+  typical_ratio_text,
+  wave_record_cautions
 ))
 
 # Aliases for concise access
@@ -595,6 +596,8 @@ create_dt(dash_vignette_data_tables$scatter_data, paste0(
 rl_data <- dash_vignette_rl
 ```
 
+**Highest Single Wave** is Hmax over all readings, not only rogue waves. `r wave_record_cautions$return_levels_elsewhere`
+
 ## Forecast Tables
 
 ### Return Level Forecasts {.tabset}
@@ -645,7 +648,7 @@ if (!is.null(rl_data)) {
 
 - **Method:** Generalized Pareto Distribution (GPD) via [`mev::fit.gpd()`](https://lbelzile.github.io/mev/)
 - **Threshold:** 95th percentile of each variable per station
-- **Variables:** Avg Wave (m), Rogue Wave (m), Avg Wind (kn), Wind Gust (kn)
+- **Variables:** Avg Wave (m), Highest Single Wave (m), Avg Wind (kn), Wind Gust (kn)
 - **Return periods:** 1, 5, and 10 years
 
 For confidence intervals and threshold sensitivity analysis, see the [Wave Analysis](wave_analysis.html) vignette.
@@ -669,6 +672,7 @@ datatable(
     "Filtered: <b>wind >20 kn</b> AND <b>Signif Wave of at least 2 m</b>. ",
     "Shows <b>Rogue Waves</b> (", rogue_rule_text, ") and/or <b>Rogue Winds</b> (Gust Ratio > 1.8). ",
     "Focusing on significant storm events where extreme waves/gusts are most dangerous. ",
+    "The rogue waves mix two types of wave record; the Rogue Waves tab gives the count of each. ",
     "See <a href='#variable-definitions'>Variable Definitions</a>."
   )),
   filter = 'top',
@@ -700,6 +704,7 @@ datatable(
     "<b>Rogue Wave Events</b> (", format(n_rogue, big.mark = ","), " events). ",
     "Rogue wave: ", rogue_rule_text, " (Hmax is Max Wave, Hs is Signif Wave). ",
     "These are potentially dangerous individual waves that exceed normal sea state. ",
+    wave_record_cautions$rogue_caption, " ",
     "Sorted by Ratio (most extreme first)."
   )),
   rownames = FALSE,
@@ -818,6 +823,8 @@ A **rogue wave** is a reading that meets this rule: `r rogue_rule_text` (Hmax is
 Rogue waves are rare but dangerous. The ratio helps identify when individual waves significantly exceed the average sea state.
 
 **Important:** The raw ERDDAP data does NOT contain a rogue wave indicator. We CALCULATE the ratio ourselves: `rogue_ratio = hmax / wave_height`. The rule above then says which readings are rogue waves.
+
+**Before you compare counts:** `r wave_record_cautions$rogue_elsewhere`
 
 **Rogue Winds:**
 

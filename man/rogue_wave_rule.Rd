@@ -48,6 +48,9 @@ says little, because both heights come in coarse steps;
 
 The lower limit includes 2 m itself. No reading of exactly 2 m in the
 2019-2026 record has a ratio above 2, so "above" would give the same counts.
+
+The rule takes no account of the type of wave record, and one type gives more
+rogue waves for the same sea: see \code{?wave_record_type} before comparing counts.
 }
 \examples{
 rogue_wave_rule()

@@ -177,9 +177,10 @@ ib_rogue_gust_threshold <- function() {
 #'   suspect waves masked ([mask_wave_faults()]).
 #' @param min_wind_kn Second, stricter base for the gust share: in light wind a
 #'   small gust already gives a large ratio.
+#' @param periods Table from [read_wave_record_periods()].
 #' @return A single string.
 #' @noRd
-rogue_share_note <- function(data, min_wind_kn = 5) {
+rogue_share_note <- function(data, min_wind_kn = 5, periods = read_wave_record_periods()) {
   rule <- rogue_wave_rule()
   share <- function(hit, base) {
     if (sum(base) == 0L) return("no readings")
@@ -191,7 +192,11 @@ rogue_share_note <- function(data, min_wind_kn = 5) {
   paste0(
     "Rogue waves (", rogue_wave_rule_text(), ") are ",
     share(is_rogue_wave(data$hmax, data$wave_height), seas),
-    " of the readings with Hs of at least ", rule$min_hs, " m. Gusts above ",
+    " of the readings with Hs of at least ", rule$min_hs, " m",
+    if (all(c("station_id", "time") %in% names(data)) && any(seas)) {
+      paste0(" (by type of wave record: ", record_type_counts_text(rogue_by_record_type(data, periods)), ")")
+    },
+    ". Gusts above ",
     ib_rogue_gust_threshold(), " times the wind are ", share(gusty, wind),
     " of the readings with wind, and ", share(gusty, wind & data$wind_speed >= min_wind_kn),
     " of those with wind of ", min_wind_kn, " kn or more."
@@ -202,9 +207,10 @@ rogue_share_note <- function(data, min_wind_kn = 5) {
 #'
 #' @inheritParams rogue_share_note
 #' @return List with `wave` (Hmax/Hs) and `gust` (gust/wind), each the range
-#'   that holds the middle 80% of the readings, such as `"1.3 to 1.8"`.
+#'   that holds the middle 80% of the readings, such as `"1.3 to 1.8"`. `wave`
+#'   also gives the median of each type of wave record.
 #' @noRd
-typical_ratios <- function(data, min_wind_kn = 5) {
+typical_ratios <- function(data, min_wind_kn = 5, periods = read_wave_record_periods()) {
   middle <- function(x) {
     if (!any(is.finite(x))) return("not known")
     q <- stats::quantile(x[is.finite(x)], c(0.1, 0.9), names = FALSE)
@@ -212,8 +218,11 @@ typical_ratios <- function(data, min_wind_kn = 5) {
   }
   seas <- !is.na(data$wave_height) & data$wave_height >= rogue_wave_rule()$min_hs
   wind <- !is.na(data$wind_speed) & data$wind_speed >= min_wind_kn
+  by_type <- if (any(seas) && all(c("station_id", "time") %in% names(data))) {
+    paste0(" (", record_ratio_text(record_type_ratios(data, periods)), ")")
+  }
   list(
-    wave = middle(data$hmax[seas] / data$wave_height[seas]),
+    wave = paste0(middle(data$hmax[seas] / data$wave_height[seas]), by_type),
     gust = middle(data$gust[wind] / data$wind_speed[wind])
   )
 }

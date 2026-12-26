@@ -10,6 +10,12 @@
 #' - rogue_rule_text                 : The rogue-wave definition in words
 #' - rogue_share_text                : Share of rogue waves and gusts, in words
 #' - typical_ratio_text              : Usual wave and gust ratios of the record
+#' - wave_record_text                : What the two types of wave record are
+#' - wave_record_cautions            : One-sentence cautions for counts and Hmax results
+#' - wave_record_check_text          : Do recent readings fit the type given?
+#' - record_ratio_alt                : The ratio figure in words
+#' - wave_vignette_type_split        : Rogue waves by station and type, for display
+#' - wave_vignette_type_periods      : Periods of each type, for display
 #' - thin_years_text                 : Years that rest on few stations
 #' - wave_vignette_missing_summary   : Missing data availability by station
 #' - wave_vignette_rogue_table       : Rogue events table with gust_ratio
@@ -58,13 +64,71 @@ plan_wave_vignette <- list(
   # How often waves and gusts pass their rogue limits, in words
   targets::tar_target(
     rogue_share_text,
-    rogue_share_note(analysis_data)
+    rogue_share_note(analysis_data, periods = wave_record_periods)
   ),
 
   # The usual Hmax/Hs and gust/wind ratios (middle 80% of readings)
   targets::tar_target(
     typical_ratio_text,
-    typical_ratios(analysis_data)
+    typical_ratios(analysis_data, periods = wave_record_periods)
+  ),
+
+  # The two types of wave record: the explanation of wave_analysis.qmd, and the
+  # cautions that other places show with a link to it
+  targets::tar_target(
+    wave_record_text,
+    wave_record_explanation(
+      rogue_by_type, record_ratios,
+      summarise_wave_record_pairs(read_wave_record_pairs(wave_record_pairs_file)),
+      wave_record_periods
+    )
+  ),
+  targets::tar_target(
+    wave_record_cautions,
+    {
+      on_page <- wave_record_link("analysis")
+      list(
+        # wave_analysis.qmd
+        rogue = rogue_type_caution(rogue_by_type, on_page),
+        return_levels = hmax_type_caution("Hmax return levels", record_ratios, on_page),
+        exceedance = hmax_type_caution("These Hmax chances", record_ratios, on_page),
+        # other pages
+        rogue_elsewhere = rogue_type_caution(rogue_by_type),
+        rogue_caption = rogue_type_caution(rogue_by_type, "the Irish Buoys Analysis page"),
+        return_levels_elsewhere = hmax_type_caution("Hmax return levels", record_ratios),
+        # JSON files
+        rogue_api = rogue_type_caution(rogue_by_type, wave_record_link("api")),
+        return_levels_api = hmax_type_caution(
+          "The rogue_wave (Hmax) return levels", record_ratios, wave_record_link("api")
+        )
+      )
+    }
+  ),
+  targets::tar_target(
+    wave_record_check_text,
+    wave_record_check_note(wave_record_type_check)
+  ),
+  targets::tar_target(
+    record_ratio_alt,
+    record_ratio_alt_text(record_ratio_quarters)
+  ),
+  targets::tar_target(
+    wave_vignette_type_split,
+    dplyr::rename(
+      rogue_by_type,
+      Station = "station_id", `Type of record` = "record_type",
+      `Eligible hours` = "eligible_hours", `Rogue waves` = "rogue_waves",
+      `Rogue waves per 100 hours` = "rogue_pct"
+    )
+  ),
+  targets::tar_target(
+    wave_vignette_type_periods,
+    dplyr::transmute(
+      wave_record_periods,
+      Station = .data$station_id, `Type of record` = .data$record_type,
+      `First reading (UTC)` = format(.data$start, "%Y-%m-%d %H:%M"),
+      `Last reading (UTC)` = dplyr::coalesce(format(.data$end, "%Y-%m-%d %H:%M"), "still going on")
+    )
   ),
 
   # Which early years rest on few stations
@@ -119,7 +183,7 @@ plan_wave_vignette <- list(
     {
       gpd_all <- list(
         list(name = "Avg Wave", fits = gpd_wave_per_station),
-        list(name = "Rogue Wave", fits = gpd_hmax_per_station),
+        list(name = "Highest Single Wave", fits = gpd_hmax_per_station),
         list(name = "Avg Wind", fits = gpd_wind_per_station),
         list(name = "Wind Gust", fits = gpd_gust_per_station)
       )

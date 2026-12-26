@@ -45,6 +45,14 @@ format:
           .tab-pane .cell-output-display {
             overflow: auto !important;
           }
+          /* A figure with one panel per station keeps its own height */
+          .card:has(> .card-body .show-whole), .card-body:has(.show-whole),
+          .show-whole, .show-whole .cell, .show-whole .cell-output-display {
+            flex: 0 0 auto !important;
+            height: auto !important;
+            max-height: none !important;
+            overflow: visible !important;
+          }
           /* White captions on dark theme */
           caption, .table caption, table caption {
             color: white !important;
@@ -251,6 +259,13 @@ tryCatch({
     rogue_rule_text,
     rogue_share_text,
     typical_ratio_text,
+    wave_record_text,
+    wave_record_cautions,
+    wave_record_check_text,
+    wave_vignette_type_split,
+    wave_vignette_type_periods,
+    record_ratio_quarters,
+    record_ratio_alt,
     wave_vignette_rl_wide,
     wave_vignette_gpd_params,
     wave_vignette_threshold_sens,
@@ -264,6 +279,9 @@ tryCatch({
   rogue_rule_text <<- irishbuoys::rogue_wave_rule_text()
   rogue_share_text <<- ""
   typical_ratio_text <<- list(wave = "not built", gust = "not built")
+  wave_record_text <<- wave_record_check_text <<- record_ratio_alt <<- ""
+  wave_record_cautions <<- list()
+  wave_vignette_type_split <<- wave_vignette_type_periods <<- record_ratio_quarters <<- NULL
   wave_vignette_rl_wide <<- NULL
   wave_vignette_gpd_params <<- NULL
   wave_vignette_threshold_sens <<- NULL
@@ -448,7 +466,9 @@ DT::datatable(
     "Key Metrics — Rogue wave events, extremes, and analysis period. ",
     "Hover over metric names for definitions. ",
     "See ", htmltools::tags$a(href = "#definitions", "Reference"),
-    " for full glossary. Rogue wave: ", rogue_rule_text, "."
+    " for full glossary. Rogue wave: ", rogue_rule_text, ". ",
+    "The count mixes two types of wave record; see ",
+    htmltools::tags$a(href = "#wave-record-types", "Two types of wave record"), "."
   ),
   escape = FALSE,
   colnames = c("Metric", "Value", "Units"),
@@ -487,6 +507,8 @@ if (!is.null(wave_vignette_missing_summary)) {
 
 **Rogue Wave Definition:** `r rogue_rule_text` (Hmax is Max Wave, Hs is Signif Wave). See [definitions](#definitions) and [methodology](#methodology) for details.
 
+**Before you compare counts:** `r wave_record_cautions$rogue`
+
 `r wave_vignette_fault_note`
 
 ## All Events
@@ -498,6 +520,40 @@ if (!is.null(wave_vignette_missing_summary)) {
 ```{r rogue-waves-all}
 # Generate plot inline to keep file size small
 create_plot_rogue_all(rogue_events)
+```
+
+#### Two Types of Wave Record
+
+::: {#wave-record-types}
+```{r wave-record-text}
+#| results: asis
+cat(wave_record_text, sep = "\n\n")
+```
+:::
+
+**Rogue waves by station and type of wave record.** Eligible hours are readings with an Hmax and with Hs high enough for the rule. The parts add up to the published total.
+
+```{r wave-record-split}
+if (!is.null(wave_vignette_type_split)) {
+  create_dt(wave_vignette_type_split, "Rogue waves by station and type of wave record")
+}
+```
+
+::: {.show-whole}
+```{r wave-record-ratio}
+#| fig-height: 9
+create_plot_record_ratio(record_ratio_quarters)
+```
+:::
+
+*Caption: each dot is the median of Hmax/Hs in one quarter at one station, over readings with Hs high enough for the rogue-wave rule. A quarter in which a buoy changed type has a dot for each type. In words: `r record_ratio_alt`*
+
+**Periods of each type of wave record**, worked out from the peak period. `r wave_record_check_text`
+
+```{r wave-record-periods}
+if (!is.null(wave_vignette_type_periods)) {
+  create_dt(wave_vignette_type_periods, "Periods of each type of wave record")
+}
 ```
 
 #### M2
@@ -542,7 +598,7 @@ create_plot_rogue_by_station(rogue_events)
 
 #### Exceedance Manhattan
 
-Every buoy record gets a p-value: the chance that the largest of its waves is at least as high as the observed Max Wave, given the record's Signif Wave height and mean period (Forristall 1978 distribution; N waves = 17.5-minute record / mean period). The plot shows -log10(p) per record, with the stations laid out side by side and time running left to right inside each block. The dashed lines mark the Max Wave / Signif Wave = 2.0 and 2.2 definitions for a typical record. Points above the axis cap are drawn as triangles at the cap, with their true value on hover; hollow grey points carry a quality-control flag. The caption reports the data checks.
+Every buoy record gets a p-value: the chance that the largest of its waves is at least as high as the observed Max Wave, given the record's Signif Wave height and mean period (Forristall 1978 distribution; N waves = 17.5-minute record / mean period). The plot shows -log10(p) per record, with the stations laid out side by side and time running left to right inside each block. The dashed lines mark the Max Wave / Signif Wave = 2.0 and 2.2 definitions for a typical record. Points above the axis cap are drawn as triangles at the cap, with their true value on hover; hollow grey points carry a quality-control flag. The caption reports the data checks. `r wave_record_cautions$exceedance`
 
 ```{r exceedance-manhattan}
 targets::tar_read(plot_wave_manhattan)
@@ -550,7 +606,7 @@ targets::tar_read(plot_wave_manhattan)
 
 #### Exceedance Q-Q
 
-Observed against expected -log10(p), per station, with a 95% band. Points on the dashed Forristall diagonal mean the model fits the records. An upward tail means more extreme waves than the model predicts, and a station far off the line points to sensor faults. The dotted curve scores the same records under the Rayleigh distribution for comparison.
+Observed against expected -log10(p), per station, with a 95% band. Points on the dashed Forristall diagonal mean the model fits the records. An upward tail means more extreme waves than the model predicts, and a station far off the line points to sensor faults. The dotted curve scores the same records under the Rayleigh distribution for comparison. `r wave_record_cautions$exceedance` Part of the distance from the diagonal is this mixture.
 
 ```{r exceedance-qq}
 targets::tar_read(plot_exceedance_qq)
@@ -714,6 +770,8 @@ create_plot_rogue_gusts(gust_analysis)
 
 Extreme value analysis based on **hourly maximum** observations. Two approaches are compared: Model fitting ([GEV/GPD](#definitions)) and Predictions (return levels). See [extreme value methods](#extreme-value-methods) for statistical details.
 
+`r wave_record_cautions$return_levels`
+
 ## Hourly Patterns
 
 ### Extreme Value Views {.tabset}
@@ -734,7 +792,9 @@ if (!is.null(wave_vignette_rl_wide)) {
 create_plot_return_levels_per_station(return_levels_per_station, "avg_wave")
 ```
 
-#### Return Levels: Rogue Wave
+#### Return Levels: Highest Single Wave
+
+The levels of Hmax, the highest single wave of each record, over all readings (not only rogue waves). `r wave_record_cautions$return_levels`
 
 ```{r eva-return-levels-rogue}
 create_plot_return_levels_per_station(return_levels_per_station, "rogue_wave")

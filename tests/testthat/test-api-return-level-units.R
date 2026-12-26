@@ -18,7 +18,8 @@ test_that("every row of the return-level table has the right unit", {
   ))
   api <- eval_target("plan_api.R", "plan_api", "api_return_levels", list(
     return_levels_per_station = levels,
-    ci_comparison_per_station = cbind(levels, method = "delta")
+    ci_comparison_per_station = cbind(levels, method = "delta"),
+    wave_record_cautions = list(return_levels_api = "")
   ))
   shown <- eval_target("plan_api.R", "plan_api", "api_vignette_return_levels_dt", list(
     api_return_levels = api

@@ -28,6 +28,9 @@
 #' The lower limit includes 2 m itself. No reading of exactly 2 m in the
 #' 2019-2026 record has a ratio above 2, so "above" would give the same counts.
 #'
+#' The rule takes no account of the type of wave record, and one type gives more
+#' rogue waves for the same sea: see `?wave_record_type` before comparing counts.
+#'
 #' @return `rogue_wave_rule()`: list with `ratio`, `min_hs` (m) and
 #'   `extreme_ratio`.
 #' @export
@@ -523,6 +526,11 @@ rogue_wave_report <- function(con, days = 30) {
 #' swell group velocity). Co-occurrence is counted when a station-2 rogue event
 #' falls within `[lag - tolerance, lag + tolerance]` hours of a station-1 event.
 #'
+#' The test does not separate the two types of wave record
+#' (`?wave_record_type`). Buoys that changed type together have more rogue
+#' readings in the same years, which can look like waves that travel from one to
+#' the other.
+#'
 #' @param data Data frame with columns: `time` (POSIXct), `station_id`
 #'   (character), `wave_height` (numeric), `hmax` (numeric).
 #' @param rogue_threshold Hmax/Hs ratio threshold for rogue classification
@@ -546,6 +554,7 @@ rogue_wave_report <- function(con, days = 30) {
 #'       `perm_mean_rate`, `p_value`, `h3_significant` (logical), `h3_verdict`.}
 #'     \item{rogue_events}{Data frame of all detected rogue wave events.}
 #'     \item{n_rogue_total}{Total number of rogue events across all stations.}
+#'     \item{n_permutations}{Number of permutations used.}
 #'   }
 #'
 #' @family rogue-waves
@@ -602,7 +611,8 @@ test_rogue_propagation <- function(
     return(list(
       h3_table = data.frame(),
       rogue_events = rogue_events,
-      n_rogue_total = 0
+      n_rogue_total = 0,
+      n_permutations = n_permutations
     ))
   }
 
@@ -625,7 +635,8 @@ test_rogue_propagation <- function(
     return(list(
       h3_table = data.frame(),
       rogue_events = rogue_events,
-      n_rogue_total = nrow(rogue_events)
+      n_rogue_total = nrow(rogue_events),
+      n_permutations = n_permutations
     ))
   }
 
@@ -732,6 +743,7 @@ test_rogue_propagation <- function(
   list(
     h3_table = h3_table,
     rogue_events = rogue_events,
-    n_rogue_total = nrow(rogue_events)
+    n_rogue_total = nrow(rogue_events),
+    n_permutations = n_permutations
   )
 }

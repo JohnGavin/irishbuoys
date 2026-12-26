@@ -42,6 +42,12 @@ plan_spatial_extreme_values <- list(
     deployment = "worker"
   ),
 
+  # The two types of wave record can imitate propagation (irishbuoys#120)
+  targets::tar_target(
+    spatial_type_caution,
+    propagation_type_caution(rogue_by_type)
+  ),
+
   # Extract H3 results table for dashboards
   targets::tar_target(
     spatial_rogue_h3_table,

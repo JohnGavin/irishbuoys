@@ -278,6 +278,10 @@ is used, with return periods of 1, 5, and 10 years.
 
 **Method:** GPD | **Threshold:** 95th percentile | **Return periods:** 1, 5, 10 years
 
+The key `rogue_wave` holds the levels of the highest single wave of each record
+(Hmax) over all readings, not only of rogue waves. The name is kept so that
+programs that read it go on working. `r safe_tar_read("wave_record_cautions")$return_levels_elsewhere`
+
 ```{r return-levels-table}
 safe_tar_read("api_vignette_return_levels_dt")
 ```
@@ -287,6 +291,10 @@ safe_tar_read("api_vignette_return_levels_dt")
 The `rogue-waves.json` endpoint lists the detected rogue waves. A reading counts
 as one when it meets this rule: `r safe_tar_read("rogue_rule_text")`. Hmax is the
 highest single wave of a record and Hs its significant wave height. Events are sorted by the Hmax/Hs ratio (most extreme first).
+
+**Fields:** `n_events`, `events`, `caution`, `record_type_totals` and `by_record_type`
+(each with `record_type`, `eligible_hours`, `rogue_waves`, `rogue_pct`),
+`record_type_periods`. Each event has a `wave_record_type`.
 
 ```{r rogue-waves-table}
 safe_tar_read("api_vignette_rogue_waves_dt")
@@ -298,8 +306,9 @@ rw <- safe_tar_read("api_rogue_waves")
 d <- if (is.list(rw) && "data" %in% names(rw)) rw$data else rw
 if (is.list(d) && "n_events" %in% names(d)) {
   cat(sprintf(
-    "\n**Total rogue wave events detected:** %s (%s)\n\n%s\n",
+    "\n**Total rogue wave events detected:** %s (%s)\n\n%s\n\n%s\n",
     format(d$n_events, big.mark = ","), safe_tar_read("rogue_rule_text"),
+    safe_tar_read("wave_record_cautions")$rogue_elsewhere,
     safe_tar_read("wave_vignette_fault_note")
   ))
 }
@@ -368,7 +377,7 @@ interval comparisons (delta-method vs bootstrap) into a single resource.
 
 **Fields:** `method`, `threshold`, `return_periods`, `return_levels`
 (nested by station/variable), `ci_comparison` (with `methods`, `n_rows`,
-`records`)
+`records`), `caution`
 
 ## Decomposition {#decomposition}
 

@@ -86,7 +86,10 @@ generate_api_index <- function(
       list(
         endpoint = "return-levels.json",
         url = paste0(base_url, "return-levels.json"),
-        description = "GPD return levels per station for 1, 5, 10-year periods (avg wave, rogue wave, avg wind, wind gust)"
+        description = paste0(
+          "GPD return levels per station for 1, 5, 10-year periods: avg_wave (Hs), rogue_wave (the highest single ",
+          "wave of a record, Hmax, over all readings; not only rogue waves), avg_wind, wind_gust"
+        )
       ),
       list(
         endpoint = "data-dictionary.json",
@@ -694,6 +697,13 @@ generate_api_methods <- function() {
         ),
         criterion = rogue_wave_rule_text(),
         suspected_faults = paste0("Suspected sensor fault: ", wave_fault_rule_text(), "."),
+        wave_record_types = paste(
+          "The buoys have used two types of wave record. The newer type gives a",
+          "higher Hmax for the same sea, so counts are given by type as well and",
+          "must not be compared between years or buoys without it. The type is",
+          "read from the peak period, not from the wave heights. See",
+          wave_record_link("api")
+        ),
         references = c(
           "Haver, S. (2004). A possible freak wave event measured at the Draupner jacket January 1 1995.",
           "Kharif, C. & Pelinovsky, E. (2003). Physical mechanisms of the rogue wave phenomenon. Eur. J. Mech. B/Fluids, 22, 603-634."

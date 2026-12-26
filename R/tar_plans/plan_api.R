@@ -96,9 +96,18 @@ plan_api <- list(
   targets::tar_target(
     api_rogue_waves,
     {
-      events <- rogue_wave_events
+      events <- label_wave_record_type(rogue_wave_events, wave_record_periods)
+      split <- rogue_by_type
+      all_stations <- split$station_id == "All"
       .api_wrap(
-        list(n_events = nrow(events), events = events),
+        list(
+          n_events = nrow(events), events = events,
+          # n_events mixes two types of wave record (R/wave_record_type.R)
+          caution = wave_record_cautions$rogue_api,
+          record_type_totals = split[all_stations, names(split) != "station_id"],
+          by_record_type = split[!all_stations, ],
+          record_type_periods = wave_record_periods
+        ),
         "rogue-waves",
         paste0("Detected rogue wave events (", rogue_wave_rule_text(), ")")
       )
@@ -133,7 +142,8 @@ plan_api <- list(
           threshold = "95th percentile",
           return_periods = c(1, 5, 10),
           by_station = by_station,
-          ci_methods = api_return_level_methods(ci_comparison_per_station)
+          ci_methods = api_return_level_methods(ci_comparison_per_station),
+          caution = wave_record_cautions$return_levels_api
         ),
         "return-levels",
         "GPD return levels per station for 1, 5, 10-year periods"
@@ -290,7 +300,11 @@ plan_api <- list(
   # Extremes endpoint (GPD return levels + CI comparison)
   targets::tar_target(
     api_extremes,
-    generate_api_extremes(return_levels_per_station, ci_comparison_per_station)
+    {
+      extremes <- generate_api_extremes(return_levels_per_station, ci_comparison_per_station)
+      extremes$data$caution <- wave_record_cautions$return_levels_api
+      extremes
+    }
   ),
 
   # ==========================================================================
@@ -599,7 +613,8 @@ plan_api <- list(
         df,
         caption = htmltools::tags$caption(
           style = "caption-side: top;",
-          "GPD Return Levels by Station and Variable (with units)"
+          "GPD Return Levels by Station and Variable (with units). avg_wave is Hs; ",
+          "rogue_wave is Hmax, the highest single wave of a record, over all readings"
         ),
         options = list(
           pageLength = 15,
@@ -626,7 +641,8 @@ plan_api <- list(
         caption = paste0(
           "Top Rogue Wave Events (showing 20 of ",
           api_rogue_waves$data$n_events, " total). Rogue wave: ",
-          rogue_wave_rule_text(), "."
+          rogue_wave_rule_text(), ". wave_record_type: the type of wave record; the ",
+          "newer type gives a higher Hmax for the same sea."
         ),
         options = list(
           pageLength = 10,
@@ -666,7 +682,7 @@ plan_api <- list(
       tibble::tribble(
         ~statistic,                ~unit,           ~description,                                        ~source_endpoint,
         "Return level (wave)",     "m",             "GPD return level for wave height",                  "return-levels.json",
-        "Return level (Hmax)",     "m",             "GPD return level for max wave height",              "return-levels.json",
+        "Return level (Hmax)",     "m",             "GPD return level for the highest single wave (Hmax, key rogue_wave); mixes two types of wave record", "return-levels.json",
         "Return level (wind)",     "kn",            "GPD return level for wind speed",                   "return-levels.json",
         "Return level (gust)",     "kn",            "GPD return level for gust speed",                   "return-levels.json",
         "Seasonal mean (wave)",    "m",             "Monthly/seasonal mean wave height",                 "seasonal.json",

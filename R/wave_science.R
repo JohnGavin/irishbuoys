@@ -459,12 +459,15 @@ For Rayleigh-distributed waves (theoretical):
 
 ROGUE WAVE CRITERION
 --------------------
-A rogue wave is defined when:
-  Hmax/Hs > 2.0  (or 2.2 in some standards)
+Many authors call a wave a rogue wave when Hmax/Hs > 2.0
+(some use 2.2). This package counts one only when the sea is
+also high enough and the reading is not a suspected sensor
+fault; rogue_wave_rule_text() gives the rule in full.
 
-This exceeds the statistical expectation, suggesting
-non-linear wave interactions (Benjamin-Feir instability,
-wave-current interaction, or focusing effects).
+A high ratio can come from waves that add up or steepen, but
+one high reading does not show that: in a long record some
+waves pass the limit by chance, and how often they do depends
+on how the buoy measures Hmax (see ?wave_record_type).
 
 WHY TWO METHODS EXIST
 ---------------------
