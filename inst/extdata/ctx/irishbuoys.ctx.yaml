@@ -913,7 +913,7 @@ arguments:
   lon: Longitude in decimal degrees.
   station_id: Character station identifier (e.g.
   timeout: Numeric request timeout in seconds (default 30).
-returns: 'Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn, forecast_fetched_at.'
+returns: 'Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn, hours_asked (hours requested, whatever came back), forecast_fetched_at.'
 ---
 kind: function
 name: fetch_all_forecasts
@@ -979,7 +979,7 @@ arguments:
   gust_threshold_knots: Limit for the gusts in knots (default NULL, uses the env var or the package default).
   threshold_knots: Limit for the sustained wind in knots (default NULL, uses the env var or the package default).
   use_gusts: Logical; FALSE leaves gusts out, so that only the sustained wind counts.
-returns: 'Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn, beaufort and description (of the sustained wind), is_gust_driven (TRUE when only the gust reached its limit).'
+returns: 'Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn, beaufort and description (of the sustained wind), is_gust_driven (TRUE when only the gust reached its limit), gusts_counted (the value of use_gusts).'
 ---
 kind: function
 name: fetch_met_eireann_warnings
@@ -1010,7 +1010,7 @@ arguments:
   recipient: Email recipient (default from GMAIL_USERNAME env var).
   sender: Email sender (default from GMAIL_USERNAME env var).
   threshold_knots, gust_threshold_knots: Limits for the sustained wind and the gusts in knots (default NULL, uses the env var or the package default).
-returns: 'List with: status ("sent", "no_storms", "incomplete", "preview", "error"), n_storms, stations_affected, stations_missing (stations with no sustained wind or no gusts in the forecast), preview_file (if dry_run), error (if failed).'
+returns: 'List with: status ("sent", "no_storms", "incomplete", "preview", "error"), n_storms, stations_affected, stations_missing (stations with too few hours of sustained wind or of gusts in the forecast, under 90% of the hours asked for), preview_file (if dry_run), error (if failed).'
 ---
 kind: function
 name: validate_buoy_data

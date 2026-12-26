@@ -12,7 +12,8 @@ no_limits_env <- function(env = parent.frame()) {
 gust_fc <- function(wind, gust, id = "M2") {
   tibble::tibble(
     station_id = id, time = as.POSIXct("2026-12-25 12:00", tz = "UTC") + 3600 * seq_along(wind),
-    wind_speed_kn = wind, wind_gust_kn = gust, forecast_fetched_at = Sys.time()
+    wind_speed_kn = wind, wind_gust_kn = gust, hours_asked = length(wind),
+    forecast_fetched_at = Sys.time()
   )
 }
 
@@ -153,7 +154,7 @@ test_that("a station with gusts but no sustained wind is in the table, without I
 # ---- what was not checked ----
 
 test_that("a station without gusts was only half checked: not an all-clear", {
-  fc <- gust_fc(rep(20, 5), rep(30, 5), all_station_ids())
+  fc <- do.call(rbind, lapply(all_station_ids(), function(s) gust_fc(rep(20, 5), rep(30, 5), s)))
   expect_equal(stations_without_forecast(fc), character())
   fc$wind_gust_kn[fc$station_id == "M3"] <- NA
   expect_equal(stations_without_forecast(fc), "M3")
@@ -176,7 +177,7 @@ test_that("one hour without a gust in the answer of the service does not lose th
 test_that("send_storm_alert() and the pipeline alert on gusts alone", {
   skip_if_not_installed("blastula")
   no_limits_env()
-  fc <- gust_fc(rep(44, 5), rep(66, 5), all_station_ids())
+  fc <- do.call(rbind, lapply(all_station_ids(), function(s) gust_fc(44, 66, s)))
   local_mocked_bindings(
     fetch_all_forecasts = function(...) fc, fetch_met_eireann_warnings = function(...) NULL
   )
@@ -196,4 +197,55 @@ test_that("send_storm_alert() and the pipeline alert on gusts alone", {
   )))
   expect_equal(sent$status, "sent")
   expect_match(subjects, "^STORM ALERT: gusts of 66 kn forecast at M2/M3/M4/M5/M6 - ")
+})
+
+# ---- the words follow the rule that was applied ----
+
+test_that("send_storm_alert() words the email with the gust limit it was given", {
+  skip_if_not_installed("blastula")
+  no_limits_env()
+  local_mocked_bindings(
+    fetch_all_forecasts = function(...) gust_fc(40, 58), fetch_met_eireann_warnings = function(...) NULL
+  )
+  res <- suppressMessages(send_storm_alert(dry_run = TRUE, gust_threshold_knots = 50))
+  html <- paste(readLines(res$preview_file, warn = FALSE), collapse = " ")
+  expect_match(html, "gusts of 50 knots or more", fixed = TRUE)
+  expect_match(html, "Hours at or above 50 kn (gusts)", fixed = TRUE)
+  expect_no_match(html, "64 k", fixed = TRUE)
+})
+
+test_that("an alert made without gusts does not name gusts as a trigger", {
+  no_limits_env()
+  skip_if_not_installed("blastula")
+  fc <- gust_fc(wind = c(50, 40), gust = c(70, 72))
+  ev <- detect_storm_events(fc, use_gusts = FALSE)
+  html <- paste(as.character(create_storm_alert_email(ev, all_forecasts = fc)), collapse = "")
+  expect_match(html, ">sustained wind</td>", fixed = TRUE)
+  expect_no_match(html, "sustained wind and gusts", fixed = TRUE)
+  expect_no_match(html, "or gusts of", fixed = TRUE)
+  expect_no_match(html, "(gusts)", fixed = TRUE)
+  expect_match(html, "gusts are shown but do not count", fixed = TRUE)
+  # a missing gust is then no gap in the check
+  fc$wind_gust_kn <- NA
+  html <- paste(as.character(create_storm_alert_email(ev, all_forecasts = fc)), collapse = "")
+  expect_match(html, "No complete forecast for M3, M4, M5, M6.", fixed = TRUE)
+  # with gusts counted, the same hours name both
+  expect_match(gust_html(gust_fc(c(50, 40), c(70, 72))), "sustained wind and gusts", fixed = TRUE)
+})
+
+test_that("a value just under a limit is not shown as the limit", {
+  no_limits_env()
+  fc <- dplyr::bind_rows(gust_fc(50, 60, "M2"), gust_fc(47.96, 63.96, "M3"), gust_fc(20.04, 30, "M4"))
+  html <- gust_html(fc)
+  cells <- function(id) {
+    row <- regmatches(html, regexpr(paste0(">", id, "</td>.*?</tr>"), html, perl = TRUE))
+    trimws(gsub("<[^>]+>", "", strsplit(row, "</td>", fixed = TRUE)[[1]]))[5:7]
+  }
+  expect_equal(cells("M3"), c("47.96", "63.96", "9 (Strong Gale)"))
+  expect_equal(cells("M4"), c("20", "30", "5 (Fresh Breeze)")) # one decimal is enough here
+  expect_match(html, "Highest gust 63.96 kn", fixed = TRUE)
+  # at or above a limit, a number is not shown below it either
+  expect_equal(knots_shown(64.04, 64.03), 64.04)
+  expect_equal(knots_shown(64, 64), 64)
+  expect_equal(knots_shown(64.3, 64), 64.3)
 })

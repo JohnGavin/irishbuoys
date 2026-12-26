@@ -25,7 +25,8 @@ fetch_open_meteo_forecast(
 }
 \value{
 Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn,
-forecast_fetched_at. Empty tibble on error.
+hours_asked (hours requested, whatever came back), forecast_fetched_at. Empty
+tibble on error.
 }
 \description{
 Queries the Open-Meteo API for hourly wind speed and gust forecasts

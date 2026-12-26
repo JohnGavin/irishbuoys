@@ -7,7 +7,7 @@ station_fc <- function(ids, wind = 20, age_h = 0) {
   dplyr::bind_rows(lapply(ids, function(s) {
     tibble::tibble(
       station_id = s, time = Sys.time() + 3600 * seq_len(24),
-      wind_speed_kn = wind, wind_gust_kn = wind + 10,
+      wind_speed_kn = wind, wind_gust_kn = wind + 10, hours_asked = 24,
       forecast_fetched_at = Sys.time() - age_h * 3600
     )
   }))
@@ -56,6 +56,80 @@ test_that("a storm with a station missing is still sent, and the email names the
   html <- paste(readLines(res$preview_file, warn = FALSE), collapse = " ")
   expect_match(html, "No complete forecast for M4", fixed = TRUE)
   expect_no_match(alert_html(station_fc(all_station_ids(), wind = 52)), "No complete forecast for", fixed = TRUE)
+})
+
+# ---- a forecast with too few hours ----
+
+# The answer of Open-Meteo to a request for 7 days, for every station; `f` changes
+# the wind, the gusts or the number of hours of M4
+week_answer <- function(f = identity) {
+  hours <- format(as.POSIXct("2026-12-25", tz = "UTC") + 3600 * 0:167, "%Y-%m-%dT%H:%M")
+  full <- list(time = as.list(hours), wind_speed_10m = as.list(rep(20, 168)),
+               wind_gusts_10m = as.list(rep(30, 168)))
+  m4 <- get_station_info()
+  m4 <- m4$lat[m4$station_id == "M4"]
+  function(req) {
+    is_m4 <- abs(as.numeric(httr2::url_parse(req$url)$query$latitude) - m4) < 0.001
+    # NULL is an hour without a value, which the service sends as null
+    body <- jsonlite::toJSON(list(hourly = if (is_m4) f(full) else full), auto_unbox = TRUE, null = "null")
+    httr2::response(headers = "Content-Type: application/json", body = charToRaw(body))
+  }
+}
+
+check_with <- function(f) {
+  withr::local_envvar(c(STORM_ALERT_THRESHOLD_KNOTS = NA, STORM_ALERT_GUST_THRESHOLD_KNOTS = NA))
+  local_mocked_bindings(fetch_met_eireann_warnings = function(...) NULL)
+  httr2::with_mocked_responses(week_answer(f), suppressMessages(send_storm_alert(dry_run = TRUE)))
+}
+
+only_first <- function(series, n) {
+  function(h) {
+    h[[series]][seq_len(168) > n] <- list(NULL)
+    h
+  }
+}
+
+test_that("a forecast for 24 of the 168 hours is not a complete one", {
+  expect_equal(check_with(identity)$status, "no_storms")
+  for (series in c("wind_speed_10m", "wind_gusts_10m")) {
+    res <- check_with(only_first(series, 24))
+    expect_equal(res$status, "incomplete", info = series)
+    expect_equal(res$stations_missing, "M4", info = series)
+  }
+  # the service answers with fewer hours and no nulls
+  short <- check_with(function(h) lapply(h, function(x) x[1:24]))
+  expect_equal(short[c("status", "stations_missing")], list(status = "incomplete", stations_missing = "M4"))
+})
+
+test_that("a few missing hours do not lose a station; the limit is one share of the hours asked for", {
+  expect_equal(.storm_forecast_min_hours_share, 0.9)
+  expect_equal(formals(fetch_all_forecasts)$forecast_days, .storm_forecast_days)
+  for (series in c("wind_speed_10m", "wind_gusts_10m")) {
+    expect_equal(check_with(only_first(series, 167))$status, "no_storms", info = series)
+    expect_equal(check_with(only_first(series, 152))$status, "no_storms", info = series) # 90.5%
+    expect_equal(check_with(only_first(series, 151))$status, "incomplete", info = series) # 89.9%
+  }
+  # the same hour twice is one hour
+  fc <- station_fc("M2")
+  expect_equal(stations_without_forecast(rbind(fc[1:12, ], fc[1:12, ]), data.frame(station_id = "M2")), "M2")
+  # a table that does not say how many hours were asked for: the usual 7 days
+  fc$hours_asked <- NULL
+  expect_no_warning(got <- stations_without_forecast(fc, data.frame(station_id = "M2")))
+  expect_equal(got, "M2")
+})
+
+test_that("a storm in the hours that did come is still an alert, and the station is named", {
+  skip_if_not_installed("blastula")
+  res <- check_with(function(h) {
+    h$wind_speed_10m[[5]] <- 55
+    only_first("wind_speed_10m", 24)(h)
+  })
+  expect_equal(res$status, "preview")
+  expect_equal(res[c("n_storms", "stations_affected", "stations_missing")],
+               list(n_storms = 1L, stations_affected = "M4", stations_missing = "M4"))
+  html <- paste(readLines(res$preview_file, warn = FALSE), collapse = " ")
+  expect_match(html, "No complete forecast for M4", fixed = TRUE)
+  expect_match(html, "fewer than 90% of the hours asked for", fixed = TRUE)
 })
 
 # ---- the workflow ----

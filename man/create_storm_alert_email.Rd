@@ -15,7 +15,8 @@ create_storm_alert_email(
 )
 }
 \arguments{
-\item{storm_events}{Tibble from \code{\link[=detect_storm_events]{detect_storm_events()}} (hours at a limit).}
+\item{storm_events}{Tibble from \code{\link[=detect_storm_events]{detect_storm_events()}} (hours at a limit). When
+it was made with \code{use_gusts = FALSE}, the email names no gust limit.}
 
 \item{station_info}{Data frame from \code{\link[=get_station_info]{get_station_info()}} (default).}
 
@@ -36,7 +37,8 @@ storm stations highlighted. Stations sorted by max Beaufort descending. For
 each station the email says whether the sustained wind, the gusts or both
 reached a limit, and for how many hours. Its heading names storm-force wind
 only when the sustained wind reached its limit. A station for which
-\code{all_forecasts} has no sustained wind or no gusts is named as not fully checked.
+\code{all_forecasts} has fewer than 90\% of the
+hours asked for, of sustained wind or of gusts, is named as not fully checked.
 }
 \examples{
 \dontrun{

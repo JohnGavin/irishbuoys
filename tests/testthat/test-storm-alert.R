@@ -220,7 +220,7 @@ test_that("fetch_open_meteo_forecast returns correct structure", {
   expect_s3_class(result, "tbl_df")
   # API may be unreachable in CI (DNS/SSL issues in Nix sandbox)
   skip_if(nrow(result) == 0, "Open Meteo API unreachable")
-  expect_named(result, c("station_id", "time", "wind_speed_kn", "wind_gust_kn", "forecast_fetched_at"))
+  expect_named(result, c("station_id", "time", "wind_speed_kn", "wind_gust_kn", "hours_asked", "forecast_fetched_at"))
   expect_true(all(result$station_id == "M2"))
   # 1-day forecast should have ~24 hourly rows
   expect_true(nrow(result) >= 20 && nrow(result) <= 30)

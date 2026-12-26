@@ -24,8 +24,9 @@ the gusts in knots (default NULL, uses the env var or the package default).}
 }
 \value{
 List with: status ("sent", "no_storms", "incomplete", "preview",
-"error"), n_storms, stations_affected, stations_missing (stations with no
-sustained wind or no gusts in the forecast), preview_file (if dry_run), error
+"error"), n_storms, stations_affected, stations_missing (stations with too
+few hours of sustained wind or of gusts in the forecast, under
+90\% of the hours asked for), preview_file (if dry_run), error
 (if failed). "incomplete" means that no storm was found but at least one
 station had no complete forecast, so a storm there cannot be ruled out.
 }

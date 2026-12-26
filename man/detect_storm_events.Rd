@@ -26,7 +26,8 @@ the env var or the package default).}
 \value{
 Tibble with columns: station_id, time, wind_speed_kn, wind_gust_kn,
 beaufort and description (of the sustained wind), is_gust_driven (TRUE when
-only the gust reached its limit). Empty tibble if no storms detected.
+only the gust reached its limit), gusts_counted (the value of \code{use_gusts}).
+Empty tibble if no storms detected.
 }
 \description{
 Keeps the forecast hours that reach a storm limit: by default
