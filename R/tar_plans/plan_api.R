@@ -460,7 +460,7 @@ plan_api <- list(
       df <- buoy_tbl(con) |>
         qc_filter_usable() |>
         dplyr::collect() |>
-        # adds wave_fault, wave_fault_reason and wave_stuck; every reading is
+        # adds wave_fault, wave_fault_reason, wave_stuck and wave_hs_fault; every reading is
         # kept as recorded, so users can filter for themselves
         flag_wave_faults()
 

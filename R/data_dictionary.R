@@ -56,14 +56,15 @@ get_data_dictionary <- function() {
       # Added by this package to the published Parquet file
       "wave_fault",
       "wave_fault_reason",
-      "wave_stuck"
+      "wave_stuck",
+      "wave_hs_fault"
     ),
     category = c(
       rep("dimension", 5),
       rep("meteorological", 7),
       rep("oceanographic", 9),
       "quality",
-      rep("derived", 3)
+      rep("derived", 4)
     ),
     units = c(
       # Dimension
@@ -78,7 +79,7 @@ get_data_dictionary <- function() {
       "meters", "seconds", "degrees_true", "degrees",
 
       # QC
-      NA, NA, NA, NA
+      NA, NA, NA, NA, NA
     ),
     data_type = c(
       # Dimension
@@ -91,7 +92,7 @@ get_data_dictionary <- function() {
       rep("numeric", 9),
 
       # QC
-      "integer", "logical", "character", "logical"
+      "integer", "logical", "character", "logical", "logical"
     ),
     description = c(
       # Dimension Variables
@@ -131,6 +132,7 @@ get_data_dictionary <- function() {
       ),
       paste0(
         "Why the reading is suspect: ratio, hmax_zero, hmax_below_hs, hs_stuck, ",
+        "hs_zero (Hs of exactly 0), steep (Hs too high for its wave period), ",
         "or episode (an hour between or next to such readings). hmax_floor marks ",
         "an Hmax of 0 in calm sea (Hs below ", .wave_fault_rules$hmax_floor_hs,
         " m): not a fault, but treat that Hmax as missing"
@@ -138,6 +140,12 @@ get_data_dictionary <- function() {
       paste0(
         "TRUE when the whole wave record is an unchanged repeat of the hour ",
         "before or after, so that WaveHeight is not a new measurement either"
+      ),
+      paste0(
+        "TRUE when WaveHeight is to be left out: a repeated record (wave_stuck), ",
+        "a height of exactly 0, a height too steep for any sea, or an hour of a ",
+        "fault just before or after a height of 0. WavePeriod, Tp and the wave ",
+        "directions of such an hour are as doubtful"
       )
     ),
     typical_range = c(
@@ -171,7 +179,8 @@ get_data_dictionary <- function() {
       # QC
       "0, 1, 9",
       "TRUE, FALSE",
-      "ratio, hmax_zero, hmax_below_hs, hs_stuck, episode, hmax_floor, NA",
+      "ratio, hmax_zero, hmax_below_hs, hs_stuck, hs_zero, steep, episode, hmax_floor, NA",
+      "TRUE, FALSE",
       "TRUE, FALSE"
     ),
   )

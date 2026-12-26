@@ -17,6 +17,7 @@
 #' such a figure appears.
 #'
 #' @details
+#' **Faults of `Hmax`, and repeated records.**
 #' A row shows a **symptom** of a fault when, at one station, it has any of:
 #' \describe{
 #'   \item{`ratio`}{`Hmax / Hs` above `max_hmax_hs_ratio`. Waves in one sea
@@ -40,6 +41,34 @@
 #' to `pad_hours` after the last symptom row of the episode is flagged, so
 #' the in-between rows (such as the 14:00 row on 2026-10-23, ratio 2.77) go
 #' with it.
+#'
+#' **An `Hs` that no sea can have.** Two kinds of false `Hs` are marked one by
+#' one, without the hours beside them, because those are in line with the rest
+#' of the record:
+#' \describe{
+#'   \item{`steep`}{Steepness (`Hs` divided by the wavelength that belongs to
+#'     the mean period, [calculate_wave_steepness()]) above `max_steepness`.
+#'     Waves break long before that. Five hours at M6 in June to August 2019,
+#'     one of them with 15.7 m between hours of 3.1 and 2.9 m. The next highest
+#'     value in the record is 0.096.}
+#'   \item{`hs_zero`}{`Hs` of exactly 0. The open sea is never flat; the lowest
+#'     other `Hs` in the record is 0.08 m, and the wind in these hours was often
+#'     above 10 knots.}
+#' }
+#' A jump from the hours beside it is NOT used as a sign of a false `Hs`. At M5
+#' in February 2021 the sensor kept sending an old record, and there the values
+#' that jump are the real ones.
+#'
+#' **Run-down.** A sensor that loses its signal can pass through small false
+#' values on its way to 0. At M3 on 14 March 2026 `Hs` read 2.0, 0.35 and 0.12 m
+#' in the three hours before 33 hours of 0, with a directional spread of 257 to
+#' 290 degrees (50 to 117 the day before) and 18 knots of wind. A row that is
+#' in an `Hmax` fault episode and at most `merge_gap_hours` from an `Hs` of 0
+#' therefore loses its `Hs` too.
+#'
+#' `wave_hs_fault` is `TRUE` for every row whose `Hs` is to be left out:
+#' repeated, too steep, 0, or run-down. The mean period of such a row belongs to
+#' the same bad record and is left out with it.
 #'
 #' **Calm sea is not a fault.** The buoy reports `Hmax` in steps of 0.1 to
 #' 0.2 m and gives 0 when the waves are too small for it. In the 2019-2026
@@ -72,7 +101,7 @@
 #' A run of unchanged `Hs` and period in which a direction or the spread still
 #' changes is never called stuck, however long it is.
 #'
-#' The limits are package conventions chosen from the October 2026 fault and
+#' The limits are package conventions chosen from the faults named here and
 #' the 2019-2026 record (see `tests/testthat/test-wave-faults.R`), not
 #' published limits.
 #'
@@ -95,6 +124,10 @@ NULL
   # `stuck_extra_columns` are recorded. See the Details above.
   stuck_min_rows = c("0" = 24L, "1" = 24L, "2" = 4L, "3" = 2L, "4" = 2L),
   stuck_extra_columns = c("tp", "mean_wave_direction", "thtp", "sprtp"),
+  # Largest steepness (Hs over the wavelength of the mean period) of a real sea.
+  # The record has 5 readings above it (0.106 to 0.37) and none between 0.096
+  # and it.
+  max_steepness = 0.1,
   # Symptom rows at most this many hours apart belong to one episode.
   merge_gap_hours = 3,
   # An episode also covers this many hours before and after its symptom rows.
@@ -117,17 +150,20 @@ NULL
 #'   `thtp` and `sprtp` are used when present. Pass them: without them only a
 #'   run of 24 or more rows can be called stuck. Rows may be in any order.
 #'
-#' @return `data` with three columns added, in the original row order:
+#' @return `data` with four columns added, in the original row order:
 #'   \describe{
 #'     \item{`wave_fault`}{Logical, `TRUE` for a row in an episode.}
 #'     \item{`wave_fault_reason`}{The first test a row fails, one of `"ratio"`,
-#'       `"hmax_zero"`, `"hmax_below_hs"`, `"hs_stuck"`, or `"episode"` for a
-#'       row that is only between or next to symptom rows. `"hmax_floor"` marks
+#'       `"hmax_zero"`, `"hmax_below_hs"`, `"hs_stuck"`, `"hs_zero"`, `"steep"`, or
+#'       `"episode"` for a row that is only between or next to symptom rows. `"hmax_floor"` marks
 #'       an `Hmax` of 0 in calm sea, with `wave_fault` `FALSE`. `NA`
 #'       otherwise.}
 #'     \item{`wave_stuck`}{Logical, `TRUE` for a row of a stuck record,
 #'       whatever its `wave_fault_reason`: its `Hs` is not a new measurement
 #'       either.}
+#'     \item{`wave_hs_fault`}{Logical, `TRUE` for every row whose `Hs` is to be
+#'       left out: a stuck record, a steepness no sea can have, an `Hs` of 0, or
+#'       the run-down beside it.}
 #'   }
 #' @export
 #' @family rogue-waves
@@ -159,6 +195,7 @@ flag_wave_faults <- function(data) {
   data$wave_fault <- rep(FALSE, n)
   data$wave_fault_reason <- rep(NA_character_, n)
   data$wave_stuck <- rep(FALSE, n)
+  data$wave_hs_fault <- rep(FALSE, n)
   if (n == 0L) {
     return(data)
   }
@@ -168,7 +205,14 @@ flag_wave_faults <- function(data) {
   has_hs <- !is.na(hs) & hs > 0
   has_hm <- !is.na(hm)
   calm <- !is.na(hs) & hs < rules$hmax_floor_hs
-  floor_zero <- calm & has_hm & hm == 0
+  hs_zero <- !is.na(hs) & hs == 0
+  steep <- rep(FALSE, n)
+  if ("wave_period" %in% names(data)) {
+    known <- has_hs & !is.na(data$wave_period) & data$wave_period > 0
+    steep[known] <- calculate_wave_steepness(hs[known], data$wave_period[known]) >
+      rules$max_steepness
+  }
+  floor_zero <- calm & !hs_zero & has_hm & hm == 0
   highest <- ifelse(
     calm, rules$max_hmax_hs_ratio * rules$hmax_floor_hs + rules$hmax_step,
     rules$max_hmax_hs_ratio * hs
@@ -203,10 +247,32 @@ flag_wave_faults <- function(data) {
     data$wave_fault[idx[in_window]] <- TRUE
   }
   data$wave_fault <- data$wave_fault | any_symptom
+  run_down <- data$wave_fault & .near_hours(
+    t_num, station, hs_zero, rules$merge_gap_hours
+  )
+  data$wave_hs_fault <- !is.na(hs) & (data$wave_stuck | steep | hs_zero | run_down)
   data$wave_fault_reason[data$wave_fault] <- "episode"
+  data$wave_fault_reason[hs_zero] <- "hs_zero"
+  data$wave_fault_reason[steep] <- "steep"
+  data$wave_fault <- data$wave_fault | hs_zero | steep
   data$wave_fault_reason[any_symptom] <- first_reason[any_symptom]
   data$wave_fault_reason[floor_zero & !data$wave_fault] <- "hmax_floor"
   data
+}
+
+# TRUE for the rows that lie at most `hours` from a `mark`ed row of the station.
+.near_hours <- function(t_num, station, mark, hours) {
+  near <- rep(FALSE, length(t_num))
+  for (s in unique(station[mark])) {
+    idx <- which(station == s & !is.na(t_num))
+    marked <- sort(t_num[idx][mark[idx]])
+    if (length(marked) == 0L) next
+    pos <- findInterval(t_num[idx], marked)
+    before <- t_num[idx] - c(-Inf, marked)[pos + 1L]
+    after <- c(marked, Inf)[pos + 1L] - t_num[idx]
+    near[idx] <- pmin(before, after) <= hours * 3600
+  }
+  near
 }
 
 # Rows in a run of identical wave records at one station, long enough for the
@@ -257,19 +323,24 @@ flag_wave_faults <- function(data) {
 #' in calm sea (`"hmax_floor"`), so every rogue-wave count, highest-`Hmax`
 #' record, return level and anomaly list built from the result leaves them out.
 #'
-#' `mask_wave_faults()` does that and also sets `wave_height` to `NA` in the
-#' rows of a stuck record (`wave_stuck`), where `Hs` is an old value sent
-#' again. The first row of such a run is probably a real reading; it is left out
-#' with the others, because nothing in the data tells it apart. `Hs` in every
-#' other row stays. The pipeline uses this one for all
+#' `mask_wave_faults()` does that and also sets `wave_height` and `wave_period`
+#' to `NA` in the rows marked in `wave_hs_fault`: a repeated record, where `Hs`
+#' is an old value sent again, a height too steep for any sea, an `Hs` of 0 and
+#' the run-down beside it. The first row of a repeated run is probably a real
+#' reading; it is left out with the others, because nothing in the data tells
+#' it apart. `Hs` in every other row stays. The pipeline uses this one for all
 #' published results.
 #'
-#' No row is removed and no other column is changed. The original values are
-#' kept in `hmax_raw` and `wave_height_raw`.
+#' No row is removed and no other column is changed. The peak period, the
+#' directions and the spread of a marked row are as doubtful as its `Hs`; they
+#' are kept because no published figure uses them except the type of wave
+#' record. The original values are kept in `hmax_raw`, `wave_height_raw` and
+#' `wave_period_raw`.
 #'
 #' @inheritParams flag_wave_faults
 #' @return `data` with the columns of [flag_wave_faults()] and `hmax_raw` (and,
-#'   from `mask_wave_faults()`, `wave_height_raw`) added.
+#'   from `mask_wave_faults()`, `wave_height_raw` and, when there is a
+#'   `wave_period`, `wave_period_raw`) added.
 #' @export
 #' @family rogue-waves
 #' @examples
@@ -291,7 +362,11 @@ mask_faulty_hmax <- function(data) {
 mask_wave_faults <- function(data) {
   out <- mask_faulty_hmax(data)
   out$wave_height_raw <- out$wave_height
-  out$wave_height[out$wave_stuck] <- NA_real_
+  out$wave_height[out$wave_hs_fault] <- NA_real_
+  if ("wave_period" %in% names(out)) {
+    out$wave_period_raw <- out$wave_period
+    out$wave_period[out$wave_hs_fault] <- NA_real_
+  }
   out
 }
 
@@ -310,7 +385,13 @@ mask_wave_faults <- function(data) {
 #'       published count: an hour without an `Hmax` has nothing to leave out.}
 #'     \item{`n_rogue_left_out`}{Those among them that meet the rogue-wave rule
 #'       ([rogue_wave_rule()]).}
-#'     \item{`n_hs_left_out`}{`Hs` readings in a stuck record.}
+#'     \item{`n_hs_left_out`}{`Hs` readings left out, for any reason; the sum of
+#'       the next four.}
+#'     \item{`n_hs_repeated`}{In a stuck record.}
+#'     \item{`n_hs_steep`}{Too steep for any sea.}
+#'     \item{`n_hs_zero`}{Exactly 0.}
+#'     \item{`n_hs_run_down`}{In an `Hmax` fault episode just before or after an
+#'       `Hs` of 0.}
 #'     \item{`n_hmax_floor`}{`Hmax` readings of 0 in calm sea: treated as
 #'       missing, not faults.}
 #'   }
@@ -323,7 +404,7 @@ mask_wave_faults <- function(data) {
 #' )
 #' summarise_wave_faults(flag_wave_faults(d))
 summarise_wave_faults <- function(flagged) {
-  added <- c("station_id", "wave_fault", "wave_fault_reason", "wave_stuck")
+  added <- c("station_id", "wave_fault", "wave_fault_reason", "wave_stuck", "wave_hs_fault")
   if (!is.data.frame(flagged) || !all(added %in% names(flagged))) {
     cli::cli_abort(c(
       "x" = "{.arg flagged} must come from {.fn flag_wave_faults}.",
@@ -332,13 +413,19 @@ summarise_wave_faults <- function(flagged) {
   }
   hmax <- .raw_reading(flagged, "hmax")
   hs <- .raw_reading(flagged, "wave_height")
+  hs_out <- flagged$wave_hs_fault & !is.na(hs)
+  single <- flagged$wave_fault_reason %in% c("steep", "hs_zero")
   x <- data.frame(
     station_id = as.character(flagged$station_id),
     fault = flagged$wave_fault,
     episode_only = flagged$wave_fault_reason %in% "episode",
     hmax_out = flagged$wave_fault & !is.na(hmax),
     rogue_out = flagged$wave_fault & is_rogue_wave(hmax, hs),
-    hs_out = flagged$wave_stuck & !is.na(hs),
+    hs_out = hs_out,
+    hs_repeated = hs_out & flagged$wave_stuck & !single,
+    hs_steep = hs_out & flagged$wave_fault_reason %in% "steep",
+    hs_zero = hs_out & flagged$wave_fault_reason %in% "hs_zero",
+    hs_run_down = hs_out & !flagged$wave_stuck & !single,
     hmax_floor = flagged$wave_fault_reason %in% "hmax_floor",
     stringsAsFactors = FALSE
   )
@@ -351,6 +438,10 @@ summarise_wave_faults <- function(flagged) {
       n_hmax_left_out = sum(.data$hmax_out),
       n_rogue_left_out = sum(.data$rogue_out),
       n_hs_left_out = sum(.data$hs_out),
+      n_hs_repeated = sum(.data$hs_repeated),
+      n_hs_steep = sum(.data$hs_steep),
+      n_hs_zero = sum(.data$hs_zero),
+      n_hs_run_down = sum(.data$hs_run_down),
       n_hmax_floor = sum(.data$hmax_floor),
       .by = "station_id"
     ) |>
@@ -404,10 +495,16 @@ wave_left_out_note <- function(summary) {
     format(total("n_rogue_left_out"), big.mark = ","),
     " would have counted as rogue waves (Hmax above ", rule$ratio,
     " times Hs, Hs at least ", rule$min_hs, " m). Hs is left out as well in ",
-    count(total("n_hs_left_out"), "hour that belongs", "hours that belong"),
-    " to runs in which the whole wave record did not change from one ",
-    "reading to the next. The first reading of such a run is probably real, but ",
-    "it is left out with the rest. Counted separately, and not as faults: ",
+    count(total("n_hs_left_out"), "hour", "hours"), ": ",
+    format(total("n_hs_repeated"), big.mark = ","),
+    " in runs in which the whole wave record did not change from one ",
+    "reading to the next (the first reading of such a run is probably real, but ",
+    "it is left out with the rest), ",
+    total("n_hs_zero"), " with an Hs of exactly 0, which the open sea never has, ",
+    total("n_hs_steep"), " in which the waves would be too steep to exist (Hs more than ",
+    .wave_fault_rules$max_steepness, " of the distance between two crests) and ",
+    total("n_hs_run_down"), " just before or after an Hs of 0, while the sensor was ",
+    "failing. Counted separately, and not as faults: ",
     count(total("n_hmax_floor"), "Hmax reading", "Hmax readings"),
     " of 0 in calm sea (Hs below ", .wave_fault_rules$hmax_floor_hs,
     " m), where the waves are too small for the buoy to resolve; that Hmax is ",
@@ -423,6 +520,6 @@ wave_fault_rule_text <- function() {
     "Hmax/Hs above ", r$max_hmax_hs_ratio, ", Hmax more than ", r$hmax_step,
     " m below Hs or Hmax of 0, each with Hs of ", r$hmax_floor_hs, " m or more, or a wave record repeated ",
     "unchanged from one hour to the next, and the hours between and next to ",
-    "such readings"
+    "such readings; also an Hs of 0 or one too steep for any sea"
   )
 }

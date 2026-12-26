@@ -139,9 +139,23 @@ test_that("a real high wave is still listed", {
   at <- which(rows$station_id == "M6")[50]
   rows$wave_height[at] <- 9
   rows$hmax[at] <- 14
+  rows$wave_period[at] <- 11
   ev <- weekly(rows)$extreme_events
   expect_equal(ev$station_id[ev$event_type == "High Waves"], "M6")
   expect_equal(ev$value[ev$event_type == "High Waves"], 9)
+})
+
+test_that("an Hs too steep for any sea, or of exactly 0, stays out of the Hs figures", {
+  rows <- ordinary_rows()
+  at <- which(rows$station_id == "M6")[c(50, 60)]
+  rows$wave_height[at] <- c(9, 0)
+  rows$hmax[at] <- NA
+  res <- weekly(rows)
+  expect_equal(sum(res$extreme_events$event_type == "High Waves"), 0L)
+  expect_lt(res$current_week$max_wave_height[res$current_week$station_id == "M6"], 2.6)
+  expect_equal(res$suspect_readings$n_hs_left_out, c(0L, 0L, 0L, 0L, 2L))
+  expect_match(create_email_summary(res)$html_str,
+               "2 Hs readings left out of the Hs figures (an unchanged repeat", fixed = TRUE)
 })
 
 test_that("the previous week and the usual values leave repeated records out too", {
