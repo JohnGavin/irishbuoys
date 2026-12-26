@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # One freshness decision for one source, end to end (data-freshness-check.yml
-# only fetches the reply and calls this).
+# and website-freshness-check.yml only fetch the reply and call this).
 #
 # Usage: freshness_monitor.sh SOURCE BODY_FILE
-#   SOURCE     erddap | live-api | live-parquet | hf
+#   SOURCE     erddap | live-api | live-parquet | hf | website
 #   BODY_FILE  the reply fetched from the source (may be missing or empty: that
 #              is "could not check")
 # Environment: URL (the address, for the issue text), ISSUE_SCRIPT (default
@@ -16,7 +16,8 @@
 #   unknown (3)  raises "check-failed-SOURCE"; a reply that cannot be read is
 #                never reported as fresh or as stale
 # Every source has its own two labels, so an open issue of one source (or the
-# old ERDDAP issue #104, label data-freshness) cannot silence another.
+# old ERDDAP issue #104, label data-freshness) cannot silence another. The stale
+# label of the website is "website-stale", which it had before it used this script.
 #
 # Exit status: 0 fresh, 1 stale, 3 could not check, 2 usage error, 4 an issue
 # call failed (the alert could not be raised or resolved).
@@ -40,6 +41,10 @@
 #     content that is pushed.
 #   erddap (age of the newest observation at the source): about 10 h of lag
 #     plus a day of slack: 24 h.
+#   website (age of the last day in the period the dashboard states): a day has
+#     no time, so it counts from 00:00 and looks up to 24 h older than its newest
+#     reading: 72 + 24 = 96 h. (The former limit of 48 h was passed before every
+#     second update, also when all was well.)
 
 set -u
 
@@ -74,12 +79,22 @@ case "$source_name" in
     what="Hugging Face copy (last commit of buoy_data.parquet)"
     stale_title="Stale: Hugging Face copy"
     failed_title="Could not check: Hugging Face copy" ;;
+  website)
+    limit=96
+    what="published dashboard (last day of the period it states)"
+    stale_title="Website dashboard data is stale"
+    failed_title="Website dashboard unreachable or without a stated period" ;;
   *)
     echo "unknown source: $source_name" >&2
     exit 2 ;;
 esac
 stale_label="stale-${source_name}"
 failed_label="check-failed-${source_name}"
+monitor="data-freshness-check"
+if [ "$source_name" = "website" ]; then
+  stale_label="website-stale"
+  monitor="website-freshness-check"
+fi
 
 tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/freshness.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
@@ -110,7 +125,7 @@ case "$code" in
       echo "- **Result:** ${result}"
       [ -z "$url" ] || echo "- **Source:** ${url}"
       echo ""
-      echo "Closed by data-freshness-check, which opened this issue under label ${stale_label} or ${failed_label}."
+      echo "Closed by ${monitor}, which opened this issue under label ${stale_label} or ${failed_label}."
     } >"$tmp/fresh.md"
     resolve "$stale_label" "$tmp/fresh.md"
     resolve "$failed_label" "$tmp/fresh.md"
@@ -121,7 +136,7 @@ case "$code" in
       echo "- **Result:** ${result}"
       [ -z "$url" ] || echo "- **Source:** ${url}"
       echo ""
-      echo "Opened by data-freshness-check under its own label, ${stale_label}, so another open issue cannot hide it. Check the latest data-update runs. At most one comment a day is added; the issue closes itself when the source is fresh again."
+      echo "Opened by ${monitor} under its own label, ${stale_label}, so another open issue cannot hide it. Check the latest data-update runs. At most one comment a day is added; the issue closes itself when the source is fresh again."
     } >"$tmp/stale.md"
     raise "$stale_label" "$stale_title" "$tmp/stale.md"
     {
@@ -137,7 +152,7 @@ case "$code" in
       echo "- **Result:** ${result}"
       [ -z "$url" ] || echo "- **Source:** ${url}"
       echo ""
-      echo "This is not a statement that the copy is stale or fresh. Opened by data-freshness-check under label ${failed_label}. At most one comment a day is added; the issue closes itself when the check works again."
+      echo "This is not a statement that the copy is stale or fresh. Opened by ${monitor} under label ${failed_label}. At most one comment a day is added; the issue closes itself when the check works again."
     } >"$tmp/failed.md"
     raise "$failed_label" "$failed_title" "$tmp/failed.md"
     echo "::error title=Could not check ${source_name}::${result}"

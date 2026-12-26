@@ -66,6 +66,11 @@ irishbuoys_layout <- function(p, title = NULL, ...) {
 }
 
 
+# A reading with its unit for hover text; a missing one in words, not "NA kn"
+.hover_value <- function(x, digits, unit) {
+  ifelse(is.na(x), "no usable reading", paste(round(x, digits), unit))
+}
+
 # A time as the string plotly reads on a date axis (the time's own time zone).
 .ib_date_str <- function(t) {
   format(t, "%Y-%m-%d %H:%M:%S")

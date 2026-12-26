@@ -33,6 +33,27 @@ not_available_msg <- function(target_name) {
   )
 }
 
+# A result that is empty for a known reason: said in words, not as a fault.
+nothing_to_show_msg <- function(reason) {
+  htmltools::div(class = "alert alert-info", htmltools::p(reason))
+}
+no_commits_msg <- "The copy of the repository this page was built from holds no commits of this period."
+no_logs_msg <- paste(
+  "This page is built on a server of GitHub, which does not hold the log files",
+  "of Claude Code, so there are no numbers here."
+)
+
+# The metrics of the pipeline itself. No target can compute them (targets does
+# not let a target read the metadata of the pipeline it runs in), so they are
+# read here, after the run.
+project_root <- dirname(normalizePath(store_path))
+source(file.path(project_root, "R", "telemetry_helpers.R"))
+pipeline_metrics <- pipeline_run_metrics(
+  targets::tar_meta(targets_only = TRUE, store = store_path),
+  # the store also remembers targets that were deleted from the pipeline
+  current = withr::with_dir(project_root, targets::tar_manifest(fields = "name")$name)
+)
+
 rogue_rule_text <- "see the Irish Buoys Analysis page" # replaced by the rule below
 wave_record_cautions <- list()
 tryCatch({
@@ -43,7 +64,6 @@ tryCatch({
   tar_load(telemetry_db_info)
   tar_load(telemetry_db_file_size)
   tar_load(telemetry_data_freshness)
-  tar_load(telemetry_pipeline_status)
   tar_load(telemetry_qc_trends)
   tar_load(telemetry_rogue_frequency)
   tar_load(telemetry_git_commits)
@@ -55,8 +75,6 @@ tryCatch({
   tar_load(table_telemetry_freshness)
   tar_load(table_telemetry_commits)
   tar_load(table_telemetry_file_types)
-  tar_load(telemetry_target_metrics)
-  tar_load(table_telemetry_target_metrics)
 
   tar_load(telemetry_test_stats)
   tar_load(telemetry_test_summary)
@@ -85,8 +103,6 @@ tryCatch({
   tar_load(table_telemetry_github_activity)
   tar_load(telemetry_codebase_metrics)
   tar_load(table_telemetry_codebase_metrics)
-  tar_load(table_telemetry_top_size)
-  tar_load(table_telemetry_top_time)
   tar_load(table_telemetry_ci_workflows)
 
   tar_load(telemetry_predictions_raw)
@@ -123,7 +139,8 @@ if (exists("telemetry_summary") && !is.null(telemetry_summary)) {
       as.character(telemetry_summary$stations_active),
       as.character(telemetry_summary$n_commits_30d),
       format(telemetry_summary$generated_at, "%Y-%m-%d %H:%M UTC"),
-      paste("2019-01-01 to", format(Sys.Date()))
+      paste(format(telemetry_summary$data_from, "%Y-%m-%d"), "to",
+            format(telemetry_summary$data_to, "%Y-%m-%d"))
     ),
     stringsAsFactors = FALSE
   )
@@ -231,54 +248,44 @@ Targets pipeline status, timing metrics, and execution history.
 ### Execution Status {#target-status}
 
 ```{r}
-if (exists("telemetry_pipeline_status") && !is.null(telemetry_pipeline_status$status_summary)) {
-  DT::datatable(telemetry_pipeline_status$status_summary,
-    caption = htmltools::tags$caption(
-      style = "caption-side: top; font-size: 0.9em; color: white;",
-      "Pipeline Execution Status \u2014 target counts by status (completed/skipped/errored) per plan. Source: targets::tar_meta()."
-    ),
-    extensions = "Buttons",
-    options = list(dom = "Bfrtip", buttons = c("csv", "excel", "print"),
-                   pageLength = 10, scrollX = TRUE),
-    rownames = FALSE, class = "display compact"
+if (!is.null(pipeline_metrics)) {
+  create_telemetry_dt(
+    pipeline_metrics$status,
+    caption = "Pipeline status: number of targets (steps of the pipeline) that are completed or have an error. Source: targets::tar_meta()."
   )
 } else {
-  not_available_msg("telemetry_pipeline_status")
+  not_available_msg("pipeline_metrics")
 }
 ```
 
 ### Performance {#timing-metrics}
 
 ```{r}
-if (exists("telemetry_pipeline_status") && !is.null(telemetry_pipeline_status$timing)) {
-  timing <- telemetry_pipeline_status$timing
+if (!is.null(pipeline_metrics)) {
+  timing <- pipeline_metrics$timing
   perf <- data.frame(
     Metric = c("Total runtime", "Average per target", "Slowest target", "Last run"),
     Value = c(
       paste(round(timing$total_runtime_sec, 1), "seconds"),
       paste(round(timing$avg_runtime_sec, 2), "seconds"),
       paste(round(timing$max_runtime_sec, 1), "seconds"),
-      format(timing$last_run, "%Y-%m-%d %H:%M")
+      format(timing$last_run, "%Y-%m-%d %H:%M UTC", tz = "UTC")
     ),
     stringsAsFactors = FALSE
   )
   knitr::kable(perf, align = c("l", "r"),
-    caption = "Pipeline Performance \u2014 total runtime (seconds), average per target, slowest target, and last run timestamp.")
+    caption = "Pipeline performance: time of the latest build of every target, added up over all targets (not the time of one run), the average and the slowest target, and when the last target was built.")
 } else {
-  not_available_msg("telemetry_pipeline_status")
+  not_available_msg("pipeline_metrics")
 }
 ```
 
 ### By Plan {#targets-by-plan}
 
-Target counts, size, and timing by pipeline plan (from `R/tar_plans/plan_*.R`).
+Number, size and time of the targets, grouped by the name of the target.
 
 ```{r}
-if (exists("table_telemetry_target_metrics")) {
-  table_telemetry_target_metrics
-} else {
-  not_available_msg("table_telemetry_target_metrics")
-}
+if (!is.null(pipeline_metrics)) pipeline_plan_table(pipeline_metrics) else not_available_msg("pipeline_metrics")
 ```
 
 ### Top by Size {#top-by-size}
@@ -286,23 +293,15 @@ if (exists("table_telemetry_target_metrics")) {
 Largest targets by stored object size in `_targets/` store.
 
 ```{r}
-if (exists("table_telemetry_top_size")) {
-  table_telemetry_top_size
-} else {
-  not_available_msg("table_telemetry_top_size")
-}
+if (!is.null(pipeline_metrics)) pipeline_top_table(pipeline_metrics, "bytes") else not_available_msg("pipeline_metrics")
 ```
 
 ### Top by Compute Time {#top-by-time}
 
-Slowest targets by execution time — candidates for optimization.
+Slowest targets by execution time.
 
 ```{r}
-if (exists("table_telemetry_top_time")) {
-  table_telemetry_top_time
-} else {
-  not_available_msg("table_telemetry_top_time")
-}
+if (!is.null(pipeline_metrics)) pipeline_top_table(pipeline_metrics, "seconds") else not_available_msg("pipeline_metrics")
 ```
 
 :::
@@ -359,10 +358,12 @@ Weekly commit counts across full project history.
 
 ```{r}
 #| fig-height: 4
-if (exists("plot_telemetry_commit_velocity") && !is.null(plot_telemetry_commit_velocity)) {
-  plot_telemetry_commit_velocity
-} else {
+if (!exists("plot_telemetry_commit_velocity")) {
   not_available_msg("plot_telemetry_commit_velocity")
+} else if (is.null(plot_telemetry_commit_velocity)) {
+  nothing_to_show_msg(no_commits_msg)
+} else {
+  plot_telemetry_commit_velocity
 }
 ```
 
@@ -378,20 +379,24 @@ if (exists("table_telemetry_commit_velocity")) {
 
 ```{r}
 #| fig-height: 4
-if (exists("plot_telemetry_commit_frequency") && !is.null(plot_telemetry_commit_frequency)) {
-  plot_telemetry_commit_frequency
-} else {
+if (!exists("plot_telemetry_commit_frequency")) {
   not_available_msg("plot_telemetry_commit_frequency")
+} else if (is.null(plot_telemetry_commit_frequency)) {
+  nothing_to_show_msg(no_commits_msg)
+} else {
+  plot_telemetry_commit_frequency
 }
 ```
 
 ### Commit History {#commit-history}
 
 ```{r}
-if (exists("table_telemetry_commits")) {
-  table_telemetry_commits
-} else {
+if (!exists("table_telemetry_commits")) {
   not_available_msg("table_telemetry_commits")
+} else if (nrow(telemetry_git_commits) == 0) {
+  nothing_to_show_msg(no_commits_msg)
+} else {
+  table_telemetry_commits
 }
 ```
 
@@ -456,10 +461,12 @@ Claude Code usage statistics for the irishbuoys project.
 ### Usage Summary {#usage-summary}
 
 ```{r}
-if (exists("table_telemetry_llm_summary") && !is.null(table_telemetry_llm_summary)) {
-  table_telemetry_llm_summary
-} else {
+if (!exists("table_telemetry_llm_summary")) {
   not_available_msg("table_telemetry_llm_summary")
+} else if (nrow(telemetry_llm_summary) == 0) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  table_telemetry_llm_summary
 }
 ```
 
@@ -471,10 +478,12 @@ Estimated daily costs based on Claude API pricing.
 
 ```{r}
 #| fig-height: 5
-if (exists("plot_telemetry_llm_cost_trend") && !is.null(plot_telemetry_llm_cost_trend)) {
-  plot_telemetry_llm_cost_trend
-} else {
+if (!exists("plot_telemetry_llm_cost_trend")) {
   not_available_msg("plot_telemetry_llm_cost_trend")
+} else if (is.null(plot_telemetry_llm_cost_trend)) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  plot_telemetry_llm_cost_trend
 }
 ```
 
@@ -484,10 +493,12 @@ Breakdown of input, output, and cache tokens. Cache tokens reduce costs.
 
 ```{r}
 #| fig-height: 5
-if (exists("plot_telemetry_llm_tokens") && !is.null(plot_telemetry_llm_tokens)) {
-  plot_telemetry_llm_tokens
-} else {
+if (!exists("plot_telemetry_llm_tokens")) {
   not_available_msg("plot_telemetry_llm_tokens")
+} else if (is.null(plot_telemetry_llm_tokens)) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  plot_telemetry_llm_tokens
 }
 ```
 
@@ -495,28 +506,34 @@ if (exists("plot_telemetry_llm_tokens") && !is.null(plot_telemetry_llm_tokens)) 
 
 ```{r}
 #| fig-height: 4
-if (exists("plot_telemetry_llm_by_model") && !is.null(plot_telemetry_llm_by_model)) {
-  plot_telemetry_llm_by_model
-} else {
+if (!exists("plot_telemetry_llm_by_model")) {
   not_available_msg("plot_telemetry_llm_by_model")
+} else if (is.null(plot_telemetry_llm_by_model)) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  plot_telemetry_llm_by_model
 }
 ```
 
 ```{r}
-if (exists("table_telemetry_llm_by_model") && !is.null(table_telemetry_llm_by_model)) {
-  table_telemetry_llm_by_model
-} else {
+if (!exists("table_telemetry_llm_by_model")) {
   not_available_msg("table_telemetry_llm_by_model")
+} else if (nrow(telemetry_llm_by_model) == 0) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  table_telemetry_llm_by_model
 }
 ```
 
 ### Daily Log {#daily-log}
 
 ```{r}
-if (exists("table_telemetry_llm_daily") && !is.null(table_telemetry_llm_daily)) {
-  table_telemetry_llm_daily
-} else {
+if (!exists("table_telemetry_llm_daily")) {
   not_available_msg("table_telemetry_llm_daily")
+} else if (nrow(telemetry_llm_daily) == 0) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  table_telemetry_llm_daily
 }
 ```
 
@@ -540,10 +557,12 @@ Brier score: 0 = perfect, 0.25 = uninformative baseline.
 ### Summary {#prediction-summary}
 
 ```{r}
-if (exists("table_telemetry_predictions_summary") && !is.null(table_telemetry_predictions_summary)) {
-  table_telemetry_predictions_summary
-} else {
+if (!exists("table_telemetry_predictions_summary")) {
   not_available_msg("table_telemetry_predictions_summary")
+} else if (nrow(telemetry_predictions_raw) == 0) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  table_telemetry_predictions_summary
 }
 ```
 
@@ -553,10 +572,12 @@ if (exists("table_telemetry_predictions_summary") && !is.null(table_telemetry_pr
 
 ```{r}
 #| fig-height: 5
-if (exists("plot_telemetry_predictions_calibration") && !is.null(plot_telemetry_predictions_calibration)) {
-  plot_telemetry_predictions_calibration
-} else {
+if (!exists("plot_telemetry_predictions_calibration")) {
   not_available_msg("plot_telemetry_predictions_calibration")
+} else if (is.null(plot_telemetry_predictions_calibration)) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  plot_telemetry_predictions_calibration
 }
 ```
 
@@ -564,10 +585,12 @@ if (exists("plot_telemetry_predictions_calibration") && !is.null(plot_telemetry_
 
 ```{r}
 #| fig-height: 4
-if (exists("plot_telemetry_predictions_rolling_brier") && !is.null(plot_telemetry_predictions_rolling_brier)) {
-  plot_telemetry_predictions_rolling_brier
-} else {
+if (!exists("plot_telemetry_predictions_rolling_brier")) {
   not_available_msg("plot_telemetry_predictions_rolling_brier")
+} else if (is.null(plot_telemetry_predictions_rolling_brier)) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  plot_telemetry_predictions_rolling_brier
 }
 ```
 
@@ -575,10 +598,12 @@ if (exists("plot_telemetry_predictions_rolling_brier") && !is.null(plot_telemetr
 
 ```{r}
 #| fig-height: 4
-if (exists("plot_telemetry_predictions_outcomes") && !is.null(plot_telemetry_predictions_outcomes)) {
-  plot_telemetry_predictions_outcomes
-} else {
+if (!exists("plot_telemetry_predictions_outcomes")) {
   not_available_msg("plot_telemetry_predictions_outcomes")
+} else if (is.null(plot_telemetry_predictions_outcomes)) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  plot_telemetry_predictions_outcomes
 }
 ```
 
@@ -586,30 +611,36 @@ if (exists("plot_telemetry_predictions_outcomes") && !is.null(plot_telemetry_pre
 
 ```{r}
 #| fig-height: 4
-if (exists("plot_telemetry_predictions_confidence_dist") && !is.null(plot_telemetry_predictions_confidence_dist)) {
-  plot_telemetry_predictions_confidence_dist
-} else {
+if (!exists("plot_telemetry_predictions_confidence_dist")) {
   not_available_msg("plot_telemetry_predictions_confidence_dist")
+} else if (is.null(plot_telemetry_predictions_confidence_dist)) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  plot_telemetry_predictions_confidence_dist
 }
 ```
 
 ### Full History {#prediction-history}
 
 ```{r}
-if (exists("table_telemetry_predictions_all") && !is.null(table_telemetry_predictions_all)) {
-  table_telemetry_predictions_all
-} else {
+if (!exists("table_telemetry_predictions_all")) {
   not_available_msg("table_telemetry_predictions_all")
+} else if (is.null(table_telemetry_predictions_all)) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  table_telemetry_predictions_all
 }
 ```
 
 ### Calibration by Bucket {#calibration-buckets}
 
 ```{r}
-if (exists("table_telemetry_predictions_calibration") && !is.null(table_telemetry_predictions_calibration)) {
-  table_telemetry_predictions_calibration
-} else {
+if (!exists("table_telemetry_predictions_calibration")) {
   not_available_msg("table_telemetry_predictions_calibration")
+} else if (is.null(table_telemetry_predictions_calibration)) {
+  nothing_to_show_msg(no_logs_msg)
+} else {
+  table_telemetry_predictions_calibration
 }
 ```
 

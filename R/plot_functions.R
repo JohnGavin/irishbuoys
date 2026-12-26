@@ -51,9 +51,9 @@ create_plot_rogue_all <- function(rogue_events, palette = ib_default_palette()) 
         "Time: ", format(time, "%Y-%m-%d %H:%M"), "<br>",
         "Rogue Ratio: ", round(rogue_ratio, 3), "<br>",
         "Hmax: ", round(hmax, 2), " m<br>",
-        "Hs: ", round(wave_height, 2), " m<br>",
-        "Wind: ", round(wind_speed, 1), " kn<br>",
-        "Gust: ", round(gust, 1), " kn"
+        "Hs: ", .hover_value(wave_height, 2, "m"), "<br>",
+        "Wind: ", .hover_value(wind_speed, 1, "kn"), "<br>",
+        "Gust: ", .hover_value(gust, 1, "kn")
       ),
       hoverinfo = "text"
     ) |>
@@ -153,9 +153,9 @@ create_plot_rogue_by_station <- function(rogue_events, date_caption = NULL,
           "Station: ", station_id, "<br>",
           "Time: ", format(time, "%Y-%m-%d %H:%M"), "<br>",
           "Hmax: ", round(hmax, 2), " m<br>",
-          "Hs: ", round(wave_height, 2), " m<br>",
+          "Hs: ", .hover_value(wave_height, 2, "m"), "<br>",
           "Ratio: ", round(rogue_ratio, 3), "<br>",
-          "Wind: ", round(wind_speed, 1), " kn"
+          "Wind: ", .hover_value(wind_speed, 1, "kn")
         ),
         hoverinfo = "text",
         showlegend = FALSE
@@ -283,11 +283,11 @@ create_plot_wind_beaufort <- function(rogue_conditions, date_caption = NULL,
       text = ~paste0(
         "Station: ", station_id, "<br>",
         "Time: ", format(time, "%Y-%m-%d %H:%M"), "<br>",
-        "Wind: ", round(wind_speed, 1), " kn<br>",
+        "Wind: ", .hover_value(wind_speed, 1, "kn"), "<br>",
         "Beaufort: ", beaufort, "<br>",
         "Rogue Ratio: ", round(rogue_ratio, 3), "<br>",
         "Hmax: ", round(hmax, 2), " m<br>",
-        "Hs: ", round(wave_height, 2), " m"
+        "Hs: ", .hover_value(wave_height, 2, "m")
       ),
       hoverinfo = "text"
     ) |>
@@ -1025,9 +1025,9 @@ create_plot_rogue_gusts_all <- function(rogue_gust_events, palette = ib_default_
     "Station: ", rogue_gust_events$station_id, "<br>",
     "Time: ", format(rogue_gust_events$time, "%Y-%m-%d %H:%M"), "<br>",
     "Gust Ratio: ", round(rogue_gust_events$gust_ratio, 3), "<br>",
-    "Gust: ", round(rogue_gust_events$gust, 1), " kn<br>",
-    "Wind: ", round(rogue_gust_events$wind_speed, 1), " kn<br>",
-    "Wave Hs: ", round(rogue_gust_events$wave_height, 2), " m"
+    "Gust: ", .hover_value(rogue_gust_events$gust, 1, "kn"), "<br>",
+    "Wind: ", .hover_value(rogue_gust_events$wind_speed, 1, "kn"), "<br>",
+    "Wave Hs: ", .hover_value(rogue_gust_events$wave_height, 2, "m")
   )
   top_idx <- vapply(stations, function(s) {
     idx <- which(rogue_gust_events$station_id == s)
@@ -1141,8 +1141,8 @@ create_plot_rogue_gusts_by_station <- function(rogue_gust_events, date_caption =
           "Station: ", station_id, "<br>",
           "Time: ", format(time, "%Y-%m-%d %H:%M"), "<br>",
           "Gust Ratio: ", round(gust_ratio, 3), "<br>",
-          "Gust: ", round(gust, 1), " kn<br>",
-          "Wind: ", round(wind_speed, 1), " kn"
+          "Gust: ", .hover_value(gust, 1, "kn"), "<br>",
+          "Wind: ", .hover_value(wind_speed, 1, "kn")
         ),
         hoverinfo = "text",
         showlegend = FALSE

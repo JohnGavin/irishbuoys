@@ -516,7 +516,7 @@ wave_record_link <- function(from = c("page", "analysis", "api")) {
   switch(from,
     analysis = paste0("[Two types of wave record](#", .wave_record_anchor, ")"),
     page = paste0("[Two types of wave record](", target, ")"),
-    api = paste0("https://johngavin.github.io/irishbuoys/vignettes/", target)
+    api = paste0("https://johngavin.github.io/irishbuoys/articles/", target)
   )
 }
 
