@@ -139,18 +139,44 @@ test_that("a buoy without any reading is on the map, and says so", {
   expect_match(explorer_html(d), "data-station=\"M6\"", fixed = TRUE)
 })
 
-test_that("a reading that is not on the hour is dropped with a warning, wherever it is", {
+test_that("a buoy that reports off the full hour keeps its readings, its gaps and its times", {
+  go <- function(x) wave_explorer_data(x, explorer_periods(), get_station_reference())
+  fix <- explorer_fixture_late()
+  expect_no_warning(d <- go(fix))
+  s <- d$series
+  # M4 has the values and the gaps of M3, hour by hour: nothing lost, nothing added
+  for (v in c("hs", "hmax", "wind", "gust")) expect_equal(s$stations$M4[[v]], s$stations$M3[[v]], info = v)
+  expect_true(all(is.na(s$stations$M4$hs[s$n - 30:26])))
+  # its true times are kept, for the hours that have one
+  last <- function(id) d$stations$last[d$stations$id == id]
+  expect_equal(last("M4"), last("M3") + 25 * 60)
+  expect_equal(unique(unlist(s$stations$M4$late)), 25 * 60)
+  expect_equal(range(as.integer(names(s$stations$M4$late))), c(s$n - 5 * 24, s$n - 1))
+  expect_length(s$stations$M3$late, 0L)
+  # an hour whose reading is missing altogether stays a gap
+  gone <- which(fix$station_id == "M4")[nrow(fix[fix$station_id == "M4", ]) - 3]
+  expect_equal(which(is.na(go(fix[-gone, ])$series$stations$M4$wind)), s$n - 3)
+})
+
+test_that("a second reading in an hour is dropped with a warning, wherever it is", {
   fix <- explorer_fixture()
   go <- function(x) wave_explorer_data(x, explorer_periods(), get_station_reference())
   # an extra reading in the middle, and one that would be the newest of all
   extra <- fix[c(5, nrow(fix)), ]
   extra$time <- extra$time + 60
   extra$wave_height <- 9
-  expect_warning(got <- go(rbind(fix, extra)), "2 readings .*not on the hour")
+  expect_warning(got <- go(rbind(fix, extra)), "2 readings .*same hour")
   expect_equal(got, go(fix))
   expect_no_warning(go(fix))
+  # a row without any value does not push out the reading of its hour
+  empty <- fix[nrow(fix), ]
+  late <- fix
+  late$time[nrow(fix)] <- late$time[nrow(fix)] + 60
+  empty[c("wave_height", "hmax", "wind_speed", "gust")] <- NA
+  expect_warning(got <- go(rbind(late, empty)), "1 reading ")
+  expect_equal(got, go(late))
   # nothing left is still an error
-  fix$time <- fix$time + 60
+  fix$time <- as.POSIXct(NA)
   expect_error(suppressWarnings(go(fix)), "No readings")
 })
 

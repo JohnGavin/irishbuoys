@@ -30,6 +30,17 @@ explorer_fixture <- function(days = 40) {
   rbind(m2, m3)
 }
 
+# The same with M4, a copy of M3 that has reported `late` seconds after the full
+# hour in its last five days. M2 is silent; M3 and M4 are not.
+explorer_fixture_late <- function(late = 25 * 60) {
+  fix <- explorer_fixture()
+  m4 <- fix[fix$station_id == "M3", ]
+  m4$station_id <- "M4"
+  recent <- m4$time > max(m4$time) - 5 * 86400
+  m4$time[recent] <- m4$time[recent] + late
+  rbind(fix, m4)
+}
+
 explorer_periods <- function() {
   data.frame(
     station_id = c("M2", "M3", "M3"),
@@ -72,9 +83,9 @@ explorer_engine <- function(html) {
 }
 
 # Runs the page's own scripts on a stand-in for the browser's document, with or
-# without the chart library, then picks another buoy and other dates. Returns
-# the text and labels the reader would get.
-run_explorer_app <- function(html, library = TRUE) {
+# without the chart library, then picks another buoy (`then`) and other dates.
+# Returns the text and labels the reader would get.
+run_explorer_app <- function(html, library = TRUE, then = "M2") {
   js <- explorer_engine(html)
   js$assign("IDS", unique(regmatches(html, gregexpr("(?<= id=\")wx-[a-z0-9-]+", html, perl = TRUE))[[1]]))
   js$assign("LIBRARY", library)
@@ -82,7 +93,10 @@ run_explorer_app <- function(html, library = TRUE) {
   js$eval(explorer_script(html, "wx-app"))
   read <- function(what) as.list(js$get(paste0("fake.", what, "()")))
   out <- list(text = read("texts"), label = read("labels"), charts_made = js$get("fake.chartsMade"))
-  js$eval("fake.pick('M2'); fake.press('days');")
-  out$after <- list(about = js$get("fake.texts()['wx-about']"), window = js$get("fake.texts()['wx-window']"))
+  js$eval(sprintf("fake.pick('%s'); fake.press('days');", then))
+  out$after <- list(
+    about = js$get("fake.texts()['wx-about']"), window = js$get("fake.texts()['wx-window']"),
+    summary = js$get("fake.texts()['wx-summary']")
+  )
   out
 }

@@ -128,6 +128,8 @@
 
   var first, last; // times of the series, in milliseconds
   function index(ms) { return Math.round((ms - first) / HOUR); }
+  // The time of reading i, which can be some minutes after the full hour.
+  function taken(i) { return first + i * HOUR + 1000 * (D.series.stations[station].late[i] || 0); }
   function info(id) { return D.stations.filter(function (s) { return s.id === id; })[0]; }
 
   var MEASURES = {
@@ -191,7 +193,7 @@
     function hover(event, ms, points) {
       var i = index(ms), s = D.series.stations[station];
       tip.textContent = "";
-      make("div", {}, tip, when(first + i * HOUR));
+      make("div", {}, tip, when(taken(i)));
       keys.forEach(function (k) {
         var line = make("div", {}, tip);
         make("strong", {}, line, reading(k, s[k][i]) + " ");
@@ -263,8 +265,8 @@
     Object.keys(MEASURES).forEach(function (k) {
       var x = sums[k] = M.summary(s[k], from, to), row = make("tr", {}, body);
       make("th", { scope: "row" }, row, MEASURES[k].name);
-      make("td", {}, row, x.read ? reading(k, x.latest) + ", " + when(first + x.latestAt * HOUR) : "none");
-      make("td", {}, row, x.read ? reading(k, x.highest) + ", " + when(first + x.highestAt * HOUR) : "none");
+      make("td", {}, row, x.read ? reading(k, x.latest) + ", " + when(taken(x.latestAt)) : "none");
+      make("td", {}, row, x.read ? reading(k, x.highest) + ", " + when(taken(x.highestAt)) : "none");
       make("td", {}, row, M.count(x.read) + " of " + M.count(x.hours) + " (" + Math.floor(100 * x.read / x.hours) + "%)");
     });
     Object.keys(charts).forEach(function (id) {

@@ -66,6 +66,8 @@ var WaveModel = (function () {
 
   function describe(sea, m) {
     var likely = mostLikely(sea.hs, sea.tz, sea.dur, m);
+    // the chance belongs to the height as shown, or it contradicts the next sentence
+    var shown = Number(likely.toFixed(1));
     var limit = m.rogue_ratio * sea.hs;
     var rogue = pHigher(limit, sea.hs, sea.tz, sea.dur, m);
     var picked = pHigher(sea.h, sea.hs, sea.tz, sea.dur, m);
@@ -76,7 +78,7 @@ var WaveModel = (function () {
     return "In this sea about " + count(sea.dur / sea.tz) + " waves pass in " + duration(sea.dur) +
       ". The highest of them is most likely about " + likely.toFixed(1) + " m, " +
       (likely / sea.hs).toFixed(1) + " times Hs. That is not a ceiling: the chance of a higher one is " +
-      chance(pHigher(likely, sea.hs, sea.tz, sea.dur, m)) + ". The chance that at least one wave is higher than " +
+      chance(pHigher(shown, sea.hs, sea.tz, sea.dur, m)) + ". The chance that at least one wave is higher than " +
       sea.h.toFixed(1) + " m is " + odds(picked) + ". The chance of a rogue wave, one higher than " +
       limit.toFixed(1) + " m (" + m.rogue_ratio + " times Hs), is " + odds(rogue) + ".";
   }

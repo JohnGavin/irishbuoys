@@ -75,7 +75,7 @@ test_that("the sentence says what the sliders say", {
   txt <- js$get("WaveModel.describe({hs: 5, tz: 7, dur: 3600, h: 8}, D.model)")
   p8 <- p_hmax_exceedance(8, 5, 7, 3600)
   p10 <- p_hmax_exceedance(5 * rogue_wave_rule()$ratio, 5, 7, 3600)
-  above <- p_hmax_exceedance(most_likely_hmax(5, 7, 3600), 5, 7, 3600)
+  above <- p_hmax_exceedance(round(most_likely_hmax(5, 7, 3600), 1), 5, 7, 3600)
   expect_match(txt, paste0(
     "That is not a ceiling: the chance of a higher one is ", js$call("WaveModel.chance", above), "."
   ), fixed = TRUE)
@@ -87,6 +87,30 @@ test_that("the sentence says what the sliders say", {
   expect_equal(js$call("WaveModel.duration", 1050), "17.5 minutes")
   expect_equal(js$call("WaveModel.duration", 5400), "1 hour 30 minutes")
   expect_equal(js$call("WaveModel.duration", 10800), "3 hours")
+})
+
+test_that("the two chances in the sentence agree when the asked height is the most likely one", {
+  js <- explorer_engine(html)
+  d <- jsonlite::fromJSON(explorer_script(html, "wx-data"))
+  every <- function(s, more) unique(c(seq(s$min, s$max, s$step), more))
+  # every setting of the sliders, and those of the real record's higher seas
+  g <- expand.grid(
+    hs = every(d$sliders$hs, c(10, 16, 20)), tz = every(d$sliders$tz, c(2, 14, 16)), dur = d$durations_s
+  )
+  g$h <- as.numeric(sprintf("%.1f", most_likely_hmax(g$hs, g$tz, g$dur)))
+  js$assign("G", g)
+  txt <- js$get("G.map(function (r) { return WaveModel.describe(r, D.model); })")
+  part <- function(pattern) {
+    found <- regmatches(txt, regexec(pattern, txt))
+    expect_true(all(lengths(found) == 2L))
+    vapply(found, function(x) x[2], "")
+  }
+  shown <- part("most likely about ([0-9.]+) m")
+  expect_equal(part("at least one wave is higher than ([0-9.]+) m"), shown)
+  first <- part("chance of a higher one is ([^(]*?%)")
+  second <- part("at least one wave is higher than [0-9.]+ m is ([^(]*?%)")
+  expect_gt(length(unique(first)), 5) # the chances differ from sea to sea
+  expect_equal(sum(first != second), 0L)
 })
 
 test_that("a sea the buoys never recorded is called that", {
@@ -139,6 +163,19 @@ test_that("without the chart library the rest works, and a message stands where 
   expect_false(identical(without$after$window, without$text[["wx-window"]]))
   expect_no_match(without$text[["wx-window"]], "strip under the wind chart", fixed = TRUE)
   expect_match(with$text[["wx-window"]], "strip under the wind chart", fixed = TRUE)
+})
+
+test_that("a buoy that reports off the full hour is not called silent, and a silent one is", {
+  data <- wave_explorer_data(explorer_fixture_late(), explorer_periods(), get_station_reference())
+  page <- explorer_html(data)
+  late <- run_explorer_app(page, then = "M4")$after
+  expect_match(late$about, "Last reading: 30 June 2024, 12:25 UTC", fixed = TRUE)
+  expect_no_match(late$about, "silent", fixed = TRUE)
+  # the table gives the true time, and counts the hours of the gap as missing
+  expect_match(late$summary, "30 June 2024, 12:25 UTC", fixed = TRUE)
+  expect_match(late$summary, "164 of 169", fixed = TRUE)
+  silent <- run_explorer_app(page, then = "M2")$after
+  expect_match(silent$about, "This buoy is silent. Its last reading was on 20 June 2024, 12:00 UTC", fixed = TRUE)
 })
 
 # ---- markup ------------------------------------------------------------------

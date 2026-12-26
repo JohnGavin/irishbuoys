@@ -160,7 +160,7 @@ compare_hmax_with_model <- function(data, periods = read_wave_record_periods(),
 wave_explorer_data <- function(data, periods, stations,
                                ratios = record_type_ratios(data, periods),
                                settings = .wave_explorer_settings) {
-  data <- .on_the_hour(data)
+  data <- .one_per_hour(data)
   if (nrow(data) == 0L) {
     cli::cli_abort(c("x" = "No readings to show on the page."))
   }
@@ -188,13 +188,24 @@ wave_explorer_data <- function(data, periods, stations,
   )
 }
 
-# The series has one slot per hour. A reading at another minute is dropped, and
-# said so: one odd time stamp must not stop the whole pipeline.
-.on_the_hour <- function(data) {
-  keep <- (as.numeric(data$time) %% 3600 == 0) %in% TRUE
+.hour_start <- function(time) floor(as.numeric(time) / 3600) * 3600
+
+.any_reading <- function(data) {
+  !is.na(data$wave_height) | !is.na(data$hmax) | !is.na(data$wind_speed) | !is.na(data$gust)
+}
+
+# The series has one slot per hour, for a reading at any minute of it. Of several
+# rows in an hour the first one with a value is kept, and the loss is said: one
+# odd time stamp must not stop the whole pipeline. Rows with the same time are
+# all kept, and are an error in .explorer_series().
+.one_per_hour <- function(data) {
+  slot <- paste(data$station_id, .hour_start(data$time))
+  by_choice <- order(!.any_reading(data), data$time)
+  first <- by_choice[!duplicated(slot[by_choice])]
+  keep <- (data$time == data$time[first][match(slot, slot[first])]) %in% TRUE
   if (!all(keep)) {
     cli::cli_warn(c(
-      "!" = "{sum(!keep)} reading{?s} {?is/are} not on the hour and left out of the page \"Explore the Waves\".",
+      "!" = "{sum(!keep)} reading{?s} {?has/have} no time or another reading in the same hour, and {?is/are} left out of the page \"Explore the Waves\".",
       "i" = "Station{?s}: {unique(data$station_id[!keep])}."
     ))
   }
@@ -254,8 +265,7 @@ wave_explorer_data <- function(data, periods, stations,
 
 # One row per buoy of the reference table, with or without readings.
 .explorer_stations <- function(data, stations, days) {
-  any_value <- !is.na(data$wave_height) | !is.na(data$hmax) |
-    !is.na(data$wind_speed) | !is.na(data$gust)
+  any_value <- .any_reading(data)
   shown <- data$time >= .window_start(data, days)
   raw_hmax <- .raw_reading(data, "hmax")
   raw_hs <- .raw_reading(data, "wave_height")
@@ -272,14 +282,17 @@ wave_explorer_data <- function(data, periods, stations,
   )
 }
 
-# Hourly values on one common grid; an hour without a reading is NA. Every time
-# is on the hour (.on_the_hour()).
+# Hourly values on one common grid; an hour without a reading is NA. `late` holds
+# the seconds after the full hour of the readings that have any, named by the
+# position in the grid counted from 0, so that the page can give their true time.
 .explorer_series <- function(data, ids, days) {
-  end <- as.numeric(max(data$time))
+  end <- .hour_start(max(data$time))
   data <- data[data$time >= .window_start(data, days), , drop = FALSE]
-  start <- min(as.numeric(data$time))
+  hour <- .hour_start(data$time)
+  start <- min(hour)
   n <- as.integer((end - start) / 3600) + 1L
-  slot <- (as.numeric(data$time) - start) / 3600 + 1
+  slot <- (hour - start) / 3600 + 1
+  late <- as.numeric(data$time) - hour
   one_station <- function(id) {
     mine <- which(data$station_id == id)
     if (anyDuplicated(slot[mine])) {
@@ -290,9 +303,11 @@ wave_explorer_data <- function(data, periods, stations,
       out[slot[mine]] <- round(data[[column]][mine], digits)
       out
     }
+    off <- mine[late[mine] > 0]
     list(
       hs = on_grid("wave_height", 2), hmax = on_grid("hmax", 2),
-      wind = on_grid("wind_speed", 1), gust = on_grid("gust", 1)
+      wind = on_grid("wind_speed", 1), gust = on_grid("gust", 1),
+      late = stats::setNames(as.list(late[off]), slot[off] - 1)
     )
   }
   list(start = start, n = n, stations = stats::setNames(lapply(ids, one_station), ids))
