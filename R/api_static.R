@@ -2,7 +2,8 @@
 #'
 #' @description
 #' Functions for generating static JSON API files served via GitHub Pages.
-#' These are written to `docs/api/v1/` and updated 6-hourly by CI.
+#' These are written to `docs/api/v1/` and updated on the schedule of
+#' `.github/workflows/data-update.yml`.
 #'
 #' @family api
 #' @name api_static
@@ -226,8 +227,10 @@ generate_api_latest <- function(
 #' update frequency, license, and citation.
 #'
 #' @param update_frequency Character, human-readable update schedule.
-#'   If NULL (default), uses "Every 6 hours (0:00, 6:00, 12:00, 18:00 UTC)".
-#'   Typically supplied dynamically from the `api_update_schedule` target.
+#'   If NULL (default), it is worded from the cron line of
+#'   `.github/workflows/data-update.yml`, or is "On a schedule" when that file is
+#'   not there (an installed package). The pipeline passes the
+#'   `api_update_schedule` target, which is worded the same way.
 #'
 #' @return A list with `_meta` and `data` fields suitable for
 #'   `jsonlite::toJSON()`.
@@ -241,7 +244,7 @@ generate_api_latest <- function(
 #' }
 generate_api_sources <- function(update_frequency = NULL) {
   if (is.null(update_frequency)) {
-    update_frequency <- "Every 6 hours (0:00, 6:00, 12:00, 18:00 UTC)"
+    update_frequency <- buoy_update_text()
   }
   .api_wrap(
     data = list(
@@ -493,6 +496,28 @@ generate_api_decomposition <- function(decomp_per_station) {
     endpoint = "decomposition",
     description = "STL decomposition (seasonal, trend, remainder) per station"
   )
+}
+
+#' Return Levels by Station, Variable and Interval Method
+#'
+#' @param ci The `ci_comparison_per_station` table: `station`, `variable`,
+#'   `method`, `return_period` and `return_level`.
+#' @return Nested list, station > variable > method > period (`"1yr"`), or `NULL`
+#'   when there is no comparison.
+#' @noRd
+api_return_level_methods <- function(ci) {
+  if (is.null(ci) || nrow(ci) == 0L) {
+    return(NULL)
+  }
+  ci <- ci[!is.na(ci$return_level), ]
+  by <- function(d, column, f) lapply(split(d, factor(d[[column]], unique(d[[column]]))), f)
+  by(ci, "station", function(st) {
+    by(st, "variable", function(v) {
+      by(v, "method", function(m) {
+        as.list(stats::setNames(round(m$return_level, 2), paste0(m$return_period, "yr")))
+      })
+    })
+  })
 }
 
 #' Generate Spatial Correlations Endpoint

@@ -8,8 +8,10 @@ generate_api_sources(update_frequency = NULL)
 }
 \arguments{
 \item{update_frequency}{Character, human-readable update schedule.
-If NULL (default), uses "Every 6 hours (0:00, 6:00, 12:00, 18:00 UTC)".
-Typically supplied dynamically from the \code{api_update_schedule} target.}
+If NULL (default), it is worded from the cron line of
+\code{.github/workflows/data-update.yml}, or is "On a schedule" when that file is
+not there (an installed package). The pipeline passes the
+\code{api_update_schedule} target, which is worded the same way.}
 }
 \value{
 A list with \verb{_meta} and \code{data} fields suitable for

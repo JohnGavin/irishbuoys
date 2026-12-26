@@ -1,4 +1,4 @@
-name: Data Update (daily)
+name: Data Update
 
 # Incremental pipeline using actions/cache for _targets/ store
 #
@@ -98,7 +98,7 @@ jobs:
         run: bash scripts/erddap_probe.sh
 
   # ── Main Pipeline Job ────────────────────────────────────
-  # Runs on: 6-hourly schedule, storm-alert dispatch, or manual trigger.
+  # Runs on: the schedule above, storm-alert dispatch, or manual trigger.
   # Skipped (not failed) when probe-erddap reports an upstream outage.
   update-data:
     needs: [probe-erddap, mode]
@@ -358,7 +358,7 @@ jobs:
             <h1>irishbuoys — Irish Weather Buoy Network</h1>
             <p class="lead">
               Real-time and historical data from Ireland's network of offshore weather buoys,
-              updated daily from ERDDAP.
+              updated regularly from ERDDAP.
             </p>
             <ul>
           LANDING_EOF
@@ -394,7 +394,7 @@ jobs:
           cat >> docs/index.html <<'FOOTER_EOF'
             </ul>
             <footer>
-              Built daily by <a href="https://github.com/JohnGavin/irishbuoys">irishbuoys</a>
+              Built by <a href="https://github.com/JohnGavin/irishbuoys">irishbuoys</a>
               &mdash; data from the Irish National Buoy Network via ERDDAP.
             </footer>
           </body>

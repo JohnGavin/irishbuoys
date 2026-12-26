@@ -2,7 +2,7 @@
 #'
 #' @description
 #' Generates static JSON files for the GitHub Pages API at `docs/api/v1/`.
-#' Updated 6-hourly by CI (data-update.yml).
+#' Updated by CI on the schedule in data-update.yml.
 #'
 #' Base URL: https://johngavin.github.io/irishbuoys/api/v1/
 #'
@@ -127,36 +127,13 @@ plan_api <- list(
         })
       })
 
-      # Build ci_methods from ci_comparison if available
-      ci_methods <- tryCatch({
-        ci_comp <- ci_comparison_per_station
-        if (is.null(ci_comp) || nrow(ci_comp) == 0) return(NULL)
-        ci_comp <- ci_comp[!is.na(ci_comp$return_level), ]
-        ci_stations <- unique(ci_comp$station)
-        lapply(stats::setNames(ci_stations, ci_stations), function(st) {
-          st_data <- ci_comp[ci_comp$station == st, ]
-          ci_vars <- unique(st_data$variable)
-          lapply(stats::setNames(ci_vars, ci_vars), function(v) {
-            v_data <- st_data[st_data$variable == v, ]
-            methods <- unique(v_data$method)
-            lapply(stats::setNames(methods, methods), function(m) {
-              m_data <- v_data[v_data$method == m, ]
-              as.list(stats::setNames(
-                round(m_data$return_level, 2),
-                paste0(m_data$return_period, "yr")
-              ))
-            })
-          })
-        })
-      }, error = function(e) NULL)
-
       .api_wrap(
         list(
           method = "GPD",
           threshold = "95th percentile",
           return_periods = c(1, 5, 10),
           by_station = by_station,
-          ci_methods = ci_methods
+          ci_methods = api_return_level_methods(ci_comparison_per_station)
         ),
         "return-levels",
         "GPD return levels per station for 1, 5, 10-year periods"
@@ -262,26 +239,11 @@ plan_api <- list(
     format = "file"
   ),
 
-  # Dynamic update schedule parsed from CI workflow YAML
+  # Update schedule in words, from the cron line of the workflow
   targets::tar_target(
     api_update_schedule,
     {
-      force(src_ci_workflow) # file dependency
-      # yaml::read_yaml() converts YAML `on:` key to TRUE (boolean),
-      # so use yml[["TRUE"]] instead of yml$on
-      yml <- yaml::read_yaml(".github/workflows/data-update.yml")
-      sched <- yml[["TRUE"]]$schedule[[1]]$cron # e.g. "0 0,6,12,18 * * *"
-      if (is.null(sched)) {
-        # Fallback: grep the cron expression directly from the file
-        lines <- readLines(".github/workflows/data-update.yml")
-        cron_line <- grep("^\\s*- cron:", lines, value = TRUE)[1]
-        sched <- gsub(".*cron:\\s*['\"]?([^'\"]+)['\"]?\\s*$", "\\1", cron_line)
-      }
-      hours <- strsplit(strsplit(trimws(sched), " ")[[1]][2], ",")[[1]]
-      paste0(
-        "Every ", 24 / length(hours), " hours (",
-        paste(paste0(hours, ":00"), collapse = ", "), " UTC)"
-      )
+      buoy_update_text(buoy_update_cron(src_ci_workflow))
     }
   ),
 
