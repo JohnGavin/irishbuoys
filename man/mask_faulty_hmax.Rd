@@ -2,25 +2,37 @@
 % Please edit documentation in R/wave_faults.R
 \name{mask_faulty_hmax}
 \alias{mask_faulty_hmax}
-\title{Leave Suspect Hmax Out of Hmax-Based Figures}
+\alias{mask_wave_faults}
+\title{Leave Suspect Wave Readings Out}
 \usage{
 mask_faulty_hmax(data)
+
+mask_wave_faults(data)
 }
 \arguments{
 \item{data}{Data frame with \code{time} (POSIXct), \code{station_id}, \code{wave_height}
-(Hs, m) and \code{hmax} (m). \code{wave_period} (s) is used when present, for the
-stuck-value test. Rows may be in any order.}
+(Hs, m) and \code{hmax} (m). For the stuck-record test, \code{wave_period} (s) is
+needed (without it the test is skipped), and \code{tp}, \code{mean_wave_direction},
+\code{thtp} and \code{sprtp} are used when present. Pass them: without them only a
+run of 24 or more rows can be called stuck. Rows may be in any order.}
 }
 \value{
-\code{data} with \code{wave_fault}, \code{wave_fault_reason} and \code{hmax_raw}
-added and \code{hmax} set to \code{NA} where \code{wave_fault} is \code{TRUE}.
+\code{data} with the columns of \code{\link[=flag_wave_faults]{flag_wave_faults()}} and \code{hmax_raw} (and,
+from \code{mask_wave_faults()}, \code{wave_height_raw}) added.
 }
 \description{
-Flags sensor-fault episodes with \code{\link[=flag_wave_faults]{flag_wave_faults()}} and sets \code{hmax} to
-\code{NA} in the flagged rows, so every rogue-wave count, highest-\code{Hmax} record,
-return level and anomaly list built from the result leaves them out. \code{Hs}
-and every other column are untouched, and no row is removed. The original
-value is kept in \code{hmax_raw} so that nothing is lost.
+\code{mask_faulty_hmax()} flags the data with \code{\link[=flag_wave_faults]{flag_wave_faults()}} and sets
+\code{hmax} to \code{NA} in the rows of a sensor-fault episode and where \code{hmax} is 0
+in calm sea (\code{"hmax_floor"}), so every rogue-wave count, highest-\code{Hmax}
+record, return level and anomaly list built from the result leaves them out.
+
+\code{mask_wave_faults()} does that and also sets \code{wave_height} to \code{NA} in the
+rows of a stuck record (\code{wave_stuck}), where \code{Hs} is an old value sent
+again. \code{Hs} in every other row stays. The pipeline uses this one for all
+published results.
+
+No row is removed and no other column is changed. The original values are
+kept in \code{hmax_raw} and \code{wave_height_raw}.
 }
 \examples{
 d <- data.frame(
@@ -28,10 +40,12 @@ d <- data.frame(
   station_id = "M2", wave_height = c(2.7, 2.2), hmax = c(21.7, 3.9)
 )
 mask_faulty_hmax(d)
+mask_wave_faults(d)
 }
 \seealso{
 Other rogue-waves: 
 \code{\link{flag_wave_faults}()},
+\code{\link{rogue_wave_rule}()},
 \code{\link{summarise_wave_faults}()},
 \code{\link{test_rogue_propagation}()}
 }

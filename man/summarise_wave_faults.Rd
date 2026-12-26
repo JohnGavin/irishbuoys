@@ -2,20 +2,33 @@
 % Please edit documentation in R/wave_faults.R
 \name{summarise_wave_faults}
 \alias{summarise_wave_faults}
-\title{Count Flagged Rows per Station}
+\title{Count Flagged Rows and Left-Out Readings per Station}
 \usage{
 summarise_wave_faults(flagged)
 }
 \arguments{
-\item{flagged}{Output of \code{\link[=flag_wave_faults]{flag_wave_faults()}} or \code{\link[=mask_faulty_hmax]{mask_faulty_hmax()}}.}
+\item{flagged}{Output of \code{\link[=flag_wave_faults]{flag_wave_faults()}}, \code{\link[=mask_faulty_hmax]{mask_faulty_hmax()}} or
+\code{\link[=mask_wave_faults]{mask_wave_faults()}}.}
 }
 \value{
-Data frame with \code{station_id}, \code{n_rows}, \code{n_fault} (rows in an
-episode), \code{n_episode_only} (rows flagged only for lying between or next to
-symptom rows) and \code{share_fault}.
+Data frame with one row per station:
+\describe{
+\item{\code{n_rows}}{Rows.}
+\item{\code{n_fault}, \code{share_fault}}{Rows in an episode, with or without a
+wave reading, and their share.}
+\item{\code{n_episode_only}}{Rows flagged only for lying between or next to
+symptom rows.}
+\item{\code{n_hmax_left_out}}{\code{Hmax} readings in an episode. This is the
+published count: an hour without an \code{Hmax} has nothing to leave out.}
+\item{\code{n_rogue_left_out}}{Those among them that meet the rogue-wave rule
+(\code{\link[=rogue_wave_rule]{rogue_wave_rule()}}).}
+\item{\code{n_hs_left_out}}{\code{Hs} readings in a stuck record.}
+\item{\code{n_hmax_floor}}{\code{Hmax} readings of 0 in calm sea: treated as
+missing, not faults.}
+}
 }
 \description{
-Count Flagged Rows per Station
+Count Flagged Rows and Left-Out Readings per Station
 }
 \examples{
 d <- data.frame(
@@ -28,6 +41,7 @@ summarise_wave_faults(flag_wave_faults(d))
 Other rogue-waves: 
 \code{\link{flag_wave_faults}()},
 \code{\link{mask_faulty_hmax}()},
+\code{\link{rogue_wave_rule}()},
 \code{\link{test_rogue_propagation}()}
 }
 \concept{rogue-waves}
