@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-26 (explore the waves)
+
+### Completed
+- New page `vignettes/explore_waves.qmd`, "Explore the Waves", linked first on the landing page, in the Dashboards menu and in the README, and rendered and copied by `data-update.yml` like the other pages. About 2 MB with its libraries; it works from a file, by keyboard and at phone width.
+- Part 1, a calculator: the most likely highest wave of a steady sea, the chance of a wave above a chosen height, and the chance of a rogue wave. It runs in the browser (`inst/explorer/model.js`) with the parameters of `p_hmax_exceedance()`, passed on from R. A test runs the page's own script in the V8 engine against that function, slider ends included. New export `most_likely_hmax()`.
+- Part 2, a map and the last year of hourly waves and wind at one buoy, with a range slider that starts at the last 3 months. Hours without a reading are gaps, never joined by a line. Suspected sensor faults are left out and counted. The charts use dygraphs, which the site already had.
+- Part 3, the calculator against the buoys: new export `compare_hmax_with_model()` counts how often the measured highest wave falls in the range that should hold 80% of them. With data to 26 December 2026 it does in 76% of the hours of either type of record, but the older type is lower than the range in 19% and higher in 5%, and the newer type lower in 1% and higher in 23% (10% each expected).
+- `maps` (coastline), `V8` and `xml2` (tests) are in Suggests. All three are already in the Nix shell through other packages; `default.nix` is unchanged.
+
+### Known Limitations
+- The comparison cannot say whether the model, the instrument or the assumed record length of 17.5 minutes is off.
+- The theme's font comes from Google Fonts, as on the other pages; without a network the page falls back to a system font.
+
 ## 2026-12-26 (published numbers)
 
 Figures are for the committed data (January 2019 to June 2026) unless a date is given.

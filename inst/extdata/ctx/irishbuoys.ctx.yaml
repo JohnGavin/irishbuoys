@@ -882,6 +882,28 @@ arguments:
 returns: Character string with formatted report
 ---
 kind: function
+name: most_likely_hmax
+exported: true
+signature: most_likely_hmax(hs, tz, duration_s = 3600,alpha = formals(p_hmax_exceedance)$alpha,beta = formals(p_hmax_exceedance)$beta)
+arguments:
+  alpha, beta: Parameters of the distribution; by default those of \link[=p_hmax_exceedance]{p_hmax_exceedance()}.
+  duration_s: Time spent in that sea, in seconds.
+  hs: Significant wave height (m).
+  tz: Mean wave period (s).
+returns: Numeric vector of heights (m).
+---
+kind: function
+name: compare_hmax_with_model
+exported: true
+signature: compare_hmax_with_model(data, periods = read_wave_record_periods(),coverage = 0.8, min_readings = 100L)
+arguments:
+  coverage: Share that the middle range should hold.
+  data: Data frame with station_id, time, wave_height, hmax and wave_period; suspect readings masked (\link[=mask_wave_faults]{mask_wave_faults()}) or marked in wave_fault.
+  min_readings: With fewer readings the shares are NA.
+  periods: Table from \link[=read_wave_record_periods]{read_wave_record_periods()}.
+returns: 'Data frame, one row per station and type, then one per type for all stations (station_id "All"): station_id, record_type, n, below_pct, within_pct, above_pct.'
+---
+kind: function
 name: knots_to_beaufort
 exported: true
 signature: knots_to_beaufort(wind_speed_kn)
