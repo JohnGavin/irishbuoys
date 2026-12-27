@@ -135,3 +135,69 @@ test_that("Hugging Face is judged by the Parquet file's own last commit, not the
   expect_equal(r$status, 1L)
   expect_equal(call_label(r$calls, "raise"), "stale-hf")
 })
+
+# ---- the published dashboard (website-freshness-check.yml) ----
+
+test_that("the dashboard is judged by the last day of the period it states, within 96 hours", {
+  # the clock is 2026-12-25 12:00: the 21st at 00:00 is 108 h ago, the 22nd 84 h
+  fresh <- run_monitor("website", body_for("website", "2026-12-22"))
+  expect_equal(fresh$status, 0L)
+  expect_setequal(call_label(fresh$calls, "resolve"), c("website-stale", "check-failed-website"))
+  expect_length(call_label(fresh$calls, "raise"), 0L)
+  stale <- run_monitor("website", body_for("website", "2026-12-21"))
+  expect_equal(stale$status, 1L)
+  expect_equal(call_label(stale$calls, "raise"), "website-stale")
+  expect_equal(call_label(stale$calls, "resolve"), "check-failed-website")
+})
+
+test_that("a dashboard that cannot be fetched or states no period has a label of its own", {
+  for (body in list(NULL, "", "<html>no period here 2026-12-25</html>")) {
+    r <- run_monitor("website", body)
+    expect_equal(r$status, 3L)
+    # not website-stale: the old issue under that label muted this alarm for five months
+    expect_equal(call_label(r$calls, "raise"), "check-failed-website")
+    expect_length(call_label(r$calls, "resolve"), 0L)
+  }
+})
+
+test_that("an open website issue gets a comment a day, and is closed when the page is fresh", {
+  skip_on_os("windows")
+  need_jq()
+  run_with_issue <- function(day, wrote_today = "false") {
+    dir <- withr::local_tempdir()
+    log <- file.path(dir, "calls.log")
+    writeLines(c(
+      "#!/usr/bin/env bash",
+      sprintf('echo "$@" >> %s', shQuote(log)),
+      "if [ \"$1 $2\" = 'issue list' ]; then case \"$*\" in",
+      "  *website-stale*) printf '97\\tapp/github-actions\\n';; esac; fi",
+      sprintf("if [ \"$1 $2\" = 'issue view' ]; then echo %s; fi", wrote_today)
+    ), file.path(dir, "gh"))
+    Sys.chmod(file.path(dir, "gh"), "0755")
+    body <- file.path(dir, "body")
+    writeLines(body_for("website", day), body)
+    suppressWarnings(system2(
+      "bash", c(shQuote(monitor_script()), "website", shQuote(body)), stdout = FALSE, stderr = FALSE,
+      env = c(
+        paste0("PATH=", dir, ":", Sys.getenv("PATH")), "GITHUB_REPOSITORY=o/r", paste0("RUNNER_TEMP=", dir),
+        paste0("FRESHNESS_NOW=", format(now_epoch, scientific = FALSE))
+      )
+    ))
+    grep("^issue (comment|close|create)", readLines(log), value = TRUE)
+  }
+  expect_match(run_with_issue("2026-06-22"), "^issue comment 97 ")
+  expect_length(run_with_issue("2026-06-22", wrote_today = "true"), 0L)
+  healthy <- run_with_issue("2026-12-24")
+  expect_length(healthy, 2L)
+  expect_match(healthy[2], "^issue close 97 ")
+})
+
+test_that("the website workflow only fetches, and leaves the decision to the monitor", {
+  lines <- workflow_code_lines("website-freshness-check.yml")
+  text <- paste(lines, collapse = "\n")
+  expect_match(text, "scripts/freshness_monitor.sh website", fixed = TRUE)
+  expect_match(text, "articles/dashboard_static.html", fixed = TRUE)
+  expect_no_match(text, "gh issue|website-stale|date -|AGE_HOURS|continue-on-error")
+  job <- read_workflow("website-freshness-check.yml")$jobs[["website-freshness"]]
+  expect_equal(job$permissions, list(contents = "read", issues = "write"))
+})

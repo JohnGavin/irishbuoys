@@ -92,6 +92,14 @@ test_that("hf: no Parquet in the listing, or no commit date, is 'not read'", {
   expect_equal(read_stamp("hf", '{"error":"Repository not found"}', raw = TRUE)$status, 3L)
 })
 
+test_that("website: the latest last day of a period, not a lone date", {
+  html <- c("(2019-01-21 to 2026-12-23) (2019-02-04 to 2026-06-18)", "built 2026-12-25 to serve")
+  r <- read_stamp("website", html, raw = TRUE)
+  expect_equal(r$status, 0L)
+  expect_equal(r$stamp, "2026-12-23T00:00:00Z")
+  expect_equal(read_stamp("website", "built 2026-12-25", raw = TRUE)$status, 3L)
+})
+
 test_that("erddap: the time on the last line of the CSV reply", {
   csv <- c("time", "UTC", "2026-12-23T12:00:00Z")
   r <- read_stamp("erddap", csv, raw = TRUE)

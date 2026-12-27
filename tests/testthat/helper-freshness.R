@@ -40,7 +40,11 @@ body_for <- function(source, stamp) {
     hf = jsonlite::toJSON(list(
       list(path = ".gitattributes", lastCommit = list(date = hours_before(1))),
       list(path = "buoy_data.parquet", lastCommit = list(date = stamp))
-    ), auto_unbox = TRUE)
+    ), auto_unbox = TRUE),
+    website = c(
+      "<html>", '{"title":"Rogue waves (2019-02-04 to 2026-06-18)"}',
+      sprintf('{"title":"Max Wave (m) (2019-01-21 to %s)"}', substr(stamp, 1L, 10L))
+    )
   )
 }
 

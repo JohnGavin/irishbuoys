@@ -185,7 +185,7 @@ peaks |>
                  "Mean Hs (m)", "Valid readings"),
     options = list(dom = "t", pageLength = 10),
     caption = htmltools::tags$caption(
-      style = "caption-side: top; text-align: left; color: white;",
+      style = "caption-side: top; text-align: left;",
       paste0("Peak conditions per station during Oct 26-29, 2020 storm. Peaks use only readings in which Hmax and Hs agree; ",
              "a station with fewer than ", min_share_pct, "% valid readings has no peak.")
     ),

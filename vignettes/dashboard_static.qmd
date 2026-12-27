@@ -7,9 +7,9 @@ format:
     include-in-header:
       - text: |
           <style>
-          /* White captions on dark theme */
-          caption, .table caption, table caption {
-            color: white !important;
+          /* Captions take the text colour of the page: never give them a fixed one */
+          caption {
+            color: inherit !important;
           }
           /* Tab content: allow vertical scrolling so tables/plots aren't squashed.
              MUST NOT use overflow:visible on .card-body — breaks dygraphs. */
@@ -41,6 +41,9 @@ format:
             height: calc(100vh - 40px) !important;
           }
           .fullscreen-overlay .datatables {
+            /* the layer behind is black, the text of table and caption is dark */
+            background: white !important;
+            padding: 10px;
             max-height: calc(100vh - 40px) !important;
             overflow: auto !important;
           }
@@ -235,10 +238,10 @@ create_dygraph <- function(data, variable = "wave_height", title = "", by_statio
 create_dt <- function(data, caption = "", time_width = "140px") {
   time_cols <- which(names(data) %in% c("time", "Time", "timestamp", "Timestamp", "datetime", "Time (UTC)", "First", "Last"))
 
-  # Caption at top with white text for dark theme
+  # Caption at top; its colour is the page's (a fixed white vanished on the white page)
   cap <- if (nzchar(caption)) {
     htmltools::tags$caption(
-      style = "caption-side: top; font-size: 0.9em; color: white;",
+      style = "caption-side: top; font-size: 0.9em;",
       caption
     )
   } else {

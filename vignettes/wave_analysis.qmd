@@ -27,6 +27,9 @@ format:
             height: calc(100vh - 40px) !important;
           }
           .fullscreen-overlay .datatables {
+            /* the layer behind is black, the text of table and caption is dark */
+            background: white !important;
+            padding: 10px;
             max-height: calc(100vh - 40px) !important;
             overflow: auto !important;
           }
@@ -53,9 +56,9 @@ format:
             max-height: none !important;
             overflow: visible !important;
           }
-          /* White captions on dark theme */
-          caption, .table caption, table caption {
-            color: white !important;
+          /* Captions take the text colour of the page: never give them a fixed one */
+          caption {
+            color: inherit !important;
           }
           /* Abbr tags: keep default cursor, remove underline */
           abbr {
@@ -343,9 +346,9 @@ fmt_num <- function(x, digits = 0) {
 create_dt <- function(data, caption = "") {
   time_cols <- which(names(data) %in% c("time", "Time", "timestamp", "Timestamp"))
 
-  # Force caption to top position with white text on dark theme
+  # Caption at top; its colour is the page's (a fixed white vanished on the white page)
   cap <- if (nzchar(caption)) {
-    htmltools::tags$caption(style = "caption-side: top; font-size: 0.9em; color: white;", caption)
+    htmltools::tags$caption(style = "caption-side: top; font-size: 0.9em;", caption)
   } else {
     NULL
   }
@@ -710,7 +713,7 @@ if (!is.null(gust_analysis) && "summary" %in% names(gust_analysis)) {
   DT::datatable(
     summary_df,
     caption = htmltools::tags$caption(
-      style = "caption-side: top; font-size: 0.9em; color: white;",
+      style = "caption-side: top; font-size: 0.9em;",
       "Gust Factor Statistics (All Stations Combined)"
     ),
     rownames = FALSE, class = "cell-border stripe hover compact",
