@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-29 (session notes)
+
+### Completed
+- Merged #131, #136 and #135; closed #124, #125, #126, #128 and #129, which they replace. The entries below describe the changes.
+
+### Failed Approaches
+- Waiting for the scheduled update to publish the merged work: on 27 and 29 December GitHub's servers (centralus, eastus2) timed out before connecting to ERDDAP, 3 of 3 attempts each, while the server answered a connection from outside GitHub. The update was skipped and the run was still green ([#133](https://github.com/JohnGavin/irishbuoys/issues/133)).
+
+### Accuracy / Metrics
+- Test suite of the page-check branch before its merge: 4,605 passed, 0 failed, 13 skipped (local); `r-tests` passed on GitHub.
+
+### Known Limitations
+- The website still shows the site published on 23 December. The page check has not had a real run.
+
 ## 2026-12-26 (page scan)
 
 ### Completed

@@ -1,39 +1,16 @@
 # Current Work
 
-## Branch: main
-## Last Session: 2026-03-22
+## Last session: 25 to 29 December 2026
 
-### What Was Done
-1. **Email formatting improvements**:
-   - Missing hours color-coded by severity (>150h large red, >100h red, >50h orange, >0h amber, 0 green)
-   - Extreme events renamed "Rogue and high waves (last week, reverse time order)", limited to top half
-   - Removed duplicate section headings (inner `<h2>` when `<details><summary>` already has title)
-   - Default email font size 18px
-   - Fixed test in both test-coverage-boost.R and test-adversarial-email.R
+### State
+- `main` is f28966f, version 0.6.0. Merged: #131 (published numbers, public data, alerts), #136 (Explore the Waves), #135 (page check before each deploy).
+- None of it is on the website yet. GitHub's servers cannot connect to ERDDAP, the Marine Institute's data server, so `update-data` was skipped on 27 and 29 December (#133, #141). The run is green all the same: look at the `update-data` and `deploy-pages` jobs, not at the run.
+- The site was last published on 23 December.
 
-2. **Data-update pipeline fix** (from previous session):
-   - M3 ERDDAP outage (<30% coverage) was aborting entire pipeline
-   - Changed `cli_abort()` → `cli_warn()` so pipeline continues with available stations
-   - Downgraded email freshness check from `stop()` → `warning()` for recovery
-
-3. **deslop skill installed** (global, ~/.claude/skills/deslop/):
-   - 10 core rules for removing AI writing patterns from prose
-   - 4 project-specific overrides: captions MUST have units/source, values MUST be dynamic in captions AND prose, code quality paramount, plain bullets allowed
-   - Reference catalogs: 215 phrases, 257 structures, 326 tropes, 179 examples
-   - New rule: `dynamic-prose-values` (mandatory, no exceptions)
-   - CLAUDE.md updated: 61 skills, new "Prose Quality" category
-
-### CI Status
-- R-CMD-check: passing (after test fix for renamed heading)
-- github-install-test: transient GitHub API download failures
-- R-universe: all platforms passing
-- Data Update: passing (M3 outage handled gracefully)
-
-### Quality Gate: Gold (95.7)
-- Coverage: 85.8%, Check: 0E/0W, Tests: 1074 pass
-
-### Next Steps
-- [ ] Add captions to api-usage.qmd (8 tables, 0 captions)
-- [ ] Add source attribution to all captions
-- [ ] Apply deslop skill to existing vignette prose
-- [ ] Open issues: #61 (Cancer InFocus), llm#46, llm#47
+### Next steps
+- [ ] After each scheduled run (odd days of the month): did `update-data` run? The first run that does is also the first real run of the page check. No good copies exist before it, so a broken core page holds the whole site back (label `site-held-back`).
+- [ ] Mid-January 2027: review #133. Owner's decision: wait, do not send the drafted emails, do not route around the block.
+- [ ] Postponed by the owner: branch `feat/gust-alert-weekly-email` (08d8ba3, pushed, no PR). Gust limit 64 kn, email at most once every 7 days. Bring it onto main first; it says 0.5.0 and needs a new version number.
+- [ ] #122 (quiz page) needs `data-update.yml` and `CHANGELOG.md` brought up to date.
+- [ ] Small points from the review of #136: "N times Hs" uses the unrounded height; readings a few seconds before the hour can be dropped; hover time, "Highest" column time and rounding down to the hour have no test that fails on a regression.
+- [ ] Later: #127 with #120, #132, #130.
