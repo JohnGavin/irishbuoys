@@ -57,6 +57,8 @@ test_that("fit_spatial_maxstable returns fitted=FALSE when too few years", {
 })
 
 test_that("fit_spatial_maxstable errors on missing columns", {
+  # the function checks for the optional package before it checks the columns
+  skip_if_not_installed("SpatialExtremes")
   data <- data.frame(time = Sys.time(), station_id = "M2")
   expect_error(
     fit_spatial_maxstable(data),

@@ -4,7 +4,9 @@
 # bathymetry service and the NDBC station pages).
 
 snapshot_file <- function() {
-  testthat::test_path("..", "..", "inst", "extdata", "station_snapshot.csv")
+  # system.file() finds the file in a source checkout (load_all) and in the
+  # installed package (R CMD check), where tests/ has no inst/ beside it.
+  system.file("extdata", "station_snapshot.csv", package = "irishbuoys")
 }
 
 read_snapshot_raw <- function() {
@@ -868,7 +870,7 @@ test_that("fetch_emodnet_profile reads the profile through the HTTP layer", {
 })
 
 test_that("the committed station paths cover every pair, with source and date", {
-  raw <- utils::read.csv(testthat::test_path("..", "..", "inst", "extdata", "station_paths.csv"),
+  raw <- utils::read.csv(system.file("extdata", "station_paths.csv", package = "irishbuoys"),
                          stringsAsFactors = FALSE)
   expect_equal(nrow(raw), 10L)
   expect_true(all(raw$status %in% c("clear", "land", "unknown")))

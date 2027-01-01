@@ -295,6 +295,9 @@ test_that("the email describes the wind values as Open-Meteo documents them", {
 
 test_that("the email gives the real schedule of the buoy data", {
   skip_if_not_installed("blastula")
+  # The schedule is read from .github/workflows/*.yml, which an installed
+  # package does not contain (.Rbuildignore); the email then says "on a schedule".
+  skip_if(is.na(buoy_update_cron()), ".github/workflows is not in this checkout")
   html <- alert_html(station_fc(all_station_ids(), wind = 52))
   expect_no_match(html, "every 6 hours", fixed = TRUE)
   expect_match(html, "Buoy data update: scheduled for every second day (odd days of the month) at 06:00 UTC", fixed = TRUE)
