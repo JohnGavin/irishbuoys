@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027-01-01 (r-universe R CMD check)
+
+### Completed
+- `R CMD check` on r-universe no longer fails (19 failures on 7 platforms since 2026-10-21): the tests of the station snapshot and station paths read `inst/extdata/` through the source-tree path `tests/../../inst`, which does not exist in an installed package, so they now use `system.file()`. The storm email schedule test and the missing-columns test of `fit_spatial_maxstable()` skip when the workflow files or the optional package SpatialExtremes are not there. No test was removed. Version 0.6.1.
+
 ## 2026-12-26 (page scan)
 
 ### Completed
